@@ -216,7 +216,6 @@ def _run_alerts(cfg: Config) -> None:
     from .alerts import exchange_alerts, record_alert, settle_alerts
     from .notify import Notifier
 
-    log.info("betfair reachability: %s", betfair_reachability())
 
     sc = _scanner(cfg, None)
     ledger = Ledger(cfg.db_path)
