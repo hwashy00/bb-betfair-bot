@@ -239,8 +239,9 @@ def _run_alerts(cfg: Config) -> None:
                     ledger.record_closing(r.event_id, r.probs)
                 alerts = exchange_alerts(refs, cfg)
                 for a in alerts:
-                    record_alert(ledger, a)
-                    note.once(a.key, a.price, a.text())
+                    is_new = record_alert(ledger, a)
+                    if is_new or a.key in note.sent:  # no repeats after a restart; re-alert only if price improves
+                        note.once(a.key, a.price, a.text())
                 for a in sc.soft_alerts(refs):
                     note.once(a.key, a.price, a.text())
                 with_bf = sum(1 for r in refs if cfg.exchange_book in r.book_ages)
