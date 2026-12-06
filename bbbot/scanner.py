@@ -60,6 +60,7 @@ class Ref:
     softs: list[tuple[str, str, float]] = field(default_factory=list)  # (book_key, outcome, price)
     titles: dict[str, str] = field(default_factory=dict)  # book_key -> display name
     book_ages: dict[str, float] = field(default_factory=dict)  # book_key -> seconds since update
+    bf_sizes: dict[str, float] = field(default_factory=dict)  # outcome -> £ available on Betfair (API only)
     market: str = "h2h"  # h2h | totals | spreads
     line: float | None = None  # totals: goals/points line; spreads: HOME team's handicap
 
@@ -328,8 +329,9 @@ class Scanner:
         refs = []
         for sp in sports:
             try:
+                mk = self.cfg.markets_soccer if (sp.startswith("soccer") and self.cfg.markets_soccer) else self.cfg.markets
                 evs = self.api.odds(sp, books, frm=now, to=now + timedelta(hours=self.cfg.lookahead_hours),
-                                    markets=self.cfg.markets)
+                                    markets=mk)
             except Exception as e:
                 log.warning("odds %s: %s", sp, e)
                 continue

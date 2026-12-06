@@ -28,6 +28,7 @@ class BetAlert:
     ev: float
     min_odds: float
     stake: float
+    available: float | None = None  # £ on Betfair at this price (Betfair API only)
 
     @property
     def key(self) -> str:
@@ -41,6 +42,8 @@ class BetAlert:
         fair = 1 / self.ref.probs[self.outcome]
         ko = self.ref.start.strftime("%a %d %b %H:%M")
         stake = f"£{self.stake:.2f}" if self.stake else "below min stake"
+        if self.available is not None:
+            stake += f" · £{self.available:.0f} available"
         return (
             f"🟢 BACK {self.selection} @ {self.price:.2f}\n"
             f"Take {self.min_odds:.2f} or better · don't bet below\n"
@@ -76,7 +79,12 @@ def exchange_alerts(refs: list[Ref], cfg) -> list[BetAlert]:
                 continue
             stake = stake_size(cfg.paper_bankroll, p, price, cfg.commission, cfg.kelly_mult,
                                cfg.min_stake, cfg.max_stake)
-            out.append(BetAlert(r, oc, price, ev, min_odds_for_edge(p, cfg.min_edge, cfg.commission), stake))
+            avail = r.bf_sizes.get(oc)
+            if avail is not None:
+                if avail < cfg.min_stake:
+                    continue  # nothing really there to back
+                stake = min(stake, int(avail * 100) / 100)
+            out.append(BetAlert(r, oc, price, ev, min_odds_for_edge(p, cfg.min_edge, cfg.commission), stake, avail))
     out.sort(key=lambda a: a.ev, reverse=True)
     return out
 

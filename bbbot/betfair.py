@@ -158,6 +158,59 @@ class Betfair:
                 out[b.market_id] = {"status": b.status, "inplay": bool(b.inplay), "runners": runners}
         return out
 
+    # --- used by alert mode to price football markets straight from Betfair ---
+    def find_events(self, query: str, start: datetime, window_min: float = 45,
+                    event_type: str = SOCCER_EVENT_TYPE) -> list[tuple[str, str]]:
+        """[(event_id, event_name)] for events matching query that start near `start`."""
+        f = self.filters
+        res = self.client.betting.list_events(
+            filter=f.market_filter(
+                event_type_ids=[event_type],
+                text_query=query,
+                market_start_time=f.time_range(
+                    from_=(start - timedelta(minutes=window_min)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    to=(start + timedelta(minutes=window_min)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                ),
+            )
+        )
+        return [(r.event.id, r.event.name) for r in res if r.event]
+
+    def event_markets(self, event_id: str, market_types: list[str]) -> list[dict]:
+        """Markets of the given types for one event, with runners [(selection_id, name, handicap)]."""
+        f = self.filters
+        cats = self.client.betting.list_market_catalogue(
+            filter=f.market_filter(event_ids=[event_id], market_type_codes=market_types),
+            market_projection=["RUNNER_DESCRIPTION", "MARKET_DESCRIPTION"],
+            max_results=100,
+        )
+        out = []
+        for c in cats:
+            mtype = c.description.market_type if c.description else ""
+            out.append({
+                "market_id": c.market_id,
+                "market_type": mtype,
+                "runners": [(r.selection_id, r.runner_name, float(r.handicap or 0)) for r in c.runners],
+            })
+        return out
+
+    def books_with_handicap(self, market_ids: list[str]) -> dict[str, dict]:
+        """{market_id: {"status", "inplay", "runners": {(selection_id, handicap): (price, size)}}}."""
+        f = self.filters
+        out: dict[str, dict] = {}
+        for i in range(0, len(market_ids), 40):
+            books = self.client.betting.list_market_book(
+                market_ids=market_ids[i : i + 40],
+                price_projection=f.price_projection(price_data=f.price_data(ex_best_offers=True)),
+            )
+            for b in books:
+                runners = {}
+                for r in b.runners:
+                    atb = r.ex.available_to_back if r.ex else []
+                    if r.status == "ACTIVE" and atb:
+                        runners[(r.selection_id, float(r.handicap or 0))] = (atb[0].price, float(atb[0].size))
+                out[b.market_id] = {"status": b.status, "inplay": bool(b.inplay), "runners": runners}
+        return out
+
     def runner_result(self, market_id: str, selection_id: int) -> str | None:
         """WINNER / LOSER / REMOVED once the market is CLOSED, else None."""
         books = self.client.betting.list_market_book(market_ids=[market_id])

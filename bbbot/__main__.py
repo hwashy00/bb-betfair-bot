@@ -99,6 +99,11 @@ def cmd_scan_alerts(cfg: Config) -> None:
         print(f"no games in the next {cfg.lookahead_hours}h for SPORT_KEYS")
         return
     refs = sc.fetch_refs(sports)
+    if cfg.bf_app_key and cfg.bf_username:
+        from .bfprices import BetfairPrices
+
+        n = BetfairPrices(_bf(cfg), cfg.exchange_book).attach(refs)
+        print(f"Betfair API priced {n} football markets")
     rows = []
     for r in refs:
         ex = {oc: pr for bk, oc, pr in r.softs if bk == cfg.exchange_book}
@@ -216,12 +221,23 @@ def _run_alerts(cfg: Config) -> None:
     sc = _scanner(cfg, None)
     ledger = Ledger(cfg.db_path)
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    bfp = None
+    if cfg.bf_app_key and cfg.bf_username:
+        try:
+            from .bfprices import BetfairPrices
+
+            bf = _bf(cfg)
+            bfp = BetfairPrices(bf, cfg.exchange_book)
+            log.info("Betfair API connected - football over/under, handicaps and match odds priced from Betfair")
+        except Exception as e:
+            log.error("Betfair login failed (%s) - carrying on with Odds API prices only", e)
+            note.send(f"⚠️ Betfair login failed: {e}. Alerts continue using Odds API prices only.")
     if not (cfg.telegram_token and cfg.telegram_chat_id):
         log.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set - alerts only go to the log")
     log.info("alert mode, est. Odds API credits/month: ~%d", cfg.monthly_credit_estimate())
     watching = "all sports" if [k.lower() for k in cfg.sport_keys] == ["all"] else f"{len(cfg.sport_keys)} leagues"
     note.send(f"bbbot started (alerts), {watching}, every {int(cfg.fast_poll_seconds)}s near KO / "
-              f"{int(cfg.slow_poll_seconds)}s otherwise")
+              f"{int(cfg.slow_poll_seconds)}s otherwise" + (" · Betfair API on" if bfp else ""))
     paused_file = Path(cfg.db_path).resolve().parent / "PAUSED"
     last_settle, last_report_day = 0.0, None
     last_scan = "no scan yet"
@@ -255,6 +271,12 @@ def _run_alerts(cfg: Config) -> None:
             sports = sc.due_sports()
             if sports:
                 refs = sc.fetch_refs(sports)
+                if bfp:
+                    try:
+                        bfp.bf.keep_alive()
+                        bfp.attach(refs)
+                    except Exception:
+                        log.exception("betfair pricing failed")
                 for r in refs:
                     ledger.record_closing(r.key, r.probs)
                 alerts = exchange_alerts(refs, cfg)
