@@ -189,9 +189,29 @@ def _run_oddsapi(cfg: Config, bf, ledger, engine) -> None:
         time.sleep(max(5.0, cfg.odds_poll_seconds - (time.time() - t0)))
 
 
+def betfair_reachability() -> str:
+    """Probe Betfair's login server with dummy details to see if this server's location is allowed.
+    No real credentials are used."""
+    import requests
+
+    try:
+        r = requests.post(
+            "https://identitysso.betfair.com/api/login",
+            headers={"X-Application": "reachability-check", "Accept": "application/json"},
+            data={"username": "reachability-check", "password": "x"},
+            timeout=15,
+        )
+        body = r.text[:200].replace("\n", " ")
+        return f"HTTP {r.status_code}: {body}"
+    except Exception as e:
+        return f"error: {e}"
+
+
 def _run_alerts(cfg: Config) -> None:
     from .alerts import exchange_alerts, record_alert, settle_alerts
     from .notify import Notifier
+
+    log.info("betfair reachability: %s", betfair_reachability())
 
     sc = _scanner(cfg, None)
     ledger = Ledger(cfg.db_path)
