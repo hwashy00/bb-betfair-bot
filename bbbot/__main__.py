@@ -246,6 +246,7 @@ def _run_alerts(cfg: Config) -> None:
     paused_file = Path(cfg.db_path).resolve().parent / "PAUSED"
     last_settle, last_report_day, last_trim = 0.0, None, 0.0
     last_scan = "no scan yet"
+    close_fetch: dict[str, float] = {}
     was_active = None
     while True:
         t0 = time.time()
@@ -272,6 +273,21 @@ def _run_alerts(cfg: Config) -> None:
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
         was_active = active
         if not active:
+            # Asleep (not paused): keep closing prices fresh for games we alerted on, so CLV stays honest
+            if cfg.track_closing and not paused_file.exists() and not cfg.kill_switch_on():
+                try:
+                    for sp, ids in ledger.tracked_due(cfg.close_window_min).items():
+                        if time.time() - close_fetch.get(sp, 0) < cfg.close_poll_seconds:
+                            continue
+                        close_fetch[sp] = time.time()
+                        n = 0
+                        for r in sc.fetch_refs([sp]):
+                            if r.event_id in ids:
+                                ledger.record_closing(r.key, r.probs)
+                                n += 1
+                        log.info("closing-line update %s: %d markets for %d alerted games", sp, n, len(ids))
+                except Exception:
+                    log.exception("closing tracker")
             time.sleep(15)
             continue
         try:
@@ -293,6 +309,7 @@ def _run_alerts(cfg: Config) -> None:
                     is_new = record_alert(ledger, a)
                     if is_new:
                         new_by_sport[a.ref.sport] = new_by_sport.get(a.ref.sport, 0) + 1
+                        ledger.track_event(a.ref.event_id, a.ref.sport, a.ref.start)
                     if is_new or a.key in note.sent:  # no repeats after a restart; re-alert only if price improves
                         note.once(a.key, a.price, a.text())
                 for sp, st in sc.fetch_stats.items():

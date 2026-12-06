@@ -38,3 +38,14 @@ def test_dead_league_polled_once_a_day(tmp_path):
     sc.dead = {"soccer_epl"}
     sc._last_fetch = {"soccer_epl": time.time() - 600, "soccer_chile_campeonato": time.time() - 600}
     assert sc.due_sports() == ["soccer_chile_campeonato"]
+
+
+def test_tracked_due(tmp_path):
+    led = Ledger(str(tmp_path / "t.sqlite"))
+    now = datetime.now(timezone.utc)
+    led.track_event("soon", "basketball_nba", now + timedelta(minutes=30))
+    led.track_event("later", "basketball_nba", now + timedelta(hours=3))
+    led.track_event("old", "icehockey_nhl", now - timedelta(hours=2))
+    led.track_event("soon", "basketball_nba", now + timedelta(minutes=30))  # duplicate ignored
+    assert led.tracked_due(45) == {"basketball_nba": {"soon"}}
+    assert led.db.execute("SELECT COUNT(*) FROM tracked").fetchone()[0] == 2  # 'old' pruned

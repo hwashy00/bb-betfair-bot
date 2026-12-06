@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS league_stats (
     day TEXT, sport TEXT, scans INTEGER, credits INTEGER, games INTEGER, markets INTEGER,
     bf_markets INTEGER, alerts INTEGER, PRIMARY KEY (day, sport)
 );
+CREATE TABLE IF NOT EXISTS tracked (
+    event_id TEXT PRIMARY KEY, sport TEXT, start TEXT
+);
 CREATE TABLE IF NOT EXISTS closing (
     event_id TEXT, outcome TEXT, p REAL, at TEXT, PRIMARY KEY (event_id, outcome)
 );
@@ -136,6 +139,23 @@ class Ledger:
             if c:
                 vals.append(r["price"] * c["p"] - 1)
         return len(vals), (sum(vals) / len(vals) if vals else 0.0)
+
+    # ---- games with alerts: keep their closing price up to date even while the bot sleeps ----
+    def track_event(self, event_id: str, sport: str, start: datetime) -> None:
+        self.db.execute("INSERT OR IGNORE INTO tracked VALUES (?,?,?)", (event_id, sport, start.isoformat()))
+        self.db.commit()
+
+    def tracked_due(self, window_min: float) -> dict[str, set[str]]:
+        """{sport: {event_ids}} for alerted games starting within window_min. Prunes started games."""
+        now = datetime.now(timezone.utc)
+        self.db.execute("DELETE FROM tracked WHERE start < ?", ((now - timedelta(hours=1)).isoformat(),))
+        self.db.commit()
+        out: dict[str, set[str]] = {}
+        for r in self.db.execute("SELECT * FROM tracked").fetchall():
+            start = datetime.fromisoformat(r["start"])
+            if now < start <= now + timedelta(minutes=window_min):
+                out.setdefault(r["sport"], set()).add(r["event_id"])
+        return out
 
     # ---- per-league scoreboard ----
     def add_league_stats(self, sport: str, credits: int, games: int, markets: int, bf_markets: int,
