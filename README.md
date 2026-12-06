@@ -58,6 +58,15 @@ every ODDS_POLL_SECONDS:
 3. **The Odds API:** sign up at the-odds-api.com. The free 500 credits cover testing `scan`. For running 24/7, the 100K plan ($59/mo) fits the defaults.
 4. `cp .env.example .env` and fill it in.
 
+## Deploy on Railway (easiest, alert mode)
+
+1. New Project → Deploy from GitHub repo → `bb-betfair-bot`.
+2. **Variables:** `MODE=alert`, `ODDS_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `PAPER_BANKROLL`, `DB_PATH=/data/bbbot.sqlite`.
+3. **Volume:** right-click the service → Attach Volume → mount path `/data`. Without it, history and CLV are wiped on each redeploy.
+4. Deploy. Telegram should say "bbbot started (alerts)".
+
+Railway runs in the US or EU (not London). That's fine for alert mode. Check Betfair API access before using paper/live mode there.
+
 ## Deploy (UK server, runs 24/7)
 
 Use a small Ubuntu VPS in London. Betfair API access has to come from an allowed country, and a UK IP is safest.
