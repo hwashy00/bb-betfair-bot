@@ -133,3 +133,30 @@ def test_smart_polling_and_all_sports(tmp_path, monkeypatch):
     sc._last_fetch = {"basketball_nba": _t.time() - 130, "soccer_efl_champ": _t.time() - 130}
     # NBA tips off within 90 min -> fast (120s) -> due; Championship 10h away -> slow (900s) -> not due
     assert sc.due_sports() == ["basketball_nba"]
+
+
+def test_active_hours():
+    c = Config()
+    c.active_hours = "08-23"
+    assert c.in_active_hours(datetime(2026, 1, 1, 12)) and not c.in_active_hours(datetime(2026, 1, 1, 23))
+    c.active_hours = "22-02"
+    assert c.in_active_hours(datetime(2026, 1, 1, 1)) and not c.in_active_hours(datetime(2026, 1, 1, 12))
+    c.active_hours = ""
+    assert c.in_active_hours()
+
+
+def test_telegram_commands_only_from_owner(monkeypatch):
+    from bbbot import notify
+
+    class R:
+        def json(self):
+            return {"result": [
+                {"update_id": 1, "message": {"chat": {"id": 42}, "text": "/off"}},
+                {"update_id": 2, "message": {"chat": {"id": 999}, "text": "/on"}},
+                {"update_id": 3, "message": {"chat": {"id": 42}, "text": "hello"}},
+            ]}
+    monkeypatch.setattr(notify.requests, "get", lambda *a, **k: R())
+    n = notify.Notifier("tok", "42")
+    n.pending = ["/status"]
+    assert n.commands() == ["/status", "/off"]
+    assert n._offset == 4

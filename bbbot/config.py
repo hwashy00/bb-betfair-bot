@@ -71,6 +71,8 @@ class Config:
     alert_min_edge: float = field(default_factory=lambda: _f("ALERT_MIN_EDGE", 0.04))
     telegram_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
+    # Only scan between these UK hours, e.g. "08-23". Empty = always.
+    active_hours: str = field(default_factory=lambda: os.getenv("ACTIVE_HOURS", ""))
     daily_report_hour: int = field(default_factory=lambda: _i("DAILY_REPORT_HOUR", 22))  # UTC
 
     # --- BetBurger ---
@@ -136,6 +138,16 @@ class Config:
         per_call = -(-books // 10)
         calls_per_day = 86400 / self.odds_poll_seconds * active_fraction
         return int(len(self.sport_keys) * per_call * calls_per_day * 30)
+
+    def in_active_hours(self, now=None) -> bool:
+        if not self.active_hours.strip():
+            return True
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        start, end = (int(x) for x in self.active_hours.split("-"))
+        h = (now or datetime.now(ZoneInfo("Europe/London"))).hour
+        return start <= h < end if start <= end else (h >= start or h < end)
 
     def kill_switch_on(self) -> bool:
         return Path(self.kill_switch_file).exists()
