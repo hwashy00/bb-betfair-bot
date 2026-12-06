@@ -55,9 +55,10 @@ class OddsApi:
         """Recent results (2 credits per call when days_from is set)."""
         return self._get(f"/sports/{sport}/scores", daysFrom=days_from, dateFormat="iso")
 
-    def odds(self, sport: str, bookmakers: list[str], frm: datetime | None = None, to: datetime | None = None):
-        """Match odds (h2h). Cost: 1 credit per 10 bookmakers listed."""
-        params = dict(bookmakers=",".join(bookmakers), markets="h2h", oddsFormat="decimal", dateFormat="iso")
+    def odds(self, sport: str, bookmakers: list[str], frm: datetime | None = None, to: datetime | None = None,
+             markets: str = "h2h"):
+        """Featured markets (h2h, totals, spreads). Cost: 1 credit per market per 10 bookmakers listed."""
+        params = dict(bookmakers=",".join(bookmakers), markets=markets, oddsFormat="decimal", dateFormat="iso")
         if frm:
             params["commenceTimeFrom"] = iso(frm)
         if to:

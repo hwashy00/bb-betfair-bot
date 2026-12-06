@@ -21,7 +21,7 @@ from .pricing import ev_after_commission
 from .signals import Signal
 
 log = logging.getLogger(__name__)
-OUTCOMES = ("home", "draw", "away")  # index order is stored in the ledger - don't reorder
+OUTCOMES = ("home", "draw", "away", "over", "under")  # index order is stored in the ledger - don't reorder
 THREE_WAY = ("home", "draw", "away")
 TWO_WAY = ("home", "away")
 
@@ -60,6 +60,28 @@ class Ref:
     softs: list[tuple[str, str, float]] = field(default_factory=list)  # (book_key, outcome, price)
     titles: dict[str, str] = field(default_factory=dict)  # book_key -> display name
     book_ages: dict[str, float] = field(default_factory=dict)  # book_key -> seconds since update
+    market: str = "h2h"  # h2h | totals | spreads
+    line: float | None = None  # totals: goals/points line; spreads: HOME team's handicap
+
+    @property
+    def key(self) -> str:
+        """Unique id for this market. h2h keeps the bare event id (backwards compatible)."""
+        return self.event_id if self.market == "h2h" else f"{self.event_id}|{self.market}|{self.line:g}"
+
+    def selection(self, outcome: str) -> str:
+        if self.market == "totals":
+            return f"{outcome.title()} {self.line:g}"
+        if self.market == "spreads":
+            return f"{self.home} {self.line:+g}" if outcome == "home" else f"{self.away} {-self.line:+g}"
+        return {"home": self.home, "away": self.away, "draw": "The Draw"}[outcome]
+
+    def market_label(self) -> str:
+        football = self.sport.startswith("soccer")
+        if self.market == "totals":
+            return f"Over/Under {self.line:g} Goals" if football else f"Total Points {self.line:g}"
+        if self.market == "spreads":
+            return "Asian Handicap" if football else "Handicap"
+        return sport_label(self.sport).split(" › ", 1)[1]
 
 
 @dataclass
@@ -101,10 +123,10 @@ class Alert:
 
     @property
     def key(self) -> str:
-        return f"{self.ref.event_id}:{self.outcome}:{self.book}"
+        return f"{self.ref.key}:{self.outcome}:{self.book}"
 
     def text(self) -> str:
-        team = {"home": self.ref.home, "away": self.ref.away, "draw": "Draw"}[self.outcome]
+        team = self.ref.selection(self.outcome)
         fair = 1 / self.ref.probs[self.outcome]
         ko = self.ref.start.strftime("%a %H:%M")
         return (f"VALUE {self.book}: {team} @ {self.price:.2f} (fair {fair:.2f}, EV {self.ev*100:+.1f}%)\n"
@@ -121,56 +143,105 @@ def _names(ev: dict, name: str) -> str | None:
     return None
 
 
-def build_ref(ev: dict, ref_book: str, now: datetime | None = None) -> Ref | None:
-    """Turn one Odds API event into a Ref using ref_book's 3-way h2h prices."""
-    now = now or datetime.now(timezone.utc)
-    ref_odds: dict[str, float] = {}
-    age = None
-    softs: list[tuple[str, str, float]] = []
-    titles: dict[str, str] = {}
-    ages: dict[str, float] = {}
-    for bk in ev.get("bookmakers", []):
-        for mk in bk.get("markets", []):
-            if mk.get("key") != "h2h":
+def _is_half(line: float | None) -> bool:
+    """x.5 lines only: no pushes or split (quarter) stakes."""
+    return line is not None and abs((abs(line) * 2) % 2 - 1) < 1e-9
+
+
+def _parse_market(ev: dict, mk: dict) -> dict:
+    """{line: {outcome: price}} for one bookmaker market. Spreads lines are expressed as the HOME handicap."""
+    key = mk.get("key")
+    out: dict = {}
+    for o in mk.get("outcomes", []):
+        try:
+            price = float(o["price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        name, pt = o.get("name", ""), o.get("point")
+        if key == "h2h":
+            oc, line = _names(ev, name), None
+        elif key == "totals":
+            oc = name.lower() if name.lower() in ("over", "under") else None
+            line = float(pt) if pt is not None else None
+        elif key == "spreads":
+            oc = _names(ev, name)
+            if oc not in ("home", "away") or pt is None:
                 continue
-            prices = {}
-            for o in mk.get("outcomes", []):
-                oc = _names(ev, o["name"])
-                if oc:
-                    prices[oc] = float(o["price"])
+            line = float(pt) if oc == "home" else -float(pt)
+        else:
+            continue
+        if oc is None:
+            continue
+        out.setdefault(line, {})[oc] = price
+    return out
+
+
+def _complete(market: str, prices: dict) -> tuple | None:
+    ks = set(prices)
+    if market == "h2h":
+        return THREE_WAY if ks == set(THREE_WAY) else TWO_WAY if ks == set(TWO_WAY) else None
+    if market == "totals":
+        return ("over", "under") if ks == {"over", "under"} else None
+    if market == "spreads":
+        return ("home", "away") if ks == {"home", "away"} else None
+    return None
+
+
+def build_refs(ev: dict, ref_book: str, now: datetime | None = None) -> list[Ref]:
+    """One Ref per (market, line) that the reference book prices, with every other book's
+    price on exactly the same market and line attached."""
+    now = now or datetime.now(timezone.utc)
+    per_book: dict[str, dict] = {}  # book -> market -> (line_map, age)
+    titles: dict[str, str] = {}
+    for bk in ev.get("bookmakers", []):
+        titles[bk["key"]] = bk.get("title") or bk["key"]
+        for mk in bk.get("markets", []):
             ts = mk.get("last_update") or bk.get("last_update")
-            bk_age = (now - parse_iso(ts)).total_seconds() if ts else None
-            if bk["key"] == ref_book:
-                ref_odds = prices
-                age = bk_age
-            else:
-                softs += [(bk["key"], oc, pr) for oc, pr in prices.items()]
-                titles[bk["key"]] = bk.get("title") or bk["key"]
-                if bk_age is not None:
-                    ages[bk["key"]] = bk_age
-    if age is None:
-        return None
-    if set(ref_odds) == set(THREE_WAY):
-        outs = THREE_WAY
-    elif set(ref_odds) == set(TWO_WAY):
-        outs = TWO_WAY
-    else:
-        return None
-    odds = [ref_odds[o] for o in outs]
-    return Ref(
-        event_id=ev["id"],
-        sport=ev.get("sport_key", ""),
-        home=ev["home_team"],
-        away=ev["away_team"],
-        start=parse_iso(ev["commence_time"]),
-        probs=dict(zip(outs, power(odds))),
-        ref_odds=ref_odds,
-        age_s=age,
-        margin=margin(odds),
-        softs=softs,
-        titles=titles,
-        book_ages=ages,
-    )
+            age = (now - parse_iso(ts)).total_seconds() if ts else None
+            per_book.setdefault(bk["key"], {})[mk.get("key")] = (_parse_market(ev, mk), age)
+
+    refs = []
+    for market, (lines, age) in per_book.get(ref_book, {}).items():
+        if age is None:
+            continue
+        for line, prices in lines.items():
+            if market != "h2h" and not _is_half(line):
+                continue
+            outs = _complete(market, prices)
+            if not outs:
+                continue
+            odds = [prices[o] for o in outs]
+            softs, ages = [], {}
+            for book, mkts in per_book.items():
+                if book == ref_book or market not in mkts:
+                    continue
+                b_lines, b_age = mkts[market]
+                for oc, pr in b_lines.get(line, {}).items():
+                    softs.append((book, oc, pr))
+                if line in b_lines and b_age is not None:
+                    ages[book] = b_age
+            refs.append(Ref(
+                event_id=ev["id"],
+                sport=ev.get("sport_key", ""),
+                home=ev["home_team"],
+                away=ev["away_team"],
+                start=parse_iso(ev["commence_time"]),
+                probs=dict(zip(outs, power(odds))),
+                ref_odds=dict(prices),
+                age_s=age,
+                margin=margin(odds),
+                softs=softs,
+                titles={b: titles[b] for b, _, _ in softs},
+                book_ages=ages,
+                market=market,
+                line=line,
+            ))
+    return refs
+
+
+def build_ref(ev: dict, ref_book: str, now: datetime | None = None) -> Ref | None:
+    """Match-result Ref only (used by the automatic Betfair path)."""
+    return next((r for r in build_refs(ev, ref_book, now) if r.market == "h2h"), None)
 
 
 class Scanner:
@@ -257,15 +328,14 @@ class Scanner:
         refs = []
         for sp in sports:
             try:
-                evs = self.api.odds(sp, books, frm=now, to=now + timedelta(hours=self.cfg.lookahead_hours))
+                evs = self.api.odds(sp, books, frm=now, to=now + timedelta(hours=self.cfg.lookahead_hours),
+                                    markets=self.cfg.markets)
             except Exception as e:
                 log.warning("odds %s: %s", sp, e)
                 continue
             self._last_fetch[sp] = time.time()
             for ev in evs:
-                r = build_ref(ev, self.cfg.ref_book, now)
-                if r:
-                    refs.append(r)
+                refs.extend(build_refs(ev, self.cfg.ref_book, now))
         log.info("refs %d from %d leagues (credits left %s)", len(refs), len(sports), self.api.remaining)
         self.last_refs = refs
         return refs
@@ -302,7 +372,9 @@ class Scanner:
     def evaluate(self, refs: list[Ref]) -> tuple[list[Candidate], list[dict]]:
         """Returns (candidates over MIN_EDGE, full table of every priced outcome)."""
         cfg = self.cfg
-        fresh = [r for r in refs if r.age_s <= cfg.max_ref_age_s]
+        # automatic Betfair path: football match odds only
+        fresh = [r for r in refs if r.age_s <= cfg.max_ref_age_s and r.market == "h2h"
+                 and set(r.probs) == set(THREE_WAY)]
         mapped = []
         for r in fresh:
             mid, sels = self._resolve(r)
@@ -337,7 +409,7 @@ class Scanner:
             if r.age_s > self.cfg.max_ref_age_s:
                 continue
             for book, oc, price in r.softs:
-                if book == self.cfg.exchange_book:
+                if book == self.cfg.exchange_book or oc not in r.probs:
                     continue
                 ev = price * r.probs[oc] - 1  # no commission at a bookie
                 if self.cfg.alert_min_edge <= ev <= self.cfg.max_edge:

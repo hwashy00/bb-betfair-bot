@@ -160,3 +160,62 @@ def test_telegram_commands_only_from_owner(monkeypatch):
     n.pending = ["/status"]
     assert n.commands() == ["/status", "/off"]
     assert n._offset == 4
+
+
+def _multi():
+    ts = (NOW - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
+    def mk(totals, spreads, alt_line=False):
+        line = 2.75 if alt_line else 2.5
+        return [
+            {"key": "h2h", "last_update": ts, "outcomes": [
+                {"name": "Hull City", "price": 2.1}, {"name": "Draw", "price": 3.5}, {"name": "Stoke City", "price": 3.8}]},
+            {"key": "totals", "last_update": ts, "outcomes": [
+                {"name": "Over", "price": totals[0], "point": line}, {"name": "Under", "price": totals[1], "point": line}]},
+            {"key": "spreads", "last_update": ts, "outcomes": [
+                {"name": "Hull City", "price": spreads[0], "point": -0.5},
+                {"name": "Stoke City", "price": spreads[1], "point": 0.5}]},
+        ]
+    return {"id": "evM", "sport_key": "soccer_efl_champ", "home_team": "Hull City", "away_team": "Stoke City",
+            "commence_time": (NOW + timedelta(hours=3)).isoformat().replace("+00:00", "Z"),
+            "bookmakers": [
+                {"key": "pinnacle", "markets": mk((1.95, 1.95), (2.10, 1.80))},
+                {"key": "betfair_ex_uk", "markets": mk((2.20, 1.75), (2.12, 1.80))},
+                {"key": "williamhill", "markets": mk((2.30, 1.60), (2.0, 1.8), alt_line=True)},
+            ]}
+
+
+def test_totals_and_spreads(tmp_path):
+    from bbbot.scanner import build_refs
+
+    cfg = _cfg(tmp_path)
+    refs = {r.market: r for r in build_refs(_multi(), "pinnacle")}
+    assert set(refs) == {"h2h", "totals", "spreads"}
+    t = refs["totals"]
+    assert t.line == 2.5 and t.key == "evM|totals|2.5"
+    assert {b for b, _, _ in t.softs} == {"betfair_ex_uk"}  # WH has 2.75 line -> not compared
+    s = refs["spreads"]
+    assert s.line == -0.5 and s.selection("home") == "Hull City -0.5" and s.selection("away") == "Stoke City +0.5"
+
+    alerts = exchange_alerts(list(refs.values()), cfg)
+    over = [a for a in alerts if a.ref.market == "totals"]
+    assert [a.outcome for a in over] == ["over"]
+    assert "BACK Over 2.5 @ 2.20" in over[0].text() and "Over/Under 2.5 Goals" in over[0].text()
+
+    led = Ledger(cfg.db_path)
+    assert record_alert(led, over[0])
+    led.record_closing(t.key, t.probs)
+
+    class Api:
+        def scores(self, sport, days_from=3):
+            return [{"id": "evM", "completed": True, "home_team": "Hull City", "away_team": "Stoke City",
+                     "scores": [{"name": "Hull City", "score": "2"}, {"name": "Stoke City", "score": "1"}]}]
+
+    assert settle_alerts(led, Api(), 0.02) == 1  # 3 goals > 2.5 -> over wins
+    assert led.report("alert")[0]["pnl"] > 0
+    assert led.clv("alert")[0] == 1
+
+
+def test_quarter_lines_skipped():
+    from bbbot.scanner import _is_half
+    assert _is_half(2.5) and _is_half(-0.5) and _is_half(-1.5)
+    assert not _is_half(2.25) and not _is_half(2.0) and not _is_half(-0.75)

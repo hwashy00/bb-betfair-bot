@@ -31,11 +31,11 @@ class BetAlert:
 
     @property
     def key(self) -> str:
-        return f"{self.ref.event_id}:{self.outcome}"
+        return f"{self.ref.key}:{self.outcome}"
 
     @property
     def selection(self) -> str:
-        return {"home": self.ref.home, "away": self.ref.away, "draw": "The Draw"}[self.outcome]
+        return self.ref.selection(self.outcome)
 
     def text(self) -> str:
         fair = 1 / self.ref.probs[self.outcome]
@@ -47,7 +47,7 @@ class BetAlert:
             f"Fair {fair:.2f} · EV {self.ev * 100:+.1f}% after commission\n"
             f"Stake {stake}\n"
             f"{self.ref.home} v {self.ref.away} · KO {ko} UTC\n"
-            f"Betfair Exchange › {sport_label(self.ref.sport)}"
+            f"Betfair Exchange › {sport_label(self.ref.sport).split(' › ')[0]} › {self.ref.market_label()}"
         )
 
 
@@ -83,12 +83,12 @@ def exchange_alerts(refs: list[Ref], cfg) -> list[BetAlert]:
 
 def record_alert(ledger, a: BetAlert) -> bool:
     """Log the alert as a notional bet at the alerted price so report/CLV work. False if already logged."""
-    if ledger.already_bet(a.ref.event_id, OUTCOMES.index(a.outcome), "alert"):
+    if ledger.already_bet(a.ref.key, OUTCOMES.index(a.outcome), "alert"):
         return False
     ledger.add_bet(
-        bb_id=f"{a.ref.event_id}:{a.outcome}:{int(time.time() // 60)}",
+        bb_id=f"{a.ref.key}:{a.outcome}:{int(time.time() // 60)}",
         mode="alert",
-        market_id=a.ref.event_id,
+        market_id=a.ref.key,
         selection_id=OUTCOMES.index(a.outcome),
         runner=a.selection,
         event=f"{a.ref.sport}|{a.ref.home} v {a.ref.away}",
@@ -100,15 +100,43 @@ def record_alert(ledger, a: BetAlert) -> bool:
     return True
 
 
-def result_from_score(game: dict) -> str | None:
-    """home / draw / away from an Odds API /scores entry, or None if not finished."""
+def _scores(game: dict) -> tuple[float, float] | None:
     if not game.get("completed") or not game.get("scores"):
         return None
     s = {x["name"]: float(x["score"]) for x in game["scores"]}
     h, a = s.get(game["home_team"]), s.get(game["away_team"])
     if h is None or a is None:
         return None
+    return h, a
+
+
+def result_from_score(game: dict) -> str | None:
+    """home / draw / away from an Odds API /scores entry, or None if not finished."""
+    sc = _scores(game)
+    if sc is None:
+        return None
+    h, a = sc
     return "home" if h > a else "away" if a > h else "draw"
+
+
+def outcome_won(game: dict, market: str, line: float | None, outcome: str) -> bool | None:
+    sc = _scores(game)
+    if sc is None:
+        return None
+    h, a = sc
+    if market == "totals":
+        return (h + a > line) if outcome == "over" else (h + a < line)
+    if market == "spreads":
+        diff = h + line - a  # home handicap applied
+        return diff > 0 if outcome == "home" else diff < 0
+    return result_from_score(game) == outcome
+
+
+def _split_key(market_id: str) -> tuple[str, str, float | None]:
+    if "|" not in market_id:
+        return market_id, "h2h", None
+    ev, market, line = market_id.split("|")
+    return ev, market, float(line)
 
 
 def settle_alerts(ledger, api, commission: float) -> int:
@@ -127,11 +155,11 @@ def settle_alerts(ledger, api, commission: float) -> int:
             log.warning("scores %s: %s", sport, e)
             continue
         for r in items:
-            g = games.get(r["market_id"])
-            res = result_from_score(g) if g else None
-            if res is None:
+            ev_id, market, line = _split_key(r["market_id"])
+            g = games.get(ev_id)
+            won = outcome_won(g, market, line, OUTCOMES[r["selection_id"]]) if g else None
+            if won is None:
                 continue
-            won = OUTCOMES[r["selection_id"]] == res
             profit = r["stake"] * (r["price"] - 1) * (1 - commission) if won else -r["stake"]
             ledger.settle(r["id"], "WINNER" if won else "LOSER", round(profit, 2))
             done += 1

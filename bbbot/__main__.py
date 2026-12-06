@@ -236,7 +236,7 @@ def _run_alerts(cfg: Config) -> None:
             if sports:
                 refs = sc.fetch_refs(sports)
                 for r in refs:
-                    ledger.record_closing(r.event_id, r.probs)
+                    ledger.record_closing(r.key, r.probs)
                 alerts = exchange_alerts(refs, cfg)
                 for a in alerts:
                     is_new = record_alert(ledger, a)
@@ -244,12 +244,16 @@ def _run_alerts(cfg: Config) -> None:
                         note.once(a.key, a.price, a.text())
                 for a in sc.soft_alerts(refs):
                     note.once(a.key, a.price, a.text())
-                with_bf = sum(1 for r in refs if cfg.exchange_book in r.book_ages)
-                fresh = sum(1 for r in refs if r.age_s <= cfg.max_ref_age_s)
-                log.info("scanned %s: %d games, %d with Betfair prices, %d fresh Pinnacle, %d alert(s)",
-                         ",".join(sports), len(refs), with_bf, fresh, len(alerts))
+                games = len({r.event_id for r in refs})
+                by_mkt = {}
+                for r in refs:
+                    m_ = by_mkt.setdefault(r.market, [0, 0])
+                    m_[0] += 1
+                    m_[1] += cfg.exchange_book in r.book_ages
+                mk_txt = ", ".join(f"{k} {v[0]} ({v[1]} on Betfair)" for k, v in sorted(by_mkt.items()))
+                log.info("scanned %d leagues: %d games | %s | %d alert(s)", len(sports), games, mk_txt, len(alerts))
                 last_scan = (f"{time.strftime('%H:%M', time.gmtime())} UTC – {len(sports)} leagues, "
-                             f"{len(refs)} games, {len(alerts)} alert(s)")
+                             f"{games} games, {mk_txt}, {len(alerts)} alert(s)")
             elif not sc.active_sports():
                 log.info("no games within %sh - waiting", cfg.lookahead_hours)
             if time.time() - last_settle > 3 * 3600:

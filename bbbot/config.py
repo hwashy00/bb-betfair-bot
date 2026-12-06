@@ -52,6 +52,7 @@ class Config:
             if s.strip()
         ]
     )
+    markets: str = field(default_factory=lambda: os.getenv("MARKETS", "h2h,totals,spreads"))
     ref_book: str = field(default_factory=lambda: os.getenv("REF_BOOK", "pinnacle"))
     max_ref_age_s: float = field(default_factory=lambda: _f("MAX_REF_AGE_S", 60))
     max_edge: float = field(default_factory=lambda: _f("MAX_EDGE", 0.15))  # above this = probably stale/mismatch
