@@ -211,11 +211,18 @@ def _run_alerts(cfg: Config) -> None:
                 refs = sc.fetch_refs(sports)
                 for r in refs:
                     ledger.record_closing(r.event_id, r.probs)
-                for a in exchange_alerts(refs, cfg):
+                alerts = exchange_alerts(refs, cfg)
+                for a in alerts:
                     record_alert(ledger, a)
                     note.once(a.key, a.price, a.text())
                 for a in sc.soft_alerts(refs):
                     note.once(a.key, a.price, a.text())
+                with_bf = sum(1 for r in refs if cfg.exchange_book in r.book_ages)
+                fresh = sum(1 for r in refs if r.age_s <= cfg.max_ref_age_s)
+                log.info("scanned %s: %d games, %d with Betfair prices, %d fresh Pinnacle, %d alert(s)",
+                         ",".join(sports), len(refs), with_bf, fresh, len(alerts))
+            else:
+                log.info("no games within %sh in %d leagues - waiting", cfg.lookahead_hours, len(cfg.sport_keys))
             if time.time() - last_settle > 3 * 3600:
                 n = settle_alerts(ledger, sc.api, cfg.commission)
                 if n:
