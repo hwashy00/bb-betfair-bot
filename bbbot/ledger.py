@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals (
@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS bets (
     result TEXT, profit REAL, settled_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS bets_sel ON bets(market_id, selection_id, mode);
+CREATE TABLE IF NOT EXISTS league_stats (
+    day TEXT, sport TEXT, scans INTEGER, credits INTEGER, games INTEGER, markets INTEGER,
+    bf_markets INTEGER, alerts INTEGER, PRIMARY KEY (day, sport)
+);
 CREATE TABLE IF NOT EXISTS closing (
     event_id TEXT, outcome TEXT, p REAL, at TEXT, PRIMARY KEY (event_id, outcome)
 );
@@ -132,6 +136,54 @@ class Ledger:
             if c:
                 vals.append(r["price"] * c["p"] - 1)
         return len(vals), (sum(vals) / len(vals) if vals else 0.0)
+
+    # ---- per-league scoreboard ----
+    def add_league_stats(self, sport: str, credits: int, games: int, markets: int, bf_markets: int,
+                         alerts: int) -> None:
+        day = datetime.now(timezone.utc).date().isoformat()
+        self.db.execute(
+            "INSERT INTO league_stats VALUES (?,?,1,?,?,?,?,?) ON CONFLICT(day, sport) DO UPDATE SET"
+            " scans=scans+1, credits=credits+excluded.credits, games=max(games, excluded.games),"
+            " markets=markets+excluded.markets, bf_markets=bf_markets+excluded.bf_markets,"
+            " alerts=alerts+excluded.alerts",
+            (day, sport, credits, games, markets, bf_markets, alerts),
+        )
+        self.db.commit()
+
+    def league_board(self, days: int = 7) -> list[dict]:
+        since = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()
+        rows = self.db.execute(
+            "SELECT sport, SUM(scans) scans, SUM(credits) credits, SUM(markets) markets,"
+            " SUM(bf_markets) bf, SUM(alerts) alerts FROM league_stats WHERE day>=? GROUP BY sport",
+            (since,),
+        ).fetchall()
+        board = {r["sport"]: {"sport": r["sport"], "scans": r["scans"], "credits": r["credits"] or 0,
+                              "bf_pct": (r["bf"] / r["markets"] * 100) if r["markets"] else 0.0,
+                              "alerts": r["alerts"] or 0, "clv_n": 0, "clv": 0.0, "pnl": 0.0}
+                 for r in rows}
+        # CLV + P&L per league from logged alerts
+        bets = self.db.execute(
+            "SELECT bb_id, price, event, profit FROM bets WHERE mode='alert' AND placed_at>=?", (since,)
+        ).fetchall()
+        sums: dict[str, list[float]] = {}
+        for b in bets:
+            sport = (b["event"] or "").split("|", 1)[0]
+            if sport not in board:
+                continue
+            board[sport]["pnl"] += b["profit"] or 0.0
+            parts = (b["bb_id"] or "").split(":")
+            if len(parts) < 2:
+                continue
+            c = self.db.execute("SELECT p FROM closing WHERE event_id=? AND outcome=?", (parts[0], parts[1])).fetchone()
+            if c:
+                sums.setdefault(sport, []).append(b["price"] * c["p"] - 1)
+        for sport, vals in sums.items():
+            board[sport]["clv_n"] = len(vals)
+            board[sport]["clv"] = sum(vals) / len(vals)
+        return sorted(board.values(), key=lambda x: (-x["alerts"], -x["credits"]))
+
+    def dead_leagues(self, min_credits: int, days: int = 7) -> set[str]:
+        return {r["sport"] for r in self.league_board(days) if r["alerts"] == 0 and r["credits"] >= min_credits}
 
     def reject_reasons(self):
         return self.db.execute(

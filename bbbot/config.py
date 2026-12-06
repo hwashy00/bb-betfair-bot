@@ -75,6 +75,9 @@ class Config:
     alert_min_edge: float = field(default_factory=lambda: _f("ALERT_MIN_EDGE", 0.04))
     telegram_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
+    # Skip leagues that spent >= TRIM_MIN_CREDITS in the last 7 days without a single alert (rechecked daily)
+    auto_trim: bool = field(default_factory=lambda: _b("AUTO_TRIM", False))
+    trim_min_credits: int = field(default_factory=lambda: _i("TRIM_MIN_CREDITS", 150))
     # Only scan between these UK hours, e.g. "08-23". Empty = always.
     active_hours: str = field(default_factory=lambda: os.getenv("ACTIVE_HOURS", ""))
     # Optional different hours for Saturday and Sunday, e.g. "10-22". Empty = same as ACTIVE_HOURS.

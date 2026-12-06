@@ -185,9 +185,15 @@ def _run_oddsapi(cfg: Config, bf, ledger, engine) -> None:
             if time.time() - last_settle > 300:
                 engine.settle()
                 last_settle = time.time()
+            if cfg.auto_trim and time.time() - last_trim > 3600:
+                sc.dead = ledger.dead_leagues(cfg.trim_min_credits)
+                if sc.dead:
+                    log.info("auto-trim: %d dead leagues checked once a day: %s", len(sc.dead), ",".join(sorted(sc.dead)))
+                last_trim = time.time()
             now = time.gmtime()
             if now.tm_hour == cfg.daily_report_hour and last_report_day != now.tm_yday:
-                note.send(f"Daily report\n{report_text(cfg)}\nOdds API credits left: {sc.api.remaining}")
+                note.send(f"Daily report\n{report_text(cfg)}\n\n{league_text(cfg, top=6)}"
+                          f"\nOdds API credits left: {sc.api.remaining}")
                 last_report_day = now.tm_yday
         except Exception:
             log.exception("loop error")
@@ -238,7 +244,7 @@ def _run_alerts(cfg: Config) -> None:
     note.send(f"bbbot started (alerts), {watching}, every {int(cfg.fast_poll_seconds)}s near KO / "
               f"{int(cfg.slow_poll_seconds)}s otherwise" + (" · Betfair API on" if bfp else ""))
     paused_file = Path(cfg.db_path).resolve().parent / "PAUSED"
-    last_settle, last_report_day = 0.0, None
+    last_settle, last_report_day, last_trim = 0.0, None, 0.0
     last_scan = "no scan yet"
     was_active = None
     while True:
@@ -256,9 +262,11 @@ def _run_alerts(cfg: Config) -> None:
                 note.send(f"{state}\nLast scan: {last_scan}\nOdds API credits left: {sc.api.remaining}")
             elif cmd == "/report":
                 note.send(report_text(cfg))
+            elif cmd == "/leagues":
+                note.send(league_text(cfg, top=25))
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
-                          "/report – P&L and CLV so far")
+                          "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -280,10 +288,18 @@ def _run_alerts(cfg: Config) -> None:
                 for r in refs:
                     ledger.record_closing(r.key, r.probs)
                 alerts = exchange_alerts(refs, cfg)
+                new_by_sport: dict[str, int] = {}
                 for a in alerts:
                     is_new = record_alert(ledger, a)
+                    if is_new:
+                        new_by_sport[a.ref.sport] = new_by_sport.get(a.ref.sport, 0) + 1
                     if is_new or a.key in note.sent:  # no repeats after a restart; re-alert only if price improves
                         note.once(a.key, a.price, a.text())
+                for sp, st in sc.fetch_stats.items():
+                    sp_refs = [r for r in refs if r.sport == sp]
+                    ledger.add_league_stats(sp, st["credits"], st["games"], len(sp_refs),
+                                            sum(cfg.exchange_book in r.book_ages for r in sp_refs),
+                                            new_by_sport.get(sp, 0))
                 for a in sc.soft_alerts(refs):
                     note.once(a.key, a.price, a.text())
                 games = len({r.event_id for r in refs})
@@ -303,9 +319,15 @@ def _run_alerts(cfg: Config) -> None:
                 if n:
                     log.info("settled %d alerts", n)
                 last_settle = time.time()
+            if cfg.auto_trim and time.time() - last_trim > 3600:
+                sc.dead = ledger.dead_leagues(cfg.trim_min_credits)
+                if sc.dead:
+                    log.info("auto-trim: %d dead leagues checked once a day: %s", len(sc.dead), ",".join(sorted(sc.dead)))
+                last_trim = time.time()
             now = time.gmtime()
             if now.tm_hour == cfg.daily_report_hour and last_report_day != now.tm_yday:
-                note.send(f"Daily report\n{report_text(cfg)}\nOdds API credits left: {sc.api.remaining}")
+                note.send(f"Daily report\n{report_text(cfg)}\n\n{league_text(cfg, top=6)}"
+                          f"\nOdds API credits left: {sc.api.remaining}")
                 last_report_day = now.tm_yday
         except Exception:
             log.exception("loop error")
@@ -403,8 +425,29 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
     return "\n".join(lines)
 
 
+def league_text(cfg: Config, top: int = 10) -> str:
+    board = Ledger(cfg.db_path).league_board(7)
+    if not board:
+        return "League scoreboard: no data yet"
+    lines = ["League scoreboard (7 days): alerts · CLV · credits · Betfair coverage"]
+    live = [b for b in board if b["alerts"] > 0]
+    for b in live[:top]:
+        clv = f"CLV {b['clv']*100:+.1f}% ({b['clv_n']})" if b["clv_n"] else "CLV –"
+        lines.append(f"• {b['sport']}: {b['alerts']} alerts · {clv} · {b['credits']}cr · BF {b['bf_pct']:.0f}%")
+    dead = sorted((b for b in board if b["alerts"] == 0), key=lambda x: -x["credits"])
+    if dead:
+        spent = sum(b["credits"] for b in dead)
+        lines.append(f"No alerts: {len(dead)} leagues, {spent} credits"
+                     + (" – top: " + ", ".join(f"{b['sport']} ({b['credits']})" for b in dead[:5]) if dead else ""))
+    if cfg.auto_trim:
+        lines.append(f"Auto-trim ON: leagues with {cfg.trim_min_credits}+ credits and no alerts are checked once a day")
+    return "\n".join(lines)
+
+
 def cmd_report(cfg: Config) -> None:
     print(report_text(cfg))
+    print()
+    print(league_text(cfg, top=50))
 
 
 def main(argv: list[str] | None = None) -> None:

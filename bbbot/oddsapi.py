@@ -30,12 +30,17 @@ class OddsApi:
         self.session = requests.Session()
         self.remaining: str | None = None
         self.used: str | None = None
+        self.last_cost: int | None = None
 
     def _get(self, path: str, **params):
         params["apiKey"] = self.key
         r = self.session.get(f"{BASE}{path}", params=params, timeout=15)
         self.remaining = r.headers.get("x-requests-remaining", self.remaining)
         self.used = r.headers.get("x-requests-used", self.used)
+        try:
+            self.last_cost = int(r.headers.get("x-requests-last", ""))
+        except ValueError:
+            self.last_cost = None
         if r.status_code == 401:
             raise OddsApiError("Odds API key rejected")
         if r.status_code == 429:

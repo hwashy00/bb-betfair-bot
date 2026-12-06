@@ -257,6 +257,8 @@ class Scanner:
         self._events: dict[str, list[datetime]] = {}
         self._events_at = 0.0
         self._last_fetch: dict[str, float] = {}
+        self.fetch_stats: dict[str, dict] = {}
+        self.dead: set[str] = set()  # leagues auto-trim says to skip (rechecked once a day)
         self._all: list[str] = []
         self._sports_at = 0.0
         self.last_refs: list[Ref] = []
@@ -317,6 +319,8 @@ class Scanner:
             if not ahead:
                 continue
             interval = self.cfg.fast_poll_seconds if min(ahead) <= fast_window else self.cfg.slow_poll_seconds
+            if sp in self.dead:
+                interval = max(interval, 24 * 3600)  # dead league: one recheck a day
             if time.time() - last.get(sp, 0) >= interval - 5:
                 due.append(sp)
         return due
@@ -327,6 +331,7 @@ class Scanner:
         if self.cfg.mode == "alert" and self.cfg.exchange_book not in books:
             books.append(self.cfg.exchange_book)
         refs = []
+        self.fetch_stats = {}
         for sp in sports:
             try:
                 mk = self.cfg.markets_soccer if (sp.startswith("soccer") and self.cfg.markets_soccer) else self.cfg.markets
@@ -336,6 +341,10 @@ class Scanner:
                 log.warning("odds %s: %s", sp, e)
                 continue
             self._last_fetch[sp] = time.time()
+            cost = getattr(self.api, "last_cost", None)
+            if cost is None:  # estimate: 1 credit per market per 10 bookmakers
+                cost = len(mk.split(",")) * -(-len(books) // 10)
+            self.fetch_stats[sp] = {"credits": cost, "games": len(evs)}
             for ev in evs:
                 refs.extend(build_refs(ev, self.cfg.ref_book, now))
         log.info("refs %d from %d leagues (credits left %s)", len(refs), len(sports), self.api.remaining)
