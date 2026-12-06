@@ -8,7 +8,7 @@ CERTS=/opt/bbbot/certs
 
 setvar() {
   local name="$1" value="$2"
-  if grep -q "^${name}=" "$ENV"; then sed -i "s|^${name}=.*|${name}=${value}|" "$ENV"; else echo "${name}=${value}" >> "$ENV"; fi
+  if grep -q "^${name}=" "$ENV"; then local esc; esc=$(printf '%s' "$value" | sed -e 's/[\\/&|]/\\&/g'); sed -i "s|^${name}=.*|${name}=${esc}|" "$ENV"; else echo "${name}=${value}" >> "$ENV"; fi
 }
 undouble() {  # if a value was pasted twice (abcabc) keep one copy
   local v="$1" n=$(( ${#1} / 2 ))

@@ -8,7 +8,7 @@ ENV=/opt/bbbot/.env
 setvar() {  # setvar NAME VALUE  - replace the line if present, else append
   local name="$1" value="$2"
   if grep -q "^${name}=" "$ENV"; then
-    sed -i "s|^${name}=.*|${name}=${value}|" "$ENV"
+    local esc; esc=$(printf '%s' "$value" | sed -e 's/[\\/&|]/\\&/g'); sed -i "s|^${name}=.*|${name}=${esc}|" "$ENV"
   else
     echo "${name}=${value}" >> "$ENV"
   fi
