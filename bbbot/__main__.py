@@ -101,7 +101,7 @@ def cmd_scan_alerts(cfg: Config) -> None:
     rows = []
     for r in refs:
         ex = {oc: pr for bk, oc, pr in r.softs if bk == cfg.exchange_book}
-        for oc in OUTCOMES:
+        for oc in r.probs:
             if oc in ex:
                 rows.append((ev_after_commission(r.probs[oc], ex[oc], cfg.commission), 1 / r.probs[oc], ex[oc], oc,
                              f"{r.home} v {r.away}", r.age_s, r.book_ages.get(cfg.exchange_book, -1)))
@@ -198,7 +198,9 @@ def _run_alerts(cfg: Config) -> None:
     if not (cfg.telegram_token and cfg.telegram_chat_id):
         log.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set - alerts only go to the log")
     log.info("alert mode, est. Odds API credits/month: ~%d", cfg.monthly_credit_estimate())
-    note.send(f"bbbot started (alerts), {len(cfg.sport_keys)} leagues, every {int(cfg.odds_poll_seconds)}s")
+    watching = "all sports" if [k.lower() for k in cfg.sport_keys] == ["all"] else f"{len(cfg.sport_keys)} leagues"
+    note.send(f"bbbot started (alerts), {watching}, every {int(cfg.fast_poll_seconds)}s near KO / "
+              f"{int(cfg.slow_poll_seconds)}s otherwise")
     last_settle, last_report_day = 0.0, None
     while True:
         if cfg.kill_switch_on():
@@ -206,7 +208,7 @@ def _run_alerts(cfg: Config) -> None:
             continue
         t0 = time.time()
         try:
-            sports = sc.active_sports()
+            sports = sc.due_sports()
             if sports:
                 refs = sc.fetch_refs(sports)
                 for r in refs:
@@ -221,8 +223,8 @@ def _run_alerts(cfg: Config) -> None:
                 fresh = sum(1 for r in refs if r.age_s <= cfg.max_ref_age_s)
                 log.info("scanned %s: %d games, %d with Betfair prices, %d fresh Pinnacle, %d alert(s)",
                          ",".join(sports), len(refs), with_bf, fresh, len(alerts))
-            else:
-                log.info("no games within %sh in %d leagues - waiting", cfg.lookahead_hours, len(cfg.sport_keys))
+            elif not sc.active_sports():
+                log.info("no games within %sh - waiting", cfg.lookahead_hours)
             if time.time() - last_settle > 3 * 3600:
                 n = settle_alerts(ledger, sc.api, cfg.commission)
                 if n:
@@ -234,7 +236,7 @@ def _run_alerts(cfg: Config) -> None:
                 last_report_day = now.tm_yday
         except Exception:
             log.exception("loop error")
-        time.sleep(max(10.0, cfg.odds_poll_seconds - (time.time() - t0)))
+        time.sleep(max(10.0, min(60.0, cfg.fast_poll_seconds / 2) - (time.time() - t0)))
 
 
 def cmd_run(cfg: Config) -> None:

@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 
 from .pricing import ev_after_commission, stake_size
-from .scanner import OUTCOMES, Ref
+from .scanner import OUTCOMES, Ref, sport_label
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class BetAlert:
             f"Fair {fair:.2f} · EV {self.ev * 100:+.1f}% after commission\n"
             f"Stake {stake}\n"
             f"{self.ref.home} v {self.ref.away} · KO {ko} UTC\n"
-            f"Betfair Exchange › Football › Match Odds"
+            f"Betfair Exchange › {sport_label(self.ref.sport)}"
         )
 
 
@@ -63,7 +63,7 @@ def exchange_alerts(refs: list[Ref], cfg) -> list[BetAlert]:
         if mins_to_ko < cfg.min_minutes_to_start:
             continue
         prices = {oc: pr for bk, oc, pr in r.softs if bk == cfg.exchange_book}
-        for oc in OUTCOMES:
+        for oc in r.probs:
             price = prices.get(oc)
             if not price or not (cfg.min_odds <= price <= cfg.max_odds):
                 continue

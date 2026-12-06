@@ -83,3 +83,53 @@ def test_result_from_score():
          "scores": [{"name": "A", "score": "1"}, {"name": "B", "score": "1"}]}
     assert result_from_score(g) == "draw"
     assert result_from_score({**g, "completed": False}) is None
+
+
+def _nba(home_price=2.30, bf_home=2.60):
+    ts = (NOW - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
+    def mk(h, a):
+        return [{"key": "h2h", "last_update": ts, "outcomes": [
+            {"name": "Lakers", "price": h}, {"name": "Celtics", "price": a}]}]
+    return {"id": "nba1", "sport_key": "basketball_nba", "home_team": "Lakers", "away_team": "Celtics",
+            "commence_time": (NOW + timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+            "bookmakers": [{"key": "pinnacle", "markets": mk(home_price, 1.66)},
+                           {"key": "betfair_ex_uk", "markets": mk(bf_home, 1.60)}]}
+
+
+def test_two_way_sport(tmp_path):
+    cfg = _cfg(tmp_path)
+    r = build_ref(_nba(), "pinnacle")
+    assert set(r.probs) == {"home", "away"} and sum(r.probs.values()) == pytest.approx(1)
+    alerts = exchange_alerts([r], cfg)
+    assert [a.outcome for a in alerts] == ["home"]
+    assert "Basketball › Moneyline" in alerts[0].text()
+    led = Ledger(cfg.db_path)
+    assert record_alert(led, alerts[0])
+
+
+def test_smart_polling_and_all_sports(tmp_path, monkeypatch):
+    from bbbot.scanner import Scanner
+
+    cfg = _cfg(tmp_path)
+    cfg.sport_keys = ["all"]
+    cfg.exclude_sports = ["cricket"]
+
+    class Api:
+        def sports(self):
+            return [{"key": "basketball_nba", "active": True, "has_outrights": False},
+                    {"key": "soccer_efl_champ", "active": True, "has_outrights": False},
+                    {"key": "golf_masters_winner", "active": True, "has_outrights": True},
+                    {"key": "cricket_test_match", "active": True, "has_outrights": False}]
+
+        def events(self, sp):
+            hours = {"basketball_nba": 1, "soccer_efl_champ": 10}[sp]
+            return [{"commence_time": (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()}]
+
+    monkeypatch.setattr("bbbot.scanner.time.sleep", lambda s: None)
+    sc = Scanner(cfg, None, Api())
+    assert sc.sport_list() == ["basketball_nba", "soccer_efl_champ"]
+    assert set(sc.due_sports()) == {"basketball_nba", "soccer_efl_champ"}
+    import time as _t
+    sc._last_fetch = {"basketball_nba": _t.time() - 130, "soccer_efl_champ": _t.time() - 130}
+    # NBA tips off within 90 min -> fast (120s) -> due; Championship 10h away -> slow (900s) -> not due
+    assert sc.due_sports() == ["basketball_nba"]

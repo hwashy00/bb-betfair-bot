@@ -55,7 +55,13 @@ class Config:
     ref_book: str = field(default_factory=lambda: os.getenv("REF_BOOK", "pinnacle"))
     max_ref_age_s: float = field(default_factory=lambda: _f("MAX_REF_AGE_S", 60))
     max_edge: float = field(default_factory=lambda: _f("MAX_EDGE", 0.15))  # above this = probably stale/mismatch
-    lookahead_hours: float = field(default_factory=lambda: _f("LOOKAHEAD_HOURS", 6))
+    lookahead_hours: float = field(default_factory=lambda: _f("LOOKAHEAD_HOURS", 24))
+    fast_poll_seconds: float = field(default_factory=lambda: _f("FAST_POLL_SECONDS", 120))
+    slow_poll_seconds: float = field(default_factory=lambda: _f("SLOW_POLL_SECONDS", 900))
+    fast_window_min: float = field(default_factory=lambda: _f("FAST_WINDOW_MIN", 90))
+    exclude_sports: list[str] = field(
+        default_factory=lambda: [s.strip() for s in os.getenv("EXCLUDE_SPORTS", "").split(",") if s.strip()]
+    )
     odds_poll_seconds: float = field(default_factory=lambda: _f("ODDS_POLL_SECONDS", 300))
     alert_books: list[str] = field(
         default_factory=lambda: [s.strip() for s in os.getenv("ALERT_BOOKS", "").split(",") if s.strip()]
