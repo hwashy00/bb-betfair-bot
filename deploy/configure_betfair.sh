@@ -26,11 +26,14 @@ setvar BF_CERTS_DIR "$CERTS"
 setvar MARKETS_SOCCER "h2h,totals,spreads"
 chmod 600 "$ENV"; chown bbbot:bbbot "$ENV"
 
-if [ ! -f "$CERTS/client-2048.crt" ]; then
+if [ "${NEWCERT:-0}" = "1" ] || [ ! -f "$CERTS/client-2048.crt" ]; then
   mkdir -p "$CERTS"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 730 \
-    -keyout "$CERTS/client-2048.key" -out "$CERTS/client-2048.crt" -subj "/CN=bbbot" \
-    -addext "keyUsage=digitalSignature,keyEncipherment" -addext "extendedKeyUsage=clientAuth" 2>/dev/null
+  openssl genrsa -out "$CERTS/client-2048.key" 2048 2>/dev/null
+  openssl req -new -key "$CERTS/client-2048.key" -out "$CERTS/client-2048.csr" -subj "/CN=bbbot"
+  printf "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth\n" > "$CERTS/ext.cnf"
+  openssl x509 -req -days 730 -in "$CERTS/client-2048.csr" -signkey "$CERTS/client-2048.key" \
+    -out "$CERTS/client-2048.crt" -extfile "$CERTS/ext.cnf" 2>/dev/null
+  rm -f "$CERTS/client-2048.csr" "$CERTS/ext.cnf"
   chmod 600 "$CERTS/client-2048.key"
 fi
 chown -R bbbot:bbbot "$CERTS"
