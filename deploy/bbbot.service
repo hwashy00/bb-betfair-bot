@@ -1,0 +1,18 @@
+[Unit]
+Description=bbbot - Betfair value bot
+After=network-online.target
+Wants=network-online.target
+# Stop restart-looping if something is badly wrong (e.g. bad keys)
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=bbbot
+WorkingDirectory=/opt/bbbot
+ExecStart=/opt/bbbot/.venv/bin/python -m bbbot run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

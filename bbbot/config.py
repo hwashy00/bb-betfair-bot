@@ -1,0 +1,135 @@
+"""Settings, read from environment variables (or a .env file)."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:  # dotenv is optional
+    pass
+
+
+def _f(name: str, default: float) -> float:
+    return float(os.getenv(name, default))
+
+
+def _i(name: str, default: int) -> int:
+    return int(os.getenv(name, default))
+
+
+def _b(name: str, default: bool) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _ids(name: str) -> set[int]:
+    raw = os.getenv(name, "").strip()
+    return {int(x) for x in raw.split(",") if x.strip()}
+
+
+@dataclass
+class Config:
+    # --- mode ---
+    # alert: phone alerts only, no Betfair API needed | paper: auto, fake money | live: auto, real money
+    mode: str = field(default_factory=lambda: os.getenv("MODE", "alert").lower())
+
+    # --- signal source ---
+    source: str = field(default_factory=lambda: os.getenv("SOURCE", "oddsapi").lower())  # oddsapi | betburger
+
+    # --- own value detection (The Odds API) ---
+    odds_api_key: str = field(default_factory=lambda: os.getenv("ODDS_API_KEY", ""))
+    sport_keys: list[str] = field(
+        default_factory=lambda: [
+            s.strip()
+            for s in os.getenv(
+                "SPORT_KEYS",
+                "soccer_efl_champ,soccer_england_league1,soccer_england_league2,soccer_germany_bundesliga2",
+            ).split(",")
+            if s.strip()
+        ]
+    )
+    ref_book: str = field(default_factory=lambda: os.getenv("REF_BOOK", "pinnacle"))
+    max_ref_age_s: float = field(default_factory=lambda: _f("MAX_REF_AGE_S", 60))
+    max_edge: float = field(default_factory=lambda: _f("MAX_EDGE", 0.15))  # above this = probably stale/mismatch
+    lookahead_hours: float = field(default_factory=lambda: _f("LOOKAHEAD_HOURS", 6))
+    odds_poll_seconds: float = field(default_factory=lambda: _f("ODDS_POLL_SECONDS", 300))
+    alert_books: list[str] = field(
+        default_factory=lambda: [s.strip() for s in os.getenv("ALERT_BOOKS", "").split(",") if s.strip()]
+    )
+    exchange_book: str = field(default_factory=lambda: os.getenv("EXCHANGE_BOOK", "betfair_ex_uk"))
+    max_exchange_age_s: float = field(default_factory=lambda: _f("MAX_EXCHANGE_AGE_S", 180))
+    alert_min_edge: float = field(default_factory=lambda: _f("ALERT_MIN_EDGE", 0.04))
+    telegram_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
+    telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
+    daily_report_hour: int = field(default_factory=lambda: _i("DAILY_REPORT_HOUR", 22))  # UTC
+
+    # --- BetBurger ---
+    bb_token: str = field(default_factory=lambda: os.getenv("BB_TOKEN", ""))
+    bb_filter_id: str = field(default_factory=lambda: os.getenv("BB_FILTER_ID", ""))
+    bb_url: str = field(
+        default_factory=lambda: os.getenv(
+            "BB_URL", "https://rest-api-pr.betburger.com/api/v1/valuebets/bot_pro_search"
+        )
+    )
+    bb_per_page: int = field(default_factory=lambda: _i("BB_PER_PAGE", 50))
+    # Optional: only accept signals whose bookmaker_id is in this set (Betfair Exchange id in BetBurger).
+    bb_betfair_bookmaker_ids: set[int] = field(default_factory=lambda: _ids("BB_BETFAIR_BOOKMAKER_IDS"))
+    # Maps BetBurger market_and_bet_type -> outcome ("home" | "away" | "draw").
+    # Fill this in from `python -m bbbot inspect` output. Example: {"1": "home", "2": "away", "3": "draw"}
+    bet_type_outcomes: dict[str, str] = field(
+        default_factory=lambda: json.loads(os.getenv("BET_TYPE_OUTCOMES", "{}"))
+    )
+
+    # --- Betfair ---
+    bf_username: str = field(default_factory=lambda: os.getenv("BF_USERNAME", ""))
+    bf_password: str = field(default_factory=lambda: os.getenv("BF_PASSWORD", ""))
+    bf_app_key: str = field(default_factory=lambda: os.getenv("BF_APP_KEY", ""))
+    bf_certs_dir: str = field(default_factory=lambda: os.getenv("BF_CERTS_DIR", "./certs"))
+    bf_login: str = field(default_factory=lambda: os.getenv("BF_LOGIN", "cert").lower())  # cert | interactive
+    commission: float = field(default_factory=lambda: _f("COMMISSION", 0.02))
+    strategy_ref: str = field(default_factory=lambda: os.getenv("STRATEGY_REF", "bbvalue"))
+
+    # --- edge & sizing ---
+    min_edge: float = field(default_factory=lambda: _f("MIN_EDGE", 0.03))  # EV after commission
+    kelly_mult: float = field(default_factory=lambda: _f("KELLY_MULT", 0.25))
+    min_stake: float = field(default_factory=lambda: _f("MIN_STAKE", 1.0))
+    max_stake: float = field(default_factory=lambda: _f("MAX_STAKE", 10.0))
+    min_odds: float = field(default_factory=lambda: _f("MIN_ODDS", 1.30))
+    max_odds: float = field(default_factory=lambda: _f("MAX_ODDS", 8.0))
+    paper_bankroll: float = field(default_factory=lambda: _f("PAPER_BANKROLL", 500.0))
+
+    # --- risk ---
+    daily_max_staked: float = field(default_factory=lambda: _f("DAILY_MAX_STAKED", 100.0))
+    daily_max_bets: int = field(default_factory=lambda: _i("DAILY_MAX_BETS", 30))
+    daily_loss_limit: float = field(default_factory=lambda: _f("DAILY_LOSS_LIMIT", 50.0))
+    allow_inplay: bool = field(default_factory=lambda: _b("ALLOW_INPLAY", False))
+    min_minutes_to_start: float = field(default_factory=lambda: _f("MIN_MINUTES_TO_START", 2.0))
+    kill_switch_file: str = field(default_factory=lambda: os.getenv("KILL_SWITCH_FILE", "STOP"))
+
+    # --- loop ---
+    poll_seconds: float = field(default_factory=lambda: _f("POLL_SECONDS", 2.0))
+    db_path: str = field(default_factory=lambda: os.getenv("DB_PATH", "bbbot.sqlite"))
+    dump_dir: str = field(default_factory=lambda: os.getenv("DUMP_DIR", "dumps"))
+
+    @property
+    def live(self) -> bool:
+        return self.mode == "live"
+
+    def outcome_for(self, bet_type: str | None) -> str | None:
+        if bet_type is None:
+            return None
+        return self.bet_type_outcomes.get(str(bet_type))
+
+    def monthly_credit_estimate(self, active_fraction: float = 0.35) -> int:
+        """Rough Odds API credits/month: 1 credit per league call per 10 books, only while games are near."""
+        books = 1 + len(self.alert_books)
+        per_call = -(-books // 10)
+        calls_per_day = 86400 / self.odds_poll_seconds * active_fraction
+        return int(len(self.sport_keys) * per_call * calls_per_day * 30)
+
+    def kill_switch_on(self) -> bool:
+        return Path(self.kill_switch_file).exists()

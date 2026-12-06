@@ -1,0 +1,337 @@
+"""CLI.
+
+Own value detection (SOURCE=oddsapi, default):
+  python -m bbbot sports    # list Odds API sport keys (free)
+  python -m bbbot scan      # one-off: Pinnacle fair vs Betfair for games in the next LOOKAHEAD_HOURS
+  python -m bbbot run       # main loop (paper unless MODE=live)
+
+BetBurger (SOURCE=betburger):
+  python -m bbbot dump      # save one raw BetBurger response to dumps/
+  python -m bbbot inspect   # list bet types seen, to fill BET_TYPE_OUTCOMES
+
+Both:
+  python -m bbbot settle    # settle closed markets in the ledger
+  python -m bbbot report    # P&L, ROI, avg EV, CLV, skip reasons
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from collections import Counter
+
+from .config import Config
+from .ledger import Ledger
+from .signals import parse_response
+
+log = logging.getLogger("bbbot")
+
+
+def _bb(cfg: Config):
+    from .betburger import BetBurgerClient
+
+    return BetBurgerClient(cfg.bb_url, cfg.bb_token, cfg.bb_filter_id, cfg.bb_per_page, cfg.dump_dir)
+
+
+def _bf(cfg: Config):
+    from .betfair import Betfair
+
+    bf = Betfair(cfg.bf_username, cfg.bf_password, cfg.bf_app_key, cfg.bf_certs_dir, cfg.bf_login)
+    bf.login()
+    return bf
+
+
+def cmd_dump(cfg: Config) -> None:
+    payload = _bb(cfg).fetch(dump=True)
+    signals, rejects = parse_response(payload)
+    print(f"bets: {len(payload.get('bets') or [])}  parsed: {len(signals)}  rejected: {len(rejects)}")
+    for raw, why in rejects[:5]:
+        print("  reject", why, "keys:", sorted(raw.keys()))
+    if payload.get("bets"):
+        print("first bet keys:", sorted(payload["bets"][0].keys()))
+    print("top-level keys:", sorted(payload.keys()))
+
+
+def cmd_inspect(cfg: Config, rounds: int = 5) -> None:
+    bb = _bb(cfg)
+    seen: Counter = Counter()
+    examples: dict[str, str] = {}
+    for i in range(rounds):
+        signals, _ = parse_response(bb.fetch())
+        for s in signals:
+            seen[s.bet_type] += 1
+            examples.setdefault(s.bet_type, f"{s.home} v {s.away} @ {s.odds} param={s.bet_param} links={s.links[:1]}")
+        if i < rounds - 1:
+            time.sleep(cfg.poll_seconds)
+    print("bet_type  count  example  -> mapped outcome")
+    for bt, n in seen.most_common():
+        print(f"{bt:>8}  {n:>5}  {examples[bt]}  -> {cfg.outcome_for(bt)}")
+    print('\nMap win/draw types in .env, e.g. BET_TYPE_OUTCOMES={"1":"home","2":"away","3":"draw"}')
+
+
+def _scanner(cfg: Config, bf):
+    from .oddsapi import OddsApi
+    from .scanner import Scanner
+
+    return Scanner(cfg, bf, OddsApi(cfg.odds_api_key))
+
+
+def cmd_sports(cfg: Config) -> None:
+    from .oddsapi import OddsApi
+
+    for sp in OddsApi(cfg.odds_api_key).sports():
+        if sp.get("group") == "Soccer" or sp["key"].startswith("soccer"):
+            mark = "*" if sp["key"] in cfg.sport_keys else " "
+            print(f"{mark} {sp['key']:<40} {sp.get('title', '')}")
+    print("\n* = in SPORT_KEYS")
+
+
+def cmd_scan_alerts(cfg: Config) -> None:
+    from .alerts import exchange_alerts
+    from .pricing import ev_after_commission
+    from .scanner import OUTCOMES
+
+    sc = _scanner(cfg, None)
+    sports = sc.active_sports()
+    if not sports:
+        print(f"no games in the next {cfg.lookahead_hours}h for SPORT_KEYS")
+        return
+    refs = sc.fetch_refs(sports)
+    rows = []
+    for r in refs:
+        ex = {oc: pr for bk, oc, pr in r.softs if bk == cfg.exchange_book}
+        for oc in OUTCOMES:
+            if oc in ex:
+                rows.append((ev_after_commission(r.probs[oc], ex[oc], cfg.commission), 1 / r.probs[oc], ex[oc], oc,
+                             f"{r.home} v {r.away}", r.age_s, r.book_ages.get(cfg.exchange_book, -1)))
+    rows.sort(reverse=True)
+    print(f"{len(refs)} fixtures, {len(rows)} outcomes with Betfair prices\n")
+    print(f"{'EV':>7}  {'fair':>6}  {'BF':>6}  {'pinAge':>6}  {'bfAge':>6}  outcome  event")
+    for ev, fair, bf, oc, name, pa, ba in rows[:25]:
+        print(f"{ev*100:+6.1f}%  {fair:6.2f}  {bf:6.2f}  {pa:5.0f}s  {ba:5.0f}s  {oc:<7}  {name}")
+    alerts = exchange_alerts(refs, cfg)
+    print(f"\n{len(alerts)} alert(s) would be sent:")
+    for a in alerts:
+        print("\n" + a.text())
+    print(f"\nOdds API credits left: {sc.api.remaining}")
+
+
+def cmd_scan(cfg: Config) -> None:
+    if cfg.mode == "alert":
+        cmd_scan_alerts(cfg)
+        return
+    sc = _scanner(cfg, _bf(cfg))
+    sports = sc.active_sports()
+    if not sports:
+        print(f"no games in the next {cfg.lookahead_hours}h for SPORT_KEYS")
+        return
+    refs = sc.fetch_refs(sports)
+    stale = sum(r.age_s > cfg.max_ref_age_s for r in refs)
+    cands, table = sc.evaluate(refs)
+    table.sort(key=lambda r: r["ev"], reverse=True)
+    print(f"{len(refs)} fixtures, {stale} stale Pinnacle prices skipped, {len(table)} outcomes priced on Betfair\n")
+    print(f"{'EV':>7}  {'fair':>6}  {'BF':>6}  {'£avail':>7}  outcome  event")
+    for r in table[:25]:
+        flag = " <<" if cfg.min_edge <= r["ev"] <= cfg.max_edge else ""
+        print(f"{r['ev']*100:+6.1f}%  {r['fair']:6.2f}  {r['bf']:6.2f}  {r['size']:7.0f}  {r['outcome']:<7}  "
+              f"{r['event']}  {r['start']:%a %H:%M}{flag}")
+    for a in sc.soft_alerts(refs):
+        print("\n" + a.text())
+    print(f"\nOdds API credits left: {sc.api.remaining}")
+
+
+def _run_oddsapi(cfg: Config, bf, ledger, engine) -> None:
+    from .notify import Notifier
+
+    sc = _scanner(cfg, bf)
+    note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    log.info("est. Odds API credits/month: ~%d (check your plan)", cfg.monthly_credit_estimate())
+    note.send(f"bbbot started ({cfg.mode}), {len(cfg.sport_keys)} leagues")
+    last_settle = 0.0
+    last_report_day = None
+    while True:
+        if cfg.kill_switch_on():
+            log.warning("kill switch file '%s' present - idling", cfg.kill_switch_file)
+            time.sleep(10)
+            continue
+        t0 = time.time()
+        try:
+            bf.keep_alive()
+            sports = sc.active_sports()
+            if sports:
+                refs = sc.fetch_refs(sports)
+                for r in refs:
+                    ledger.record_closing(r.event_id, r.probs)
+                cands, _ = sc.evaluate(refs)
+                for c in cands:
+                    try:
+                        out = engine.process(c.to_signal())
+                        if out in ("paper_bet", "bet"):
+                            note.send(f"{out.upper()}: {c.ref.home} v {c.ref.away} {c.outcome} @ {c.price}"
+                                      f" EV {c.ev*100:+.1f}%")
+                    except Exception:
+                        log.exception("error processing candidate")
+                for a in sc.soft_alerts(refs):
+                    note.once(a.key, a.price, a.text())
+            else:
+                log.info("no games within %sh - sleeping", cfg.lookahead_hours)
+            if time.time() - last_settle > 300:
+                engine.settle()
+                last_settle = time.time()
+            now = time.gmtime()
+            if now.tm_hour == cfg.daily_report_hour and last_report_day != now.tm_yday:
+                note.send(f"Daily report\n{report_text(cfg)}\nOdds API credits left: {sc.api.remaining}")
+                last_report_day = now.tm_yday
+        except Exception:
+            log.exception("loop error")
+        time.sleep(max(5.0, cfg.odds_poll_seconds - (time.time() - t0)))
+
+
+def _run_alerts(cfg: Config) -> None:
+    from .alerts import exchange_alerts, record_alert, settle_alerts
+    from .notify import Notifier
+
+    sc = _scanner(cfg, None)
+    ledger = Ledger(cfg.db_path)
+    note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    if not (cfg.telegram_token and cfg.telegram_chat_id):
+        log.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set - alerts only go to the log")
+    log.info("alert mode, est. Odds API credits/month: ~%d", cfg.monthly_credit_estimate())
+    note.send(f"bbbot started (alerts), {len(cfg.sport_keys)} leagues, every {int(cfg.odds_poll_seconds)}s")
+    last_settle, last_report_day = 0.0, None
+    while True:
+        if cfg.kill_switch_on():
+            time.sleep(30)
+            continue
+        t0 = time.time()
+        try:
+            sports = sc.active_sports()
+            if sports:
+                refs = sc.fetch_refs(sports)
+                for r in refs:
+                    ledger.record_closing(r.event_id, r.probs)
+                for a in exchange_alerts(refs, cfg):
+                    record_alert(ledger, a)
+                    note.once(a.key, a.price, a.text())
+                for a in sc.soft_alerts(refs):
+                    note.once(a.key, a.price, a.text())
+            if time.time() - last_settle > 3 * 3600:
+                n = settle_alerts(ledger, sc.api, cfg.commission)
+                if n:
+                    log.info("settled %d alerts", n)
+                last_settle = time.time()
+            now = time.gmtime()
+            if now.tm_hour == cfg.daily_report_hour and last_report_day != now.tm_yday:
+                note.send(f"Daily report\n{report_text(cfg)}\nOdds API credits left: {sc.api.remaining}")
+                last_report_day = now.tm_yday
+        except Exception:
+            log.exception("loop error")
+        time.sleep(max(10.0, cfg.odds_poll_seconds - (time.time() - t0)))
+
+
+def cmd_run(cfg: Config) -> None:
+    from .betburger import BetBurgerError
+    from .engine import Engine
+
+    if cfg.mode == "alert":
+        _run_alerts(cfg)
+        return
+
+    if cfg.source == "oddsapi":
+        if cfg.live:
+            log.warning("*** LIVE MODE - real money ***")
+        bf, ledger = _bf(cfg), Ledger(cfg.db_path)
+        _run_oddsapi(cfg, bf, ledger, Engine(cfg, bf, ledger))
+        return
+
+    if cfg.live:
+        log.warning("*** LIVE MODE - real money ***")
+    bb, bf, ledger = _bb(cfg), _bf(cfg), Ledger(cfg.db_path)
+    engine = Engine(cfg, bf, ledger)
+    backoff = cfg.poll_seconds
+    last_settle = 0.0
+    while True:
+        if cfg.kill_switch_on():
+            log.warning("kill switch file '%s' present - idling", cfg.kill_switch_file)
+            time.sleep(10)
+            continue
+        try:
+            bf.keep_alive()
+            signals, _ = parse_response(bb.fetch())
+            for s in signals:
+                try:
+                    engine.process(s)
+                except Exception:
+                    log.exception("error processing %s", s.label)
+            if time.time() - last_settle > 300:
+                engine.settle()
+                last_settle = time.time()
+            backoff = cfg.poll_seconds
+        except BetBurgerError as e:
+            log.error("%s", e)
+            backoff = min(backoff * 2, 120)
+        except Exception:
+            log.exception("loop error")
+            backoff = min(backoff * 2, 120)
+        time.sleep(backoff)
+
+
+def cmd_settle(cfg: Config) -> None:
+    from .engine import Engine
+
+    if cfg.mode == "alert":
+        from .alerts import settle_alerts
+        from .oddsapi import OddsApi
+
+        print(f"settled {settle_alerts(Ledger(cfg.db_path), OddsApi(cfg.odds_api_key), cfg.commission)} alerts")
+        return
+
+    n = Engine(cfg, _bf(cfg), Ledger(cfg.db_path)).settle()
+    print(f"settled {n} bets")
+
+
+def report_text(cfg: Config, reasons: bool = True) -> str:
+    ledger = Ledger(cfg.db_path)
+    lines = []
+    rows = ledger.report()
+    if not rows:
+        lines.append("no bets yet")
+    for r in rows:
+        roi = (r["pnl"] / r["settled_staked"] * 100) if r["settled_staked"] else 0.0
+        lines.append(
+            f"[{r['mode']}] bets {r['n']} (settled {r['settled']})  staked £{r['staked'] or 0:.2f}  "
+            f"P&L £{r['pnl']:.2f}  ROI {roi:+.1f}%  avg EV {(r['avg_ev'] or 0) * 100:+.1f}%"
+        )
+    n, clv = ledger.clv()
+    if n:
+        lines.append(f"CLV vs Pinnacle close: {clv*100:+.2f}% over {n} bets (positive = real edge)")
+    if reasons:
+        top = ledger.reject_reasons()[:6]
+        if top:
+            lines.append("top skip reasons: " + ", ".join(f"{r['reason']} {r['n']}" for r in top))
+    return "\n".join(lines)
+
+
+def cmd_report(cfg: Config) -> None:
+    print(report_text(cfg))
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="bbbot")
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report"])
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
+    )
+    cfg = Config()
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report}[
+        args.command
+    ](cfg)
+
+
+if __name__ == "__main__":
+    main()

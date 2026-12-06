@@ -1,0 +1,8 @@
+.env
+certs/
+*.sqlite
+*.log
+dumps/
+STOP
+__pycache__/
+.venv/

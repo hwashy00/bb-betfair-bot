@@ -1,0 +1,139 @@
+"""SQLite record of every signal, decision and bet."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS signals (
+    bb_id TEXT PRIMARY KEY, received_at TEXT, label TEXT, raw TEXT
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, bb_id TEXT, at TEXT, action TEXT, reason TEXT,
+    market_id TEXT, selection_id INTEGER, price REAL, ev REAL, stake REAL
+);
+CREATE TABLE IF NOT EXISTS bets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, bb_id TEXT, placed_at TEXT, mode TEXT,
+    market_id TEXT, selection_id INTEGER, runner TEXT, event TEXT,
+    price REAL, stake REAL, p REAL, ev REAL, bet_id TEXT,
+    result TEXT, profit REAL, settled_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS bets_sel ON bets(market_id, selection_id, mode);
+CREATE TABLE IF NOT EXISTS closing (
+    event_id TEXT, outcome TEXT, p REAL, at TEXT, PRIMARY KEY (event_id, outcome)
+);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def today_start() -> datetime:
+    n = datetime.now(timezone.utc)
+    return n.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+class Ledger:
+    def __init__(self, path: str):
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+
+    def seen(self, bb_id: str) -> bool:
+        return self.db.execute("SELECT 1 FROM signals WHERE bb_id=?", (bb_id,)).fetchone() is not None
+
+    def add_signal(self, bb_id: str, label: str, raw: dict) -> None:
+        self.db.execute(
+            "INSERT OR IGNORE INTO signals VALUES (?,?,?,?)", (bb_id, now_iso(), label, json.dumps(raw, default=str))
+        )
+        self.db.commit()
+
+    def decide(self, bb_id, action, reason="", market_id=None, selection_id=None, price=None, ev=None, stake=None):
+        self.db.execute(
+            "INSERT INTO decisions (bb_id, at, action, reason, market_id, selection_id, price, ev, stake)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (bb_id, now_iso(), action, reason, market_id, selection_id, price, ev, stake),
+        )
+        self.db.commit()
+
+    def already_bet(self, market_id: str, selection_id: int, mode: str) -> bool:
+        return (
+            self.db.execute(
+                "SELECT 1 FROM bets WHERE market_id=? AND selection_id=? AND mode=?", (market_id, selection_id, mode)
+            ).fetchone()
+            is not None
+        )
+
+    def add_bet(self, **kw) -> None:
+        kw.setdefault("placed_at", now_iso())
+        cols = ",".join(kw)
+        self.db.execute(f"INSERT INTO bets ({cols}) VALUES ({','.join('?' * len(kw))})", tuple(kw.values()))
+        self.db.commit()
+
+    def today_totals(self, mode: str) -> tuple[float, int, float]:
+        """(staked today, bets today, settled profit today) for this mode."""
+        since = today_start().isoformat()
+        r = self.db.execute(
+            "SELECT COALESCE(SUM(stake),0) s, COUNT(*) n FROM bets WHERE mode=? AND placed_at>=?", (mode, since)
+        ).fetchone()
+        p = self.db.execute(
+            "SELECT COALESCE(SUM(profit),0) FROM bets WHERE mode=? AND settled_at>=?", (mode, since)
+        ).fetchone()[0]
+        return float(r["s"]), int(r["n"]), float(p)
+
+    def unsettled(self):
+        return self.db.execute("SELECT * FROM bets WHERE result IS NULL").fetchall()
+
+    def settle(self, row_id: int, result: str, profit: float) -> None:
+        self.db.execute(
+            "UPDATE bets SET result=?, profit=?, settled_at=? WHERE id=?", (result, profit, now_iso(), row_id)
+        )
+        self.db.commit()
+
+    def report(self, mode: str | None = None):
+        q = (
+            "SELECT mode, COUNT(*) n, SUM(stake) staked, SUM(COALESCE(profit,0)) pnl,"
+            " SUM(CASE WHEN result IS NOT NULL THEN 1 ELSE 0 END) settled,"
+            " SUM(CASE WHEN result IS NOT NULL THEN stake ELSE 0 END) settled_staked,"
+            " AVG(ev) avg_ev FROM bets"
+        )
+        args: tuple = ()
+        if mode:
+            q += " WHERE mode=?"
+            args = (mode,)
+        q += " GROUP BY mode"
+        return self.db.execute(q, args).fetchall()
+
+    # ---- closing line (last Pinnacle fair price seen before kick-off) ----
+    def record_closing(self, event_id: str, probs: dict[str, float]) -> None:
+        for oc, p in probs.items():
+            self.db.execute(
+                "INSERT INTO closing VALUES (?,?,?,?) ON CONFLICT(event_id, outcome) DO UPDATE SET p=excluded.p,"
+                " at=excluded.at",
+                (event_id, oc, p, now_iso()),
+            )
+        self.db.commit()
+
+    def clv(self, mode: str | None = None) -> tuple[int, float]:
+        """(bets with a closing price, average CLV). CLV = your price x closing fair prob - 1."""
+        rows = self.db.execute("SELECT bb_id, price, mode FROM bets").fetchall()
+        vals = []
+        for r in rows:
+            if mode and r["mode"] != mode:
+                continue
+            parts = (r["bb_id"] or "").split(":")
+            if len(parts) < 2:
+                continue
+            c = self.db.execute(
+                "SELECT p FROM closing WHERE event_id=? AND outcome=?", (parts[0], parts[1])
+            ).fetchone()
+            if c:
+                vals.append(r["price"] * c["p"] - 1)
+        return len(vals), (sum(vals) / len(vals) if vals else 0.0)
+
+    def reject_reasons(self):
+        return self.db.execute(
+            "SELECT reason, COUNT(*) n FROM decisions WHERE action='skip' GROUP BY reason ORDER BY n DESC"
+        ).fetchall()
