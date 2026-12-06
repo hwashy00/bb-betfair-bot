@@ -1,4 +1,4 @@
-"""Price football refs straight from Betfair's API (alert mode).
+"""Price refs straight from Betfair's API (alert mode) - every sport Betfair and the Odds API share.
 
 The Odds API only carries Betfair match odds, and only for some games. With a Betfair app key
 (the free delayed one is fine for phone alerts) this fills in Betfair back prices - and how much
@@ -9,13 +9,39 @@ from __future__ import annotations
 import logging
 import time
 
-from .matcher import pick_event_name, pick_runner, similarity
+from .matcher import DRAW_NAMES, pick_event_name, pick_runner, similarity
 from .scanner import Ref
 
 log = logging.getLogger(__name__)
 
 MATCH_ODDS = "MATCH_ODDS"
+MONEY_LINE = "MONEY_LINE"
 ASIAN_HANDICAP = "ASIAN_HANDICAP"
+
+# Odds API sport key prefix -> Betfair event type id
+EVENT_TYPES = {
+    "soccer": "1",
+    "tennis": "2",
+    "cricket": "4",
+    "rugbyunion": "5",
+    "boxing": "6",
+    "rugbyleague": "1477",
+    "darts": "3503",
+    "americanfootball": "6423",
+    "snooker": "6422",
+    "baseball": "7511",
+    "basketball": "7522",
+    "icehockey": "7524",
+    "aussierules": "61420",
+    "handball": "468328",
+    "volleyball": "998917",
+    "mma": "26420128",
+}
+WINNER_TYPES = [MATCH_ODDS, MONEY_LINE]
+
+
+def sport_prefix(sport_key: str) -> str:
+    return sport_key.split("_", 1)[0]
 OU_LINES = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5]
 
 
@@ -23,21 +49,43 @@ def ou_code(line: float) -> str:
     return f"OVER_UNDER_{int(round(line * 10)):02d}"
 
 
-MARKET_TYPES = [MATCH_ODDS, ASIAN_HANDICAP] + [ou_code(x) for x in OU_LINES]
+SOCCER_TYPES = [MATCH_ODDS, ASIAN_HANDICAP] + [ou_code(x) for x in OU_LINES]
+MARKET_TYPES = SOCCER_TYPES  # backwards compatible name
+
+
+def _has_draw(m: dict) -> bool:
+    return any(name.strip().lower() in DRAW_NAMES for _, name, _ in m["runners"])
+
+
+def winner_market(ref: Ref, markets: list[dict]) -> dict | None:
+    """Pick the Betfair match-winner market whose shape matches Pinnacle's:
+    3-way (with draw) for home/draw/away, 2-way (no draw) for home/away. MONEY_LINE preferred
+    for 2-way sports where Betfair's MATCH_ODDS is a 3-way regulation-time market (ice hockey)."""
+    three_way = "draw" in ref.probs
+    cands = [m for m in markets if m["market_type"] in WINNER_TYPES]
+    if three_way:
+        cands = [m for m in cands if _has_draw(m)]
+    else:
+        cands = [m for m in cands if not _has_draw(m) and len(m["runners"]) == 2]
+    cands.sort(key=lambda m: 0 if m["market_type"] == (MATCH_ODDS if three_way else MONEY_LINE) else 1)
+    return cands[0] if cands else None
 
 
 def selections_for(ref: Ref, markets: list[dict]) -> dict[str, tuple[str, int, float]]:
     """{outcome: (market_id, selection_id, handicap)} for one ref, or {} if Betfair has no match."""
     out: dict[str, tuple[str, int, float]] = {}
     if ref.market == "h2h":
-        m = next((m for m in markets if m["market_type"] == MATCH_ODDS), None)
+        m = winner_market(ref, markets)
         if not m:
             return {}
+        loose = not ref.sport.startswith("soccer")
         runners = [(sid, name) for sid, name, _ in m["runners"]]
         for oc in ref.probs:
-            sid = pick_runner(runners, oc, ref.home, ref.away)
+            sid = pick_runner(runners, oc, ref.home, ref.away, loose=loose)
             if sid is not None:
                 out[oc] = (m["market_id"], sid, 0.0)
+        if len({sid for _, sid, _ in out.values()}) != len(out):
+            return {}  # two outcomes mapped to the same runner - ambiguous, skip
     elif ref.market == "totals":
         m = next((m for m in markets if m["market_type"] == ou_code(ref.line)), None)
         if not m:
@@ -75,6 +123,14 @@ class BetfairPrices:
         self.book = exchange_book
         self._events: dict[str, tuple[float, list[dict] | None]] = {}  # odds-api event id -> markets
 
+    @staticmethod
+    def _queries(name: str) -> list[str]:
+        toks = name.split()
+        qs = [name]
+        if len(toks) > 1 and len(toks[-1]) >= 4:
+            qs.append(toks[-1])  # surname / nickname: 'Alcaraz', 'Lakers'
+        return qs
+
     def _markets_for(self, ref: Ref) -> list[dict] | None:
         hit = self._events.get(ref.event_id)
         if hit:
@@ -82,15 +138,24 @@ class BetfairPrices:
             if time.time() - at < (self.HIT_TTL if mk else self.MISS_TTL):
                 return mk
         mk = None
+        prefix = sport_prefix(ref.sport)
+        etype = EVENT_TYPES.get(prefix)
+        soccer = prefix == "soccer"
         try:
-            cands = self.bf.find_events(ref.home, ref.start) or self.bf.find_events(ref.away, ref.start)
-            idx = pick_event_name([n for _, n in cands], ref.home, ref.away)
-            if idx is not None:
-                mk = self.bf.event_markets(cands[idx][0], MARKET_TYPES) or None
+            if etype:
+                idx, cands = None, []
+                for q in self._queries(ref.home) + self._queries(ref.away):
+                    cands = self.bf.find_events(q, ref.start, event_type=etype)
+                    idx = pick_event_name([n for _, n in cands], ref.home, ref.away, loose=not soccer)
+                    if idx is not None:
+                        break
+                if idx is not None:
+                    types = SOCCER_TYPES if soccer else WINNER_TYPES
+                    mk = self.bf.event_markets(cands[idx][0], types) or None
         except Exception as e:
             log.warning("betfair lookup %s v %s: %s", ref.home, ref.away, e)
         if mk is None:
-            log.info("no Betfair event for %s v %s", ref.home, ref.away)
+            log.info("no Betfair event for %s v %s (%s)", ref.home, ref.away, ref.sport)
         self._events[ref.event_id] = (time.time(), mk)
         return mk
 
@@ -99,7 +164,9 @@ class BetfairPrices:
         Returns how many refs got Betfair prices."""
         wanted: list[tuple[Ref, dict]] = []
         for r in refs:
-            if not r.sport.startswith("soccer"):
+            if sport_prefix(r.sport) not in EVENT_TYPES:
+                continue
+            if not r.sport.startswith("soccer") and r.market != "h2h":
                 continue
             mk = self._markets_for(r)
             if not mk:

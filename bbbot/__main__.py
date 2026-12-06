@@ -228,7 +228,7 @@ def _run_alerts(cfg: Config) -> None:
 
             bf = _bf(cfg)
             bfp = BetfairPrices(bf, cfg.exchange_book)
-            log.info("Betfair API connected - football over/under, handicaps and match odds priced from Betfair")
+            log.info("Betfair API connected - all sports priced from Betfair (football also over/under + handicaps)")
         except Exception as e:
             log.error("Betfair login failed (%s) - carrying on with Odds API prices only", e)
             note.send(f"⚠️ Betfair login failed: {e}. Alerts continue using Odds API prices only.")
@@ -274,7 +274,8 @@ def _run_alerts(cfg: Config) -> None:
                 if bfp:
                     try:
                         bfp.bf.keep_alive()
-                        bfp.attach(refs)
+                        n_bf = bfp.attach(refs)
+                        log.info("Betfair API priced %d of %d markets", n_bf, len(refs))
                     except Exception:
                         log.exception("betfair pricing failed")
                 for r in refs:

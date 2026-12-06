@@ -42,21 +42,36 @@ def similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
-def pick_event_name(event_names: list[str], home: str, away: str, threshold: float = 0.7) -> int | None:
-    """Betfair event names look like 'Arsenal v Chelsea'. Returns the index of the best match."""
+def similarity_loose(a: str, b: str) -> float:
+    """For players and US teams: 'Carlos Alcaraz' ~ 'C Alcaraz', 'Los Angeles Lakers' ~ 'LA Lakers'.
+    Not used for football, where shared surnames-style tokens ('Madrid') would mislead."""
+    base = similarity(a, b)
+    ta, tb = norm(a).split(), norm(b).split()
+    if ta and tb and ta[-1] == tb[-1] and len(ta[-1]) >= 4:
+        return max(base, 0.85)
+    return base
+
+
+def pick_event_name(event_names: list[str], home: str, away: str, threshold: float = 0.7,
+                    loose: bool = False) -> int | None:
+    """Betfair event names look like 'Arsenal v Chelsea' (or 'Away @ Home' for US sports).
+    Either orientation is accepted. Returns the index of the best match."""
+    sim = similarity_loose if loose else similarity
     best_i, best = None, 0.0
     for i, name in enumerate(event_names):
         parts = re.split(r"\s+(?:v|vs|@)\s+", name, maxsplit=1, flags=re.I)
         if len(parts) != 2:
             continue
-        score = min(similarity(parts[0], home), similarity(parts[1], away))
+        score = max(min(sim(parts[0], home), sim(parts[1], away)),
+                    min(sim(parts[0], away), sim(parts[1], home)))
         if score > best:
             best_i, best = i, score
     return best_i if best >= threshold else None
 
 
 def pick_runner(
-    runners: list[tuple[int, str]], outcome: str, home: str, away: str, threshold: float = 0.7
+    runners: list[tuple[int, str]], outcome: str, home: str, away: str, threshold: float = 0.7,
+    loose: bool = False,
 ) -> int | None:
     """runners = [(selection_id, runner_name)]. outcome in home|away|draw."""
     if outcome == "draw":
@@ -71,7 +86,7 @@ def pick_runner(
     for sid, name in runners:
         if name.strip().lower() in DRAW_NAMES:
             continue
-        sc = similarity(name, target)
+        sc = (similarity_loose if loose else similarity)(name, target)
         if sc > best:
             best_sid, best = sid, sc
     return best_sid if best >= threshold else None
