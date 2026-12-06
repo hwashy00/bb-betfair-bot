@@ -77,6 +77,8 @@ class Config:
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
     # Only scan between these UK hours, e.g. "08-23". Empty = always.
     active_hours: str = field(default_factory=lambda: os.getenv("ACTIVE_HOURS", ""))
+    # Optional different hours for Saturday and Sunday, e.g. "10-22". Empty = same as ACTIVE_HOURS.
+    active_hours_weekend: str = field(default_factory=lambda: os.getenv("ACTIVE_HOURS_WEEKEND", ""))
     daily_report_hour: int = field(default_factory=lambda: _i("DAILY_REPORT_HOUR", 22))  # UTC
 
     # --- BetBurger ---
@@ -143,14 +145,25 @@ class Config:
         calls_per_day = 86400 / self.odds_poll_seconds * active_fraction
         return int(len(self.sport_keys) * per_call * calls_per_day * 30)
 
-    def in_active_hours(self, now=None) -> bool:
-        if not self.active_hours.strip():
-            return True
+    def hours_today(self, now=None) -> str:
         from datetime import datetime
         from zoneinfo import ZoneInfo
 
-        start, end = (int(x) for x in self.active_hours.split("-"))
-        h = (now or datetime.now(ZoneInfo("Europe/London"))).hour
+        now = now or datetime.now(ZoneInfo("Europe/London"))
+        if now.weekday() >= 5 and self.active_hours_weekend.strip():
+            return self.active_hours_weekend.strip()
+        return self.active_hours.strip()
+
+    def in_active_hours(self, now=None) -> bool:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        now = now or datetime.now(ZoneInfo("Europe/London"))
+        hours = self.hours_today(now)
+        if not hours:
+            return True
+        start, end = (int(x) for x in hours.split("-"))
+        h = now.hour
         return start <= h < end if start <= end else (h >= start or h < end)
 
     def kill_switch_on(self) -> bool:

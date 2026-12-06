@@ -253,7 +253,7 @@ def _run_alerts(cfg: Config) -> None:
                 note.send("▶️ Scanning again.")
             elif cmd == "/status":
                 state = "⏸ paused" if paused_file.exists() else (
-                    "▶️ running" if cfg.in_active_hours() else f"💤 outside active hours ({cfg.active_hours})")
+                    "▶️ running" if cfg.in_active_hours() else f"💤 outside active hours ({cfg.hours_today()})")
                 note.send(f"{state}\nLast scan: {last_scan}\nOdds API credits left: {sc.api.remaining}")
             elif cmd == "/report":
                 note.send(report_text(cfg))

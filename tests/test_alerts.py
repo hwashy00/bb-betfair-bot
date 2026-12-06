@@ -219,3 +219,12 @@ def test_quarter_lines_skipped():
     from bbbot.scanner import _is_half
     assert _is_half(2.5) and _is_half(-0.5) and _is_half(-1.5)
     assert not _is_half(2.25) and not _is_half(2.0) and not _is_half(-0.75)
+
+
+def test_weekend_hours():
+    c = Config()
+    c.active_hours, c.active_hours_weekend = "17-22", "10-22"
+    mon_noon, sat_noon = datetime(2026, 12, 7, 12), datetime(2026, 12, 12, 12)
+    assert not c.in_active_hours(mon_noon) and c.in_active_hours(sat_noon)
+    assert c.in_active_hours(datetime(2026, 12, 7, 18)) and not c.in_active_hours(datetime(2026, 12, 12, 22))
+    assert not c.in_active_hours(datetime(2026, 12, 13, 9))
