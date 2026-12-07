@@ -147,6 +147,28 @@ def winner_prices(bookmaker_odds: dict, sport: str, book: str | None = None) -> 
     return prices, age
 
 
+def pinnacle_flipped(bookmaker_odds: dict, sport: str, book: str | None = None) -> bool | None:
+    """OddsPapi orders outcomes by its participant 1/2, but Pinnacle's own 'home'/'away' labels (used in
+    handicap and totals outcome ids) can be the other way round. True = Pinnacle's home is participant 2.
+    None = can't tell."""
+    markets = _book_markets(bookmaker_odds, book)
+    n_way = 3 if prefix_of(sport) == "soccer" else 2
+    mid = WINNER_MARKETS.get(prefix_of(sport))
+    mk = markets.get(mid) if mid else None
+    if mk is None or len(mk.get("outcomes", {})) != n_way:
+        mk = next((m for _, m in _full_match(markets, "moneyline") if len(m.get("outcomes", {})) == n_way), None)
+    if not mk:
+        return None
+    outs = _sorted_outcomes(mk)
+    first = str(_pl(outs[0][1]).get("bookmakerOutcomeId", "")).lower()
+    last = str(_pl(outs[-1][1]).get("bookmakerOutcomeId", "")).lower()
+    if (first, last) == ("home", "away"):
+        return False
+    if (first, last) == ("away", "home"):
+        return True
+    return None
+
+
 def line_markets(bookmaker_odds: dict, kind: str, book: str | None = None) -> dict[float, dict[str, float]]:
     """Football totals / Asian handicap: {line: {outcome: price}}. bookmakerOutcomeId looks like
     '2.5/over' or '-0.5/home' (the number is the HOME handicap for spreads). x.5 lines only (no pushes)."""
@@ -212,9 +234,14 @@ def build_refs(fx: dict, bookmaker_odds: dict, sport: str, league: str) -> list[
     if got:
         refs.append(_ref(fx, prefix, league, got[0]))
     if prefix == "soccer":
-        for kind in ("totals", "spreads"):
-            for line, prices in line_markets(bookmaker_odds, kind).items():
-                refs.append(_ref(fx, prefix, league, prices, kind, line))
+        flipped = pinnacle_flipped(bookmaker_odds, sport)
+        for line, prices in line_markets(bookmaker_odds, "totals").items():
+            refs.append(_ref(fx, prefix, league, prices, "totals", line))
+        if flipped is not None:  # handicaps need to know which side is which
+            for line, prices in line_markets(bookmaker_odds, "spreads").items():
+                if flipped:  # Pinnacle 'home' is our away: swap sides, line becomes our home's handicap
+                    prices, line = {"home": prices["away"], "away": prices["home"]}, -line
+                refs.append(_ref(fx, prefix, league, prices, "spreads", line))
     return refs
 
 
@@ -222,7 +249,7 @@ def build_ref(fx: dict, bookmaker_odds: dict, sport: str, league: str) -> Ref | 
     return next((r for r in build_refs(fx, bookmaker_odds, sport, league) if r.market == "h2h"), None)
 
 
-def consistent(ref: Ref, max_gap: float = 0.15) -> bool:
+def consistent(ref: Ref, max_gap: float = 0.10) -> bool:
     """Betfair and Pinnacle should roughly agree. A big gap means a wrong match or swapped teams."""
     bf = {oc: p for bk, oc, p in ref.softs if bk.startswith("betfair")}
     if len(bf) != len(ref.probs) or len(bf) < 2:

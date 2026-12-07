@@ -339,7 +339,7 @@ def _run_alerts(cfg: Config) -> None:
                     for r in op_refs:
                         if r.event_id in bad and r.market == "h2h":
                             log.warning("OddsPapi/Betfair disagree, skipping %s v %s", r.home, r.away)
-                    keep = [r for r in op_refs if r.event_id not in bad
+                    keep = [r for r in op_refs if r.event_id not in bad and consistent(r)
                             and not any((mid, r.market, r.line) in taken for mid, _ in r.bf_sel.values())]
                     log.info("OddsPapi: %d markets, %d on Betfair, %d used", len(op_refs),
                              sum(bool(r.bf_sel) for r in op_refs), len(keep))
@@ -572,7 +572,10 @@ def cmd_opscan(cfg: Config) -> None:
         c[1] += bool(r.bf_sel)
     print("\nMarkets (Pinnacle / on Betfair):", ", ".join(f"{a} {m} {x}/{y}" for (a, m), (x, y) in sorted(by.items())))
     bad = {r.event_id for r in refs if r.market == "h2h" and not consistent(r)}
-    al = exchange_alerts([r for r in refs if r.event_id not in bad], cfg)
+    off = [r for r in refs if r.event_id not in bad and not consistent(r)]
+    for r in off:
+        print(f"  skipped (Pinnacle/Betfair disagree): {r.home} v {r.away} {r.market} {r.line}")
+    al = exchange_alerts([r for r in refs if r.event_id not in bad and consistent(r)], cfg)
     print(f"\n{len(al)} value alert(s) right now:")
     for a in al:
         print(" ", a.text().replace("\n", " | "))

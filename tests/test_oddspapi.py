@@ -117,3 +117,21 @@ def test_soccer_refs():
 def test_sport_names():
     assert prefix_of("ice hockey") == "icehockey" and prefix_of("nfl") == "americanfootball"
     assert prefix_of("soccer") == "soccer"
+
+
+def test_flipped_pinnacle_home_swaps_handicap():
+    bo = _soccer_bo()
+    mk = bo["pinnacle"]["markets"]
+    # OddsPapi participant 1 is Pinnacle's away team
+    mk["101"]["outcomes"]["101"]["players"]["0"]["bookmakerOutcomeId"] = "away"
+    mk["101"]["outcomes"]["103"]["players"]["0"]["bookmakerOutcomeId"] = "home"
+    refs = {(r.market, r.line): r for r in build_refs(_fx(), bo, "soccer", "x")}
+    sp = refs[("spreads", 0.5)]  # Pinnacle home -0.5 == our away -0.5 == our home +0.5
+    assert sp.ref_odds == {"home": 1.487, "away": 2.41}
+
+
+def test_consistency_any_market():
+    r = build_refs(_fx(), _soccer_bo(), "soccer", "x")
+    tot = next(x for x in r if x.market == "totals")
+    tot.softs = [("betfair_ex_uk", "over", 1.7), ("betfair_ex_uk", "under", 2.3)]  # way off 2.1/1.66
+    assert not consistent(tot)
