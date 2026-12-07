@@ -27,10 +27,10 @@ STYLE_ICON = {"F": "🏃 front-runner", "P": "↗️ prominent", "M": "➖ midfi
 # and the first clause that says where it was decides - later moves ("led 2f out") don't count.
 PATTERNS = [
     ("F", r"\bmade (all|most|virtually all)\b|\bset (the |a )?(strong |steady )?pace\b|\bmade (the )?running\b|"
-          r"\bup with the pace\b|\bwith the pace\b|\bon the pace\b|\bdisputed (the )?lead\b|\bwith leader\b|"
+          r"\bdisputed (the )?lead\b|\bwith leader\b|"
           r"\bpressed (the )?leaders?\b|\b(went|soon|straight) (straight )?(to the )?front\b|\bin front\b|"
           r"\bat the head\b|\bsoon led\b|^led\b|\bled early\b|\bled until\b|\bled to\b|\bled briefly\b"),
-    ("P", r"\bjust behind the pace\b|\bclose to the pace\b|\bbehind the (leaders?|pace)\b|\bprominent\b|"
+    ("P", r"\bup with the pace\b|\bwith the pace\b|\bon the pace\b|\bjust behind the pace\b|\bclose to the pace\b|\bbehind the (leaders?|pace)\b|\bprominent\b|"
           r"\btracked (the )?(leaders?|pace)\b|\bchased (the )?(leaders?|pace)\b|\bclose up\b|\bhandy\b|"
           r"\bin touch\b|\bhandily placed\b|\bwell placed\b"),
     ("M", r"\bmid[- ]?(field|division|pack)\b|\bin the pack\b|\bsat mid\b|\bmiddle of the (field|pack)\b"),
