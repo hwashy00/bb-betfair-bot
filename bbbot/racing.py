@@ -145,7 +145,8 @@ class PlaceAlert:
         )
 
 
-def evaluate(race: Race, win_book: dict, place_book: dict, cfg, lambdas=DEFAULT_LAMBDAS) -> tuple[list, dict]:
+def evaluate(race: Race, win_book: dict, place_book: dict, cfg, lambdas=DEFAULT_LAMBDAS,
+             fit: bool | None = None) -> tuple[list, dict]:
     """(alerts, debug rows). Books: {sid: (back, back_size, lay, lay_size)} for ACTIVE runners."""
     debug = {}
     if race.win_matched < cfg.race_min_matched:
@@ -156,7 +157,7 @@ def evaluate(race: Race, win_book: dict, place_book: dict, cfg, lambdas=DEFAULT_
     win = win_probs_from_book({s: win_book[s] for s in ids})
     if not win:
         return [], {"skip": "win market not tight"}
-    if getattr(cfg, "race_fit", True):
+    if (getattr(cfg, "race_fit", True) if fit is None else fit):
         mkt = market_place_probs({s: place_book[s] for s in ids}, race.places)
         if mkt:
             t = fit_discount(win, mkt, race.places)
@@ -191,6 +192,7 @@ class RaceScanner:
         self._cat: tuple[float, list[Race]] = (0.0, [])
         self.last_scan = 0.0
         self.last_summary = "no race scan yet"
+        self.shadow: list[PlaceAlert] = []  # textbook-model alerts from the last scan (logged, not sent)
 
     def due(self) -> bool:
         return time.time() - self.last_scan >= self.cfg.race_poll_seconds
@@ -269,7 +271,7 @@ class RaceScanner:
             self.last_summary = f"{now:%H:%M} UTC – no races in the next {self.cfg.race_window_min:g} min"
             return [], []
         books = self._books([m for r in soon for m in (r.win_id, r.place_id)])
-        alerts, details = [], []
+        alerts, details, shadow = [], [], []
         for r in soon:
             wb, pb = books.get(r.win_id), books.get(r.place_id)
             if not wb or not pb or wb["status"] != "OPEN" or pb["status"] != "OPEN" or wb["inplay"]:
@@ -278,8 +280,13 @@ class RaceScanner:
             r.win_matched = wb["matched"]
             got, dbg = evaluate(r, wb["runners"], pb["runners"], self.cfg, self.lambdas)
             alerts += got
+            # same race through the other model, for a head-to-head CLV comparison
+            other, _ = evaluate(r, wb["runners"], pb["runners"], self.cfg, DEFAULT_LAMBDAS,
+                                fit=not getattr(self.cfg, "race_fit", True))
+            shadow += other
             if debug:
                 details.append((r, dbg))
+        self.shadow = shadow
         self.last_summary = (f"{now:%H:%M} UTC – {len(soon)} races checked, {len(alerts)} place alert(s)")
         log.info("racing: %d races in the next %g min, %d alert(s)", len(soon), self.cfg.race_window_min,
                  len(alerts))
@@ -306,12 +313,13 @@ class RaceScanner:
         return out
 
 
-def record_race_alert(ledger, a: PlaceAlert) -> bool:
-    if ledger.already_bet(a.race.place_id, a.sid, "race"):
+def record_race_alert(ledger, a: PlaceAlert, mode: str = "race") -> bool:
+    """mode 'race' = the model that sends alerts; 'race_alt' = the other model, logged silently."""
+    if ledger.already_bet(a.race.place_id, a.sid, mode):
         return False
     ledger.add_bet(
         bb_id=f"{a.race.place_id}:{a.sid}:{int(time.time() // 60)}",
-        mode="race",
+        mode=mode,
         market_id=a.race.place_id,
         selection_id=a.sid,
         runner=f"{a.horse} (place)",
@@ -328,7 +336,7 @@ def record_race_alert(ledger, a: PlaceAlert) -> bool:
 
 def close_and_settle(ledger, rs: RaceScanner, commission: float) -> tuple[int, int]:
     """Store the place BSP as the closing price, then settle finished races. Returns (closed, settled)."""
-    rows = [r for r in ledger.unsettled() if r["mode"] == "race"]
+    rows = [r for r in ledger.unsettled() if r["mode"] in ("race", "race_alt")]
     if not rows:
         return 0, 0
     mids = sorted({r["market_id"] for r in rows})

@@ -75,3 +75,17 @@ def test_fit_absorbs_systematic_bias_but_keeps_single_outlier():
                 {i: f"H{i}" for i in win}, 60000)
     alerts, _ = evaluate(race, win_book, {i: (book[i][0], 100, book[i][2], 100) for i in win}, _cfg())
     assert alerts == []  # textbook model would have flagged the favourite here
+
+
+def test_textbook_model_still_flags_what_fit_absorbs():
+    from bbbot.racing import DEFAULT_LAMBDAS
+
+    raw = [0.3, 0.2, 0.15, 0.12, 0.09, 0.07, 0.05, 0.02]
+    win = {i: q for i, q in enumerate(raw)}
+    true = place_probs(win, 3, tuple(0.6 ** k for k in range(4)))
+    book = {i: (round(1 / true[i] * 0.98, 3), 100, round(1 / true[i] * 1.02, 3), 100) for i in win}
+    win_book = {i: (round(1 / q, 3), 200, round(1.01 / q, 3), 200) for i, q in enumerate(raw)}
+    race = Race("M", datetime.now(timezone.utc) + timedelta(minutes=5), "1", "2", 3, {i: f"H{i}" for i in win}, 60000)
+    fitted, _ = evaluate(race, win_book, book, _cfg(), fit=True)
+    textbook, _ = evaluate(race, win_book, book, _cfg(), DEFAULT_LAMBDAS, fit=False)
+    assert fitted == [] and [a.sid for a in textbook] == [0]  # favourite: the pattern we're testing

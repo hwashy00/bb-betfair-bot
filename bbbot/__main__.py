@@ -329,6 +329,8 @@ def _run_alerts(cfg: Config) -> None:
                     is_new = record_race_alert(ledger, a)
                     if is_new or a.key in note.sent:
                         note.once(a.key, a.price, a.text())
+                for a in rs.shadow:
+                    record_race_alert(ledger, a, mode="race_alt")
             except Exception:
                 log.exception("racing scan")
         if rs and time.time() - last_race_close > 120:
@@ -515,6 +517,11 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
     rn, rclv = ledger.clv("race")
     if rn:
         lines.append(f"🐎 Racing CLV vs place SP: {rclv*100:+.2f}% over {rn} alerts")
+    an, aclv = ledger.clv("race_alt")
+    if rn or an:
+        sent, other = ("fitted", "textbook") if cfg.race_fit else ("textbook", "fitted")
+        lines.append(f"🐎 Model test: {sent} (sent) {rclv*100:+.2f}% ({rn}) vs {other} (silent) "
+                     f"{aclv*100:+.2f}% ({an})")
         split = ledger.clv_by_phase("alert")
         parts = [f"{label} {split[k][1]*100:+.1f}% ({split[k][0]})"
                  for k, label in (("before", "before line-ups"), ("after", "after line-ups"), ("n/a", "other sports"))
