@@ -297,6 +297,15 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         f["course record"] = "won here" if any(p["pos"] == 1 for p in at) else (
             "placed here" if any(_good(p) for p in at) else "ran here, no good run")
 
+    # past winners (Harry: overrated): won this race last year / course-and-distance winner
+    def _cd(p):
+        return p["course"] == t["course"] and code(p["type"]) == c and p["dist"] and t["dist"] \
+            and abs(p["dist"] - t["dist"]) <= 1.5
+    if any(_cd(p) and p["pos"] == 1 and 300 <= (tday - date.fromisoformat(p["date"])).days <= 430 for p in nh):
+        f["won this race last year"] = "yes"
+    elif any(_cd(p) and p["pos"] == 1 for p in nh):
+        f["C&D winner"] = "yes"
+
     # Irish raider
     if t["region"] == "GB" and last and last["region"] == "IRE":
         f["Irish raider"] = "yes"
