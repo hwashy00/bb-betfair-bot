@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from .pace import STYLE_ICON
 from .pricing import ev_after_commission, stake_size
 
 log = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ class PlaceAlert:
     stake: float
     min_odds: float
     field_size: int
+    style: str | None = None  # F / P / M / H from pace.py
 
     @property
     def key(self) -> str:
@@ -141,6 +143,7 @@ class PlaceAlert:
             f"Fair {self.fair:.2f} · EV {self.ev * 100:+.1f}% after commission\n"
             f"Stake £{self.stake:.2f} · £{self.available:.0f} available\n"
             f"{r.venue} {r.start:%H:%M} UTC · {r.places} places · {self.field_size} runners\n"
+            + (f"Runs: {STYLE_ICON[self.style]}\n" if self.style in STYLE_ICON else "") +
             f"Betfair Exchange › Horse Racing › To Be Placed"
         )
 
@@ -328,7 +331,7 @@ def record_race_alert(ledger, a: PlaceAlert, mode: str = "race") -> bool:
         stake=a.stake or 1.0,
         p=a.p,
         ev=a.ev,
-        phase="n/a",
+        phase=a.style or "n/a",  # running style, so CLV can be split by it
         bf_ref=f"{a.race.place_id}/{a.sid}",
     )
     return True

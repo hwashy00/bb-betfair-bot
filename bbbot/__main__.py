@@ -243,6 +243,12 @@ def _run_alerts(cfg: Config) -> None:
     if rs:
         log.info("racing on: %s, place value in the last %g min", ",".join(cfg.race_countries), cfg.race_window_min)
     last_race_close = 0.0
+    pace = None
+    if rs and cfg.racingapi_user and cfg.racingapi_pass:
+        from .pace import RacingApi
+
+        pace = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, str(Path(cfg.db_path).resolve().parent))
+        log.info("running styles from The Racing API on")
     op = None
     if cfg.oddspapi_key and bfp:
         op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers,
@@ -324,7 +330,15 @@ def _run_alerts(cfg: Config) -> None:
         if rs and rs.due():
             try:
                 bfp.bf.keep_alive()
+                if pace:
+                    try:
+                        pace.refresh()
+                    except Exception as e:
+                        log.warning("pace refresh: %s", e)
                 race_alerts, _ = rs.scan()
+                for a in race_alerts + rs.shadow:
+                    if pace:
+                        a.style = pace.style(a.horse)
                 for a in race_alerts:
                     is_new = record_race_alert(ledger, a)
                     if is_new or a.key in note.sent:
@@ -517,6 +531,11 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
     rn, rclv = ledger.clv("race")
     if rn:
         lines.append(f"🐎 Racing CLV vs place SP: {rclv*100:+.2f}% over {rn} alerts")
+    split = ledger.clv_by_phase("race")
+    names = {"F": "front", "P": "prominent", "M": "midfield", "H": "hold-up", "n/a": "unknown"}
+    parts = [f"{names[k]} {split[k][1]*100:+.1f}% ({split[k][0]})" for k in ("F", "P", "M", "H", "n/a") if k in split]
+    if rn and len(parts) > 1:
+        lines.append("🐎 CLV by running style: " + " · ".join(parts))
     an, aclv = ledger.clv("race_alt")
     if rn or an:
         sent, other = ("fitted", "textbook") if cfg.race_fit else ("textbook", "fitted")
@@ -643,9 +662,28 @@ def cmd_racescan(cfg: Config) -> None:
         print(" ", a.text().replace("\n", " | "))
 
 
+def cmd_pacecheck(cfg: Config) -> None:
+    """Test The Racing API: today's runners and a few running styles from their race comments."""
+    from .pace import STYLE_ICON, RacingApi
+
+    if not (cfg.racingapi_user and cfg.racingapi_pass):
+        raise SystemExit("RACINGAPI_USER / RACINGAPI_PASS not set in .env")
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    runners = api.todays_runners()
+    print(f"{len(runners)} runners on today's racecards")
+    for horse_id, horse, course in runners[:8]:
+        cms = api.comments(horse_id)
+        from .pace import style_of_runs
+        st, n = style_of_runs(cms)
+        print(f"\n{horse} ({course}) -> {STYLE_ICON.get(st, 'not enough runs')} [{n} runs read]")
+        for c in cms[:3]:
+            print("   ·", c[:110])
+    print(f"\nRequests used: {api.requests}")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -654,7 +692,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck}[
         args.command
     ](cfg)
 
