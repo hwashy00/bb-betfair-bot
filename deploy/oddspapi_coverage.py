@@ -21,7 +21,7 @@ except ImportError:
 
 KEY = os.getenv("ODDSPAPI_KEY", "").strip() or sys.exit("ODDSPAPI_KEY not set")
 BASE = "https://api.oddspapi.io/v4"
-SPORTS = {"soccer": 10, "basketball": 11, "ice hockey": 15, "darts": 19, "table tennis": 25, "tennis": 12}
+SPORTS = {"soccer": 10, "basketball": 11, "ice hockey": 15, "tennis": 12}
 used = 0
 
 
@@ -58,10 +58,13 @@ for name, sid in SPORTS.items():
     if not up:
         continue
     tours = Counter(f.get("tournamentId") for f in up)
-    top = [t for t, _ in tours.most_common(10)]
+    top = [t for t, _ in tours.most_common(5)]  # API max 5 per call
     names = {f.get("tournamentId"): f"{f.get('categoryName')} / {f.get('tournamentName')}" for f in up}
     data = get("/odds-by-tournaments", tournamentIds=",".join(str(t) for t in top), bookmakers="pinnacle")
     fx = lst(data)
+    if isinstance(data, dict) and data.get("_error") == 404:
+        print("   Pinnacle prices none of the 5 busiest competitions")
+        continue
     if not fx and isinstance(data, dict):
         print("   unexpected:", str(data)[:300])
         continue

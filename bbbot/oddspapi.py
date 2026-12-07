@@ -251,8 +251,8 @@ class OddsPapi:
         """fixtureId -> bookmakerOdds (Pinnacle only), batched by tournament."""
         out: dict[str, dict] = {}
         ids = sorted({str(t) for t in tournament_ids if t is not None})
-        for i in range(0, len(ids), 10):
-            chunk = ids[i:i + 10]
+        for i in range(0, len(ids), 5):  # API max 5 tournaments per call
+            chunk = ids[i:i + 5]
             try:
                 data = self._get("/odds-by-tournaments", tournamentIds=",".join(chunk), bookmakers="pinnacle")
             except Exception as e:
