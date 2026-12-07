@@ -477,3 +477,64 @@ def picks_report(hist: History) -> str:
             st = stats(g)
             lines.append(f"  {label:10} n={st['n']:4} wins {st['w']:3} A/E {st['ae']:.2f} z {st['z']:+.1f}")
     return "\n".join(lines)
+
+
+# ---------- how the track is riding TODAY: early winners' running style -> later races ----------
+def _off_key(rc) -> str:
+    return str(rc.get("off_dt") or rc.get("off") or rc.get("time") or "")
+
+
+def intraday_bias_test(hist: History, min_earlier: int = 3) -> str:
+    """At each meeting, after `min_earlier` races, did the winners race up with the pace or come from behind?
+    Then: in the LATER races that day, do horses whose usual style suits that bias beat their BSP?
+    (Market may be slow to adjust to how the track is riding.)"""
+    from itertools import groupby
+
+    # pass 1: each horse's style from previous runs (reuse runner_rows logic) keyed by (day, race, horse)
+    past: dict[str, list[str]] = defaultdict(list)
+    meetings: dict[tuple, list] = defaultdict(list)
+    for day, rc in hist.races():
+        meetings[(day, rc.get("course"))].append(rc)
+    rows = []
+    for (day, course), races in sorted(meetings.items()):
+        races.sort(key=_off_key)
+        early_styles: list[str] = []  # winners' styles in today's earlier races (from their own comment)
+        for rc in races:
+            runners = rc.get("runners") or []
+            if len(early_styles) >= min_earlier:
+                up = sum(s in ("F", "P") for s in early_styles) / len(early_styles)
+                bias = "pace" if up >= 0.75 else "closers" if up <= 0.25 else "fair"
+                for rn in runners:
+                    prev = past.get(rn.get("horse_id"), [])[-6:]
+                    bsp = _f(rn.get("bsp"))
+                    if len(prev) < 2 or not bsp:
+                        continue
+                    avg = sum({"F": 1, "P": 2, "M": 3, "H": 4}[x] for x in prev) / len(prev)
+                    style = "F" if avg < 1.6 else "P" if avg < 2.5 else "M" if avg < 3.3 else "H"
+                    rows.append({"bias": bias, "style": style, "bsp": bsp, "won": _won(rn.get("position")),
+                                 "day": day, "type": str(rc.get("type") or "?")})
+            for rn in runners:  # learn after the race
+                st = style_of_comment(rn.get("comment") or "")
+                if st and rn.get("horse_id"):
+                    past[rn["horse_id"]].append(st)
+                if _won(rn.get("position")) and st:
+                    early_styles.append(st)
+    if not rows:
+        return "no data for the track-bias test (race times missing?)"
+    days = sorted({r["day"] for r in rows})
+    mid = days[len(days) // 2]
+    lines = ["How the track is riding today (from earlier winners) -> later races, vs BSP",
+             "  bias    · style   | all year n  A/E   z   | 1st half A/E z | 2nd half A/E z"]
+    for bias in ("pace", "closers", "fair"):
+        for style in ("F", "P", "M", "H"):
+            g = [r for r in rows if r["bias"] == bias and r["style"] == style]
+            if len(g) < 150:
+                continue
+            a = stats(g)
+            h1 = stats([r for r in g if r["day"] < mid])
+            h2 = stats([r for r in g if r["day"] >= mid])
+            lines.append(f"  {bias:7} · {style:5}   | {a['n']:6} {a['ae']:.2f} {a['z']:+.1f} | "
+                         f"{h1['ae']:.2f} {h1['z']:+.1f}      | {h2['ae']:.2f} {h2['z']:+.1f}")
+    lines.append("Real edge = A/E above 1 in BOTH halves (e.g. 'pace · F' if front-runners keep winning on a "
+                 "pace-favouring day).")
+    return "\n".join(lines)

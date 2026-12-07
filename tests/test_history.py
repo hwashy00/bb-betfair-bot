@@ -78,3 +78,10 @@ def test_bumpers_text_and_logging(tmp_path):
     h = History(str(tmp_path / "l.sqlite"))
     assert log_picks(h, b) == 2
     assert "no settled" in picks_report(h)
+
+
+def test_intraday_bias_runs(tmp_path):
+    from bbbot.history import intraday_bias_test
+
+    h = History(str(tmp_path / "b.sqlite"))
+    assert "no data" in intraday_bias_test(h)

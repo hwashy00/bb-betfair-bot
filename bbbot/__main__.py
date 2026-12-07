@@ -735,6 +735,10 @@ def cmd_histreport(cfg: Config) -> None:
         from .history import pedigree_report
 
         text = pedigree_report(h)
+    elif "--bias" in sys.argv:
+        from .history import intraday_bias_test
+
+        text = intraday_bias_test(h)
     elif "--pedmodel" in sys.argv:
         from .history import pedigree_model_test, picks_report
 
@@ -763,6 +767,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
     ap.add_argument("--bumpers", action="store_true", help="histreport: sires/damsires in ~2m bumpers")
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
+    ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
