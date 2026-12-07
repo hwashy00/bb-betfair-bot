@@ -176,6 +176,8 @@ def line_markets(bookmaker_odds: dict, kind: str, book: str | None = None) -> di
     out: dict[float, dict[str, float]] = {}
     for _k, m in _full_match(markets, kind):
         prices, line = {}, None
+        if any(_pl(oc).get("mainLine") is False for _o, oc in _sorted_outcomes(m)):
+            continue  # alternate lines update late on the feed - stale prices look like value
         for _oid, oc in _sorted_outcomes(m):
             pl = _pl(oc)
             if not pl.get("active", True):
@@ -243,7 +245,14 @@ def build_refs(fx: dict, bookmaker_odds: dict, sport: str, league: str) -> list[
             for line, prices in line_markets(bookmaker_odds, "spreads").items():
                 if flipped:  # Pinnacle 'home' is our away: swap sides, line becomes our home's handicap
                     prices, line = {"home": prices["away"], "away": prices["home"]}, -line
-                refs.append(_ref(fx, prefix, league, prices, "spreads", line))
+                r = _ref(fx, prefix, league, prices, "spreads", line)
+                h2h = refs[0] if refs and refs[0].market == "h2h" else None
+                if h2h and abs(line) == 0.5:
+                    # AH -0.5 is the same bet as a win: the two prices must agree or one is stale
+                    fav = "home" if line < 0 else "away"
+                    if abs(r.probs[fav] - h2h.probs[fav]) > 0.03:
+                        continue
+                refs.append(r)
     return refs
 
 

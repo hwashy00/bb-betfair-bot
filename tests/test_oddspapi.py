@@ -125,6 +125,8 @@ def test_flipped_pinnacle_home_swaps_handicap():
     # OddsPapi participant 1 is Pinnacle's away team
     mk["101"]["outcomes"]["101"]["players"]["0"]["bookmakerOutcomeId"] = "away"
     mk["101"]["outcomes"]["103"]["players"]["0"]["bookmakerOutcomeId"] = "home"
+    mk["101"]["outcomes"]["101"]["players"]["0"]["price"] = 2.8  # participant 1 = Pinnacle's away
+    mk["101"]["outcomes"]["103"]["players"]["0"]["price"] = 2.46
     refs = {(r.market, r.line): r for r in build_refs(_fx(), bo, "soccer", "x")}
     sp = refs[("spreads", 0.5)]  # Pinnacle home -0.5 == our away -0.5 == our home +0.5
     assert sp.ref_odds == {"home": 1.487, "away": 2.41}
@@ -135,3 +137,14 @@ def test_consistency_any_market():
     tot = next(x for x in r if x.market == "totals")
     tot.softs = [("betfair_ex_uk", "over", 1.7), ("betfair_ex_uk", "under", 2.3)]  # way off 2.1/1.66
     assert not consistent(tot)
+
+
+def test_stale_alt_line_dropped():
+    bo = _soccer_bo()
+    # AH -0.5 says home 2.0 while 1X2 says home 2.46: one of them is stale -> drop the handicap
+    bo["pinnacle"]["markets"]["1068"]["outcomes"]["1068"]["players"]["0"]["price"] = 2.0
+    bo["pinnacle"]["markets"]["1068"]["outcomes"]["1069"]["players"]["0"]["price"] = 1.8
+    assert not [r for r in build_refs(_fx(), bo, "soccer", "x") if r.market == "spreads"]
+    bo = _soccer_bo()
+    bo["pinnacle"]["markets"]["1010"]["outcomes"]["1010"]["players"]["0"]["mainLine"] = False
+    assert not [r for r in build_refs(_fx(), bo, "soccer", "x") if r.market == "totals"]
