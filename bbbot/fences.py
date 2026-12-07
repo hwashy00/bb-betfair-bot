@@ -15,11 +15,11 @@ ERR = re.compile(r"mistake|blunder|jumped (?:badly|poorly|slowly|left|right|awkw
                  r"|untidy|awkward|hesitant|clumsy|error|not fluent|outjumped|jumping (?:let|not)", re.I)
 
 
-def fence_rows(hist):
+def fence_rows(hist, kind: str = "chase"):
     for _day, rc in hist.races():
         t = str(rc.get("type") or "").lower()
         name = str(rc.get("race_name") or "").lower()
-        if "chase" not in t or "hunter" in name:
+        if kind not in t or "hunter" in name:
             continue
         course = _clean(rc.get("course", "?"))
         for rn in rc.get("runners") or []:
@@ -27,9 +27,9 @@ def fence_rows(hist):
             yield course, pos in FALL, bool(ERR.search(rn.get("comment") or ""))
 
 
-def fence_table(hist, min_n: int = 150):
+def fence_table(hist, min_n: int = 150, kind: str = "chase"):
     agg: dict[str, list[int]] = {}
-    for course, fell, err in fence_rows(hist):
+    for course, fell, err in fence_rows(hist, kind):
         a = agg.setdefault(course, [0, 0, 0])
         a[0] += 1
         a[1] += fell
@@ -49,11 +49,11 @@ def fence_table(hist, min_n: int = 150):
     return rows, fall_avg, err_avg
 
 
-def fence_report(hist, min_n: int = 150) -> str:
-    rows, fa, ea = fence_table(hist, min_n)
+def fence_report(hist, min_n: int = 150, kind: str = "chase") -> str:
+    rows, fa, ea = fence_table(hist, min_n, kind)
     if not rows:
-        return "No chase data yet."
-    out = [f"FENCES - hardest to easiest (chases, no hunters, {min_n}+ runners)",
+        return f"No {kind} data yet."
+    out = [f"{kind.upper()}S - hardest to jump first ({min_n}+ runners)",
            f"avg: {fa:.1%} fall/UR, {ea:.1%} jumping errors. 100 = average", ""]
     for c, n, fr, er, idx in rows:
         bar = "█" * max(1, round(idx / 10))

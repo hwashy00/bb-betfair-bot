@@ -742,7 +742,7 @@ def cmd_histreport(cfg: Config) -> None:
     elif "--fences" in sys.argv:
         from .fences import fence_report
 
-        text = fence_report(h)
+        text = fence_report(h, kind="hurdle" if "--hurdles" in sys.argv else "chase")
     elif "--pedmodel" in sys.argv:
         from .history import pedigree_model_test, picks_report
 
@@ -772,6 +772,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bumpers", action="store_true", help="histreport: sires/damsires in ~2m bumpers")
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
+    ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers"])
     ap.add_argument("-v", "--verbose", action="store_true")
