@@ -16,6 +16,7 @@ Both:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -783,6 +784,28 @@ def cmd_factorindex(cfg: Config) -> None:
     print(build_index(History(str(base / "history.sqlite"))), f"{time.time() - t:.0f}s")
 
 
+def cmd_cardprobe(cfg: Config) -> None:
+    """What a historical Pro racecard contains (fields + one runner's odds). Prints no keys/secrets."""
+    from .pace import RacingApi
+
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    day = next((a.split("=")[1] for a in sys.argv if a.startswith("--date=")), "2025-11-01")
+    data = api._get("/v1/racecards/pro", date=day)
+    cards = data.get("racecards") or []
+    gb = [c for c in cards if str(c.get("region", "")).upper() in ("GB", "IRE")]
+    print(f"{day}: {len(cards)} racecards ({len(gb)} GB/IRE); top-level keys: {sorted(data)}")
+    if not gb:
+        return
+    rc = gb[0]
+    print("race keys:", sorted(rc))
+    rn = (rc.get("runners") or [{}])[0]
+    print("runner keys:", sorted(rn))
+    for k in ("odds", "wind_surgery", "wind_surgery_run", "headgear_run", "last_run", "form", "spotlight", "quotes"):
+        if k in rn:
+            v = rn[k]
+            print(f"{k}:", json.dumps(v[:4] if isinstance(v, list) else v, default=str)[:600])
+
+
 def cmd_card(cfg: Config) -> None:
     """Today's NH races priced: our odds vs Betfair."""
     from .history import History
@@ -866,10 +889,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--diag", action="store_true", help="histreport: data checks for the factor index")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
+    ap.add_argument("--date", default=None, help="cardprobe: YYYY-MM-DD")
     ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -878,7 +902,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe}[
         args.command
     ](cfg)
 
