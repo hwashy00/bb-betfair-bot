@@ -790,7 +790,7 @@ def cmd_histreport(cfg: Config) -> None:
     elif "--factors" in sys.argv:
         from .factors import factor_test
 
-        text = factor_test(h)
+        text = factor_test(h, older="2023-07-01" if "--older" in sys.argv else None)
     elif "--model" in sys.argv:
         from .factors import model_test
 
@@ -832,6 +832,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bumpers", action="store_true", help="histreport: sires/damsires in ~2m bumpers")
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
     ap.add_argument("--factors", action="store_true", help="histreport: Harry's rules vs BSP (run factorindex first)")
+    ap.add_argument("--older", action="store_true", help="with --factors: test on seasons before the last 12 months")
     ap.add_argument("--model", action="store_true", help="histreport: market + factors own prices, walk-forward")
     ap.add_argument("--diag", action="store_true", help="histreport: data checks for the factor index")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")

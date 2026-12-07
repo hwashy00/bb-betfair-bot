@@ -354,7 +354,7 @@ COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bs
         "brank", "easy_winner"]
 
 
-def target_rows(hist, regions=("GB", "IRE")):
+def target_rows(hist, regions=("GB", "IRE"), older: str | None = None):
     """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
     db = hist.db
     read = hist.db.cursor()
@@ -369,15 +369,21 @@ def target_rows(hist, regions=("GB", "IRE")):
         if r["brank"] and fld >= 4 and r["bsp"]:
             fin = r["pos"] if r["pos"] else fld
             r["pve"] = (r["brank"] - fin) / fld
-        if r["in_hist"] and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
+        want = (not r["in_hist"] and r["date"] >= older) if older else r["in_hist"]
+        if want and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
             yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"]
         prev.append(r)
 
 
-def factor_test(hist, min_n: int = 150) -> str:
+def factor_test(hist, min_n: int = 150, older: str | None = None) -> str:
+    """older='2023-07-01': test on the seasons BEFORE the last 12 months instead (an independent check).
+    Those races only include horses still racing last year (survivors), so every A/E there is shown
+    RELATIVE to the baseline A/E of all runners in that period."""
     groups: dict[tuple, list] = defaultdict(list)
     dates = []
-    for f, bsp, won, day, c, _rid in target_rows(hist):
+    allrows = []
+    for f, bsp, won, day, c, _rid in target_rows(hist, older=older):
+        allrows.append({"bsp": bsp, "won": won})
         dates.append(day)
         if f.get("going record") == "fails":
             f["DRILL going fails × price"] = "BSP <5" if bsp < 5 else "BSP 5-15" if bsp < 15 else "BSP 15+"
@@ -387,8 +393,13 @@ def factor_test(hist, min_n: int = 150) -> str:
     if not dates:
         return "No targets - run factorindex first."
     mid = sorted(dates)[len(dates) // 2]
+    base = stats(allrows)["ae"] if older else 1.0
     out = [f"HARRY FACTORS vs BSP · NH runs {min(dates)} → {max(dates)} · split at {mid}",
-           "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2", ""]
+           "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2"]
+    if older:
+        out.append(f"OLDER SEASONS CHECK · baseline A/E of all runners {base:.2f} (survivor bias) - "
+                   "figures below are divided by it")
+    out.append("")
     last_k = None
     for (k, v), rows in sorted(groups.items()):
         if len(rows) < min_n:
@@ -396,6 +407,9 @@ def factor_test(hist, min_n: int = 150) -> str:
         s = stats(rows)
         a = stats([r for r in rows if r["day"] < mid])
         b = stats([r for r in rows if r["day"] >= mid])
+        if older:
+            for d in (s, a, b):
+                d["ae"] /= base
         tag = ("✅" if a["ae"] > 1.05 and b["ae"] > 1.05 and s["z"] > 2 else
                "❌" if a["ae"] < 0.95 and b["ae"] < 0.95 and s["z"] < -2 else "  ")
         if k != last_k:
