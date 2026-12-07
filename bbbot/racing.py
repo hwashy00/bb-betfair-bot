@@ -300,11 +300,16 @@ class RaceScanner:
         """{market_id: {sid: actual BSP}} once the place market has gone in-play/closed."""
         f = self.bf.filters
         out = {}
-        for i in range(0, len(market_ids), 40):
-            books = self.bf.client.betting.list_market_book(
-                market_ids=market_ids[i:i + 40],
-                price_projection=f.price_projection(price_data=f.price_data(sp_available=True, sp_traded=True)),
-            )
+        # SP_TRADED is heavy (Betfair's per-call data limit): actual SP comes with SP_AVAILABLE, 10 a call
+        for i in range(0, len(market_ids), 10):
+            try:
+                books = self.bf.client.betting.list_market_book(
+                    market_ids=market_ids[i:i + 10],
+                    price_projection=f.price_projection(price_data=f.price_data(sp_available=True)),
+                )
+            except Exception as e:
+                log.warning("place SP batch: %s", e)
+                continue
             for b in books:
                 sps = {}
                 for r in b.runners:
@@ -354,7 +359,15 @@ def close_and_settle(ledger, rs: RaceScanner, commission: float) -> tuple[int, i
             ledger.record_closing(mid, {str(sid): 1 / sp})
         closed += 1
     settled = 0
+    have_close = {r["market_id"] for r in rows
+                  if ledger._close_p(r["market_id"], str(r["selection_id"])) is not None}
     for r in rows:
+        # wait for the place SP before settling (once settled we stop asking), unless it's old
+        placed = datetime.fromisoformat(r["placed_at"])
+        if placed.tzinfo is None:
+            placed = placed.replace(tzinfo=timezone.utc)
+        if r["market_id"] not in have_close and datetime.now(timezone.utc) - placed < timedelta(hours=3):
+            continue
         try:
             res = rs.bf.runner_result(r["market_id"], int(r["selection_id"]))
         except Exception as e:

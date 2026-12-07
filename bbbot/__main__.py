@@ -351,7 +351,7 @@ def _run_alerts(cfg: Config) -> None:
                     record_race_alert(ledger, a, mode="race_alt")
             except Exception:
                 log.exception("racing scan")
-        if rs and time.time() - last_race_close > 120:
+        if rs and time.time() - last_race_close > 60:
             try:
                 c_, s_ = close_and_settle(ledger, rs, cfg.commission)
                 if c_ or s_:
