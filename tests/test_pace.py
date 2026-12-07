@@ -47,3 +47,9 @@ def test_racing_api_comment_style():
     }
     for comment, want in cases.items():
         assert style_of_comment(comment) == want, comment
+
+
+def test_more_racing_api_wording():
+    assert style_of_comment("Up with the front group - 5th at halfway - moved up to front 3 out") == "P"
+    assert style_of_comment("Settled out wide among the backmarkers - plugged on") == "H"
+    assert style_of_comment("Raced freely early - prominent in the pack then travelling smoothly") == "P"

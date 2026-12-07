@@ -30,12 +30,12 @@ PATTERNS = [
           r"\bdisputed (the )?lead\b|\bwith leader\b|"
           r"\bpressed (the )?leaders?\b|\b(went|soon|straight) (straight )?(to the )?front\b|\bin front\b|"
           r"\bat the head\b|\bsoon led\b|^led\b|\bled early\b|\bled until\b|\bled to\b|\bled briefly\b"),
-    ("P", r"\bup with the pace\b|\bwith the pace\b|\bon the pace\b|\bjust behind the pace\b|\bclose to the pace\b|\bbehind the (leaders?|pace)\b|\bprominent\b|"
+    ("P", r"\b(front|leading|lead) (group|rank|bunch)\b|\bup with the pace\b|\bwith the pace\b|\bon the pace\b|\bjust behind the pace\b|\bclose to the pace\b|\bbehind the (leaders?|pace)\b|\bprominent\b|"
           r"\btracked (the )?(leaders?|pace)\b|\bchased (the )?(leaders?|pace)\b|\bclose up\b|\bhandy\b|"
           r"\bin touch\b|\bhandily placed\b|\bwell placed\b"),
     ("M", r"\bmid[- ]?(field|division|pack)\b|\bin the pack\b|\bsat mid\b|\bmiddle of the (field|pack)\b"),
     ("H", r"\bheld up\b|\bsettled (at|towards|in) (the )?(rear|back)\b|\b(in|at|towards) (the )?(rear|back)\b|"
-          r"\blast group\b|\brear of the field\b|\bdropped in\b|\bdetached\b|\bslowly away\b|\bdwelt\b|"
+          r"\blast group\b|\brear group\b|\bbackmarkers?\b|\brear of the field\b|\bdropped in\b|\bdetached\b|\bslowly away\b|\bdwelt\b|"
           r"\bbehind early\b|\bnear last\b|\bin last\b"),
 ]
 SCORE = {"F": 1, "P": 2, "M": 3, "H": 4}
