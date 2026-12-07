@@ -228,3 +228,26 @@ def test_weekend_hours():
     assert not c.in_active_hours(mon_noon) and c.in_active_hours(sat_noon)
     assert c.in_active_hours(datetime(2026, 12, 7, 18)) and not c.in_active_hours(datetime(2026, 12, 12, 22))
     assert not c.in_active_hours(datetime(2026, 12, 13, 9))
+
+
+def test_news_phase_tagging_and_filter(tmp_path):
+    from bbbot.alerts import news_phase
+    import time as _t
+
+    now = _t.time()
+    soon = datetime.fromtimestamp(now + 30 * 60, tz=timezone.utc)
+    later = datetime.fromtimestamp(now + 3 * 3600, tz=timezone.utc)
+    assert news_phase("soccer_epl", soon, now) == "after"
+    assert news_phase("soccer_epl", later, now) == "before"
+    assert news_phase("tennis_atp_x", later, now) == "n/a"
+
+    cfg = _cfg(tmp_path)
+    ref = build_ref(_ev(), "pinnacle")  # kicks off in 3h -> before line-ups
+    a = exchange_alerts([ref], cfg)[0]
+    assert a.phase == "before" and "Before line-ups" in a.text()
+    led = Ledger(cfg.db_path)
+    record_alert(led, a)
+    led.record_closing(ref.key, ref.probs)
+    assert set(led.clv_by_phase()) == {"before"}
+    cfg.after_news_only = True
+    assert exchange_alerts([ref], cfg) == []

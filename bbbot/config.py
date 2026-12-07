@@ -75,6 +75,8 @@ class Config:
     alert_min_edge: float = field(default_factory=lambda: _f("ALERT_MIN_EDGE", 0.04))
     telegram_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
+    # Only alert once team news should be out (football ~65 min, NFL ~95, NHL ~60, NBA ~35 before start)
+    after_news_only: bool = field(default_factory=lambda: _b("AFTER_NEWS_ONLY", False))
     # While asleep, keep updating the closing price of games we alerted on (for honest CLV)
     track_closing: bool = field(default_factory=lambda: _b("TRACK_CLOSING", True))
     close_window_min: float = field(default_factory=lambda: _f("CLOSE_WINDOW_MIN", 45))

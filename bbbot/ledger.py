@@ -47,6 +47,10 @@ class Ledger:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(bets)")}
+        if "phase" not in cols:  # migrate existing databases
+            self.db.execute("ALTER TABLE bets ADD COLUMN phase TEXT")
+            self.db.commit()
 
     def seen(self, bb_id: str) -> bool:
         return self.db.execute("SELECT 1 FROM signals WHERE bb_id=?", (bb_id,)).fetchone() is not None
@@ -202,9 +206,21 @@ class Ledger:
             board[sport]["clv"] = sum(vals) / len(vals)
         return sorted(board.values(), key=lambda x: (-x["alerts"], -x["credits"]))
 
+    def clv_by_phase(self, mode: str = "alert") -> dict[str, tuple[int, float]]:
+        """{phase: (n, avg CLV)} - did alerts before or after team news beat the close?"""
+        out: dict[str, list[float]] = {}
+        for r in self.db.execute("SELECT bb_id, price, phase FROM bets WHERE mode=?", (mode,)).fetchall():
+            parts = (r["bb_id"] or "").split(":")
+            if len(parts) < 2:
+                continue
+            c = self.db.execute("SELECT p FROM closing WHERE event_id=? AND outcome=?", (parts[0], parts[1])).fetchone()
+            if c:
+                out.setdefault(r["phase"] or "untagged", []).append(r["price"] * c["p"] - 1)
+        return {k: (len(v), sum(v) / len(v)) for k, v in out.items()}
+
     def recent_alerts(self, limit: int = 15) -> list[dict]:
         """Latest alerts with their closing-line value (None until a closing price exists)."""
-        q = ("SELECT b.placed_at, b.event, b.runner, b.price, b.result, b.profit, c.p AS close_p FROM bets b"
+        q = ("SELECT b.placed_at, b.event, b.runner, b.price, b.result, b.profit, b.phase, c.p AS close_p FROM bets b"
              " LEFT JOIN closing c ON c.event_id = substr(b.bb_id, 1, instr(b.bb_id, ':') - 1)"
              " AND c.outcome = substr(substr(b.bb_id, instr(b.bb_id, ':') + 1), 1,"
              " instr(substr(b.bb_id, instr(b.bb_id, ':') + 1), ':') - 1)"
@@ -220,6 +236,7 @@ class Ledger:
                 "clv": (r["price"] * r["close_p"] - 1) if r["close_p"] else None,
                 "result": r["result"] or "pending",
                 "profit": r["profit"],
+                "phase": r["phase"],
             })
         return out
 

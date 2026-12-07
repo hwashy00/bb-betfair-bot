@@ -15,6 +15,20 @@ from .scanner import OUTCOMES, Ref, sport_label
 log = logging.getLogger(__name__)
 
 
+# Minutes before the start that line-ups / key team news are usually out
+NEWS_MINUTES = {"soccer": 65, "americanfootball": 95, "icehockey": 60, "basketball": 35}
+
+
+def news_phase(sport: str, start, now=None) -> str:
+    """'after' (team news should be out), 'before', or 'n/a' for sports without a fixed news time."""
+    mins = NEWS_MINUTES.get(sport.split("_", 1)[0])
+    if mins is None:
+        return "n/a"
+    now = now or time.time()
+    to_start = (start.timestamp() - now) / 60
+    return "after" if to_start <= mins else "before"
+
+
 def min_odds_for_edge(p: float, edge: float, commission: float) -> float:
     """Lowest back odds where EV after commission still >= edge."""
     return 1 + (edge + 1 - p) / (p * (1 - commission))
@@ -29,6 +43,7 @@ class BetAlert:
     min_odds: float
     stake: float
     available: float | None = None  # £ on Betfair at this price (Betfair API only)
+    phase: str = "n/a"  # before / after team news
 
     @property
     def key(self) -> str:
@@ -50,6 +65,8 @@ class BetAlert:
             f"Fair {fair:.2f} · EV {self.ev * 100:+.1f}% after commission\n"
             f"Stake {stake}\n"
             f"{self.ref.home} v {self.ref.away} · KO {ko} UTC\n"
+            + {"before": "🕐 Before line-ups – team news could move this\n",
+               "after": "✅ After line-ups\n"}.get(self.phase, "") +
             f"Betfair Exchange › {sport_label(self.ref.sport).split(' › ')[0]} › {self.ref.market_label()}"
         )
 
@@ -84,7 +101,11 @@ def exchange_alerts(refs: list[Ref], cfg) -> list[BetAlert]:
                 if avail < cfg.min_stake:
                     continue  # nothing really there to back
                 stake = min(stake, int(avail * 100) / 100)
-            out.append(BetAlert(r, oc, price, ev, min_odds_for_edge(p, cfg.min_edge, cfg.commission), stake, avail))
+            phase = news_phase(r.sport, r.start)
+            if cfg.after_news_only and phase == "before":
+                continue
+            out.append(BetAlert(r, oc, price, ev, min_odds_for_edge(p, cfg.min_edge, cfg.commission), stake, avail,
+                                phase))
     out.sort(key=lambda a: a.ev, reverse=True)
     return out
 
@@ -104,6 +125,7 @@ def record_alert(ledger, a: BetAlert) -> bool:
         stake=a.stake or 1.0,
         p=a.ref.probs[a.outcome],
         ev=a.ev,
+        phase=a.phase,
     )
     return True
 

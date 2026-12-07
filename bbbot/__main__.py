@@ -437,6 +437,12 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
     n, clv = ledger.clv()
     if n:
         lines.append(f"CLV vs Pinnacle close: {clv*100:+.2f}% over {n} bets (positive = real edge)")
+        split = ledger.clv_by_phase("alert")
+        parts = [f"{label} {split[k][1]*100:+.1f}% ({split[k][0]})"
+                 for k, label in (("before", "before line-ups"), ("after", "after line-ups"), ("n/a", "other sports"))
+                 if k in split]
+        if parts:
+            lines.append("CLV by timing: " + " · ".join(parts))
     if reasons:
         top = ledger.reject_reasons()[:6]
         if top:
@@ -472,7 +478,8 @@ def alerts_text(cfg: Config, limit: int = 15) -> str:
         clv = f"{r['clv']*100:+.1f}%" if r["clv"] is not None else "no close yet"
         fair = f"{r['close_fair']:.2f}" if r["close_fair"] else "?"
         res = r["result"] if r["profit"] is None else f"{r['result']} £{r['profit']:+.2f}"
-        lines.append(f"• {r['bet']} @ {r['price']:.2f} → {fair} · {clv} · {res}\n   {r['game']} ({r['when']} UTC)")
+        tag = {"before": " 🕐", "after": " ✅"}.get(r.get("phase") or "", "")
+        lines.append(f"• {r['bet']} @ {r['price']:.2f} → {fair} · {clv} · {res}{tag}\n   {r['game']} ({r['when']} UTC)")
     vals = [r["clv"] for r in rows if r["clv"] is not None]
     if vals:
         pos = sum(v > 0 for v in vals)
