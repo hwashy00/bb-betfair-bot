@@ -74,7 +74,7 @@ print("\n== bookmakers (pinnacle / betfair) ==")
 books = as_list(get("/bookmakers"))
 for b in books:
     t = json.dumps(b).lower()
-    if "pinnacle" in t or "betfair" in t:
+    if '"slug": "pinnacle"' in t or '"slug": "betfair' in t or '"slug": "betfair-ex"' in t:
         print(" ", short(b, 200))
 
 
@@ -103,8 +103,14 @@ for word in ("tennis", "cricket"):
     print("  sample fixture:", short(fl[0], 400))
 
     # check Pinnacle + Betfair presence on a few lower-tier fixtures
-    lower = [f for f in fl if f.get("hasOdds") and str(f.get("categoryName", "")).split()[0] not in ("ATP", "WTA")]
-    sample = (lower or [f for f in fl if f.get("hasOdds")])[:4]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    upcoming = [f for f in fl if f.get("hasOdds") and str(f.get("startTime", "")) > now_iso[:19]]
+    order = ["Challenger", "WTA 125K", "ITF Men", "ITF Women", "ATP", "WTA"]
+    sample = []
+    for tier in order:  # two upcoming matches from each useful tier (skip UTR/simulated)
+        sample += [f for f in upcoming if f.get("categoryName") == tier][:2]
+    if not sample:
+        sample = [f for f in upcoming if "UTR" not in str(f.get("categoryName")) and "Simulated" not in str(f.get("categoryName"))][:4]
     for f in sample:
         o = get("/odds", fixtureId=f.get("fixtureId"))
         bo = o.get("bookmakerOdds", {}) if isinstance(o, dict) else {}
