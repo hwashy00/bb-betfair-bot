@@ -19,3 +19,12 @@ def test_backtest_uses_only_previous_runs(tmp_path):
     last = [r for r in rows if r["day"] == "2026-01-15"]
     assert {r["style"] for r in last} == {"F", "H"}
     assert "by running style" in report(h, min_n=1)
+
+
+def test_edge_finder_runs(tmp_path):
+    from bbbot.history import edge_finder, stats
+
+    s = stats([{"bsp": 2.0, "won": True}, {"bsp": 2.0, "won": False}])
+    assert s["n"] == 2 and abs(s["ae"] - 1.0) < 1e-9 and abs(s["z"]) < 1e-9
+    h = History(str(tmp_path / "e.sqlite"))
+    assert "not enough history" in edge_finder(h)

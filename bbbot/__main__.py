@@ -714,13 +714,17 @@ def cmd_histreport(cfg: Config) -> None:
     from .history import History, report
 
     base = Path(cfg.db_path).resolve().parent
-    text = report(History(str(base / "history.sqlite")))
+    from .history import edge_finder
+
+    h = History(str(base / "history.sqlite"))
+    text = edge_finder(h) if "--edges" in sys.argv else report(h)
     (base / "backtest.txt").write_text(text)
     print(text)
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
+    ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)

@@ -160,3 +160,70 @@ def report(hist: History, min_n: int = 300) -> str:
     block("price band", lambda r: "<3" if r["bsp"] < 3 else "3-6" if r["bsp"] < 6 else "6-12" if r["bsp"] < 12
           else "12-25" if r["bsp"] < 25 else "25+")
     return "\n".join(lines)
+
+
+# ---------- edge finder: discover on the first half, confirm on the second ----------
+GROUPINGS = {
+    "style·type": lambda r: (r["style"], r["type"]),
+    "style·going": lambda r: (r["style"], r["going"]),
+    "style·dist": lambda r: (r["style"], r["dist"]),
+    "style·field": lambda r: (r["style"], r["field"]),
+    "style·course": lambda r: (r["style"], r["course"]),
+    "style·type·going": lambda r: (r["style"], r["type"], r["going"]),
+    "style·type·dist": lambda r: (r["style"], r["type"], r["dist"]),
+    "style·course·dist": lambda r: (r["style"], r["course"], r["dist"]),
+}
+
+
+def stats(rows, commission: float = 0.02, cap: float = 50.0) -> dict:
+    """A/E with a z-score (how many standard errors from 'no edge'), and ROI ignoring BSP > cap
+    (a few 100/1 winners otherwise decide everything)."""
+    n = len(rows)
+    w = sum(r["won"] for r in rows)
+    e = sum(1 / r["bsp"] for r in rows)
+    var = sum((1 / r["bsp"]) * (1 - 1 / r["bsp"]) for r in rows)
+    capped = [r for r in rows if r["bsp"] <= cap]
+    pl = sum((r["bsp"] - 1) * (1 - commission) if r["won"] else -1.0 for r in capped)
+    return {"n": n, "w": w, "ae": (w / e) if e else 0, "z": ((w - e) / var ** 0.5) if var else 0,
+            "roi": (pl / len(capped)) if capped else 0}
+
+
+def edge_finder(hist: History, min_n: int = 150, z_find: float = 2.0) -> str:
+    rows = [r for r in runner_rows(hist) if r["style"] != "?"]
+    days = sorted({r["day"] for r in rows})
+    if len(days) < 60:
+        return "not enough history for a split test"
+    mid = days[len(days) // 2]
+    first = [r for r in rows if r["day"] < mid]
+    second = [r for r in rows if r["day"] >= mid]
+    tested, found = 0, []
+    for gname, key in GROUPINGS.items():
+        g1, g2 = defaultdict(list), defaultdict(list)
+        for r in first:
+            g1[key(r)].append(r)
+        for r in second:
+            g2[key(r)].append(r)
+        for k, rs in g1.items():
+            if len(rs) < min_n:
+                continue
+            tested += 1
+            a = stats(rs)
+            if abs(a["z"]) >= z_find:
+                b = stats(g2.get(k, []))
+                found.append((gname, k, a, b))
+    held = [f for f in found if f[3]["n"] >= min_n // 2 and (f[3]["z"] > 1.0) == (f[2]["z"] > 0)
+            and abs(f[3]["z"]) > 1.0]
+    lines = [f"Edge finder: {tested} angles tested on {days[0]}..{mid}, checked on {mid}..{days[-1]}",
+             f"{len(found)} looked like an edge in the first half (|z|>={z_find}); by luck alone expect ~{tested * 0.045:.0f}.",
+             f"{len(held)} held up in the second half (same direction, |z|>1):",
+             "  angle                                   | 1st half n  A/E  z    | 2nd half n  A/E  z    ROI(bsp<=50)"]
+    for gname, k, a, b in sorted(held, key=lambda f: -abs(f[3]["z"])):
+        label = " · ".join(map(str, k))
+        lines.append(f"  {label[:40]:40}| {a['n']:6} {a['ae']:.2f} {a['z']:+.1f} | {b['n']:6} {b['ae']:.2f} "
+                     f"{b['z']:+.1f} {b['roi'] * 100:+.1f}%")
+    flops = [f for f in found if f not in held][:8]
+    if flops:
+        lines.append("\nLooked good in the first half but vanished (luck):")
+        for gname, k, a, b in flops:
+            lines.append(f"  {' · '.join(map(str, k))[:40]:40}| A/E {a['ae']:.2f} z {a['z']:+.1f} -> {b['ae']:.2f} z {b['z']:+.1f}")
+    return "\n".join(lines)
