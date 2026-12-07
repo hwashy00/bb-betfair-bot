@@ -791,6 +791,14 @@ def cmd_histreport(cfg: Config) -> None:
         from .factors import factor_test
 
         text = factor_test(h)
+    elif "--model" in sys.argv:
+        from .factors import model_test
+
+        text = model_test(h)
+    elif "--diag" in sys.argv:
+        from .factors import diag
+
+        text = diag(h)
     elif "--fences" in sys.argv:
         from .fences import fence_report
 
@@ -824,6 +832,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bumpers", action="store_true", help="histreport: sires/damsires in ~2m bumpers")
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
     ap.add_argument("--factors", action="store_true", help="histreport: Harry's rules vs BSP (run factorindex first)")
+    ap.add_argument("--model", action="store_true", help="histreport: market + factors own prices, walk-forward")
+    ap.add_argument("--diag", action="store_true", help="histreport: data checks for the factor index")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")

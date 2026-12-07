@@ -40,3 +40,19 @@ def test_index_and_factor_test(tmp_path):
     assert any("chase debut, hurdle runs" in f for f in first)
     txt = factor_test(h, min_n=5)
     assert "conditions gate" in txt and "A/E" in txt
+
+
+def test_model_and_diag(tmp_path):
+    from bbbot.factors import diag, model_test
+    rng = random.Random(2)
+    h = History(str(tmp_path / "m.sqlite"))
+    horses = [f"h{i}" for i in range(10)]
+    for i in range(120):
+        day = f"2026-{1 + i // 11:02d}-{1 + i % 11 * 2:02d}"
+        rc = _race(i, day, horses, rng, course=["Newbury", "Fontwell", "Sandown"][i % 3])
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], day, json.dumps(rc)))
+    h.db.commit()
+    build_index(h)
+    txt = model_test(h, min_n=20)
+    assert "log-loss" in txt and "market slope" in txt
+    assert "runs" in diag(h)

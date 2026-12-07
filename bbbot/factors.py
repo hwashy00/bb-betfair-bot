@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from collections import defaultdict
 from datetime import date
@@ -246,6 +247,16 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     if grp != "?":
         f["track-type record"] = record(lambda p: track_group(p["course"], p["type"]) == grp)
     gate = [f.get("going record"), f.get("trip record"), f.get("track-type record")]
+    fails = sum(x == "fails" for x in gate)
+    if fails:
+        f["DRILL conditions fails: how many"] = f"{fails} of 3"
+    if f["going record"] == "fails":
+        f["DRILL going fails × race"] = ("handicap" if t["hcap"] else "non-handicap") + " " + {"C": "chase", "H": "hurdle", "B": "bumper"}.get(c, c)
+        f["DRILL going fails × ground"] = g_now
+        tried = [p for p in nh if _going(p["going"]) == g_now]
+        age = (tday - date.fromisoformat(tried[-1]["date"])).days
+        f["DRILL going fails × last try"] = "≤1 year ago" if age <= 365 else ">1 year ago"
+        f["DRILL going fails × form elsewhere"] = "good run elsewhere last 3" if any(_good(p) for p in nh[-3:]) else "no good run last 3"
     f["conditions gate"] = "fail" if "fails" in gate else ("all suit" if gate.count("suits") == 3 else "pass")
 
     # excused poor form: last 2 poor, but at the other track types, and has form at today's type
@@ -359,15 +370,17 @@ def target_rows(hist, regions=("GB", "IRE")):
             fin = r["pos"] if r["pos"] else fld
             r["pve"] = (r["brank"] - fin) / fld
         if r["in_hist"] and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
-            yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"])
+            yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"]
         prev.append(r)
 
 
 def factor_test(hist, min_n: int = 150) -> str:
     groups: dict[tuple, list] = defaultdict(list)
     dates = []
-    for f, bsp, won, day, c in target_rows(hist):
+    for f, bsp, won, day, c, _rid in target_rows(hist):
         dates.append(day)
+        if f.get("going record") == "fails":
+            f["DRILL going fails × price"] = "BSP <5" if bsp < 5 else "BSP 5-15" if bsp < 15 else "BSP 15+"
         for k, v in f.items():
             if v is not None:
                 groups[(k, v)].append({"bsp": bsp, "won": won, "day": day})
@@ -392,3 +405,92 @@ def factor_test(hist, min_n: int = 150) -> str:
                    f" z{s['z']:+.1f} ROI {s['roi']:+.0%}")
     return "\n".join(out)
 
+
+
+def diag(hist) -> str:
+    """Why some factors didn't appear: RPR values and comment phrases actually in the data."""
+    db = hist.db
+    out = []
+    n, with_rpr = db.execute("SELECT COUNT(*), COUNT(rpr) FROM runs").fetchone()
+    out.append(f"runs {n}, with numeric RPR {with_rpr}")
+    for k in ("trav", "easy", "err", "stayed"):
+        out.append(f"{k}: {db.execute(f'SELECT SUM({k}) FROM runs').fetchone()[0]}")
+    hc, = db.execute("SELECT COUNT(*) FROM races2 WHERE hcap=1 AND in_hist=1").fetchone()
+    out.append(f"handicaps in history window: {hc}")
+    return "\n".join(out)
+
+
+def model_test(hist, ridge: float = 20.0, min_n: int = 300) -> str:
+    """Market + Harry factors -> own price. Fit on first half of the year, judge on the second half.
+
+    p_model = softmax-free logistic on top of the market: logit(p) = a*logit(p_mkt) + sum(b_k * factor_k).
+    The market price is BSP with the overround removed. Then: does backing where our price beats BSP make money?
+    """
+    import numpy as np
+
+    rows = []
+    over = dict(hist.db.execute("SELECT race_id, SUM(1.0/bsp) FROM runs WHERE bsp > 1 GROUP BY race_id"))
+    for f, bsp, won, day, _c, rid in target_rows(hist):
+        pm = (1 / bsp) / (over.get(rid) or 1)
+        rows.append((f, bsp, won, day, min(max(pm, 1e-4), 0.98)))
+    if not rows:
+        return "No targets - run factorindex first."
+    mid = sorted(r[3] for r in rows)[len(rows) // 2]
+    train = [r for r in rows if r[3] < mid]
+    test = [r for r in rows if r[3] >= mid]
+    counts: dict = defaultdict(int)
+    for f, *_ in train:
+        for k, v in f.items():
+            if v is not None and not k.startswith("DRILL"):
+                counts[(k, v)] += 1
+    feats = sorted(kv for kv, c in counts.items() if c >= min_n)
+    idx = {kv: i + 2 for i, kv in enumerate(feats)}
+
+    def matrix(rs):
+        X = np.zeros((len(rs), len(feats) + 2))
+        X[:, 0] = 1.0
+        for i, (f, _b, _w, _d, pm) in enumerate(rs):
+            X[i, 1] = math.log(pm / (1 - pm))
+            for k, v in f.items():
+                j = idx.get((k, v))
+                if j:
+                    X[i, j] = 1.0
+        return X, np.array([float(r[2]) for r in rs])
+
+    X, y = matrix(train)
+    w = np.zeros(X.shape[1])
+    w[1] = 1.0
+    reg = np.full(X.shape[1], ridge)
+    reg[:2] = 0.0
+    for _ in range(25):  # Newton / IRLS with ridge on the factor weights
+        p = 1 / (1 + np.exp(-X @ w))
+        g = X.T @ (p - y) + reg * w
+        H = (X * (p * (1 - p))[:, None]).T @ X + np.diag(reg + 1e-9)
+        step = np.linalg.solve(H, g)
+        w -= step
+        if np.abs(step).max() < 1e-6:
+            break
+
+    Xt, yt = matrix(test)
+    pt = 1 / (1 + np.exp(-Xt @ w))
+    pmk = np.array([r[4] for r in test])
+
+    def ll(p):
+        p = np.clip(p, 1e-6, 1 - 1e-6)
+        return float(-(yt * np.log(p) + (1 - yt) * np.log(1 - p)).mean())
+
+    out = [f"OWN PRICES: market + factors · fit {len(train)} runs (to {mid}) · tested on {len(test)} later runs",
+           f"market slope {w[1]:.3f} (1 = market spot on) · {len(feats)} factors used",
+           f"log-loss test: market {ll(pmk):.5f} vs ours {ll(pt):.5f} ({'BETTER' if ll(pt) < ll(pmk) else 'worse'})", "",
+           "Biggest factor effects (× on the odds of winning):"]
+    eff = sorted(((w[j], kv) for kv, j in idx.items()), key=lambda t: -abs(t[0]))[:14]
+    for b, (k, v) in eff:
+        out.append(f"  ×{math.exp(b):.2f}  {k}: {v}")
+    out.append("")
+    out.append("Backing where our price beats BSP (second half only, 2% commission, ROI ignores BSP>50):")
+    for edge in (1.03, 1.05, 1.10, 1.20):
+        sel = [{"bsp": r[1], "won": r[2]} for r, p in zip(test, pt) if p * r[1] * 0.98 > edge]
+        if sel:
+            s = stats(sel)
+            out.append(f"  edge >{(edge - 1) * 100:.0f}%: n{s['n']} A/E {s['ae']:.2f} z{s['z']:+.1f} ROI {s['roi']:+.1%}")
+    return "\n".join(out)
