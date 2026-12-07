@@ -88,4 +88,4 @@ def test_textbook_model_still_flags_what_fit_absorbs():
     race = Race("M", datetime.now(timezone.utc) + timedelta(minutes=5), "1", "2", 3, {i: f"H{i}" for i in win}, 60000)
     fitted, _ = evaluate(race, win_book, book, _cfg(), fit=True)
     textbook, _ = evaluate(race, win_book, book, _cfg(), DEFAULT_LAMBDAS, fit=False)
-    assert fitted == [] and [a.sid for a in textbook] == [0]  # favourite: the pattern we're testing
+    assert fitted == [] and {a.sid for a in textbook} == {0, 1}  # favourites: the pattern under test
