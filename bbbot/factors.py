@@ -302,6 +302,37 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         poor_recent = len(nh) >= 2 and sum(_poor(p) for p in nh[-3:]) >= 2
         f["CORE: on win mark, poor lately, conditions ok"] = "yes" if poor_recent else "no (in form)"
 
+    # CORE variants (Harry's angle, piece by piece) - handicaps with a previous win in this code only
+    lw = [p for p in same if p["pos"] == 1 and p["rating"]]
+    if t["hcap"] and t["rating"] and lw and len(nh) >= 2:
+        win = lw[-1]
+        diff = t["rating"] - win["rating"]
+        mark = ("≤0 (at/below)" if diff <= 0 else "+1-3") if diff <= 3 else None
+        if mark:
+            r3 = nh[-3:]
+            poor_last = _poor(nh[-1])
+            poor2 = all(_poor(p) for p in nh[-2:])
+            poor23 = sum(_poor(p) for p in r3) >= 2
+            poor_level = "last 2 poor" if poor2 else "2 of 3 poor" if poor23 else "last run poor" if poor_last else None
+            if poor_level:
+                f["CORE v: mark × poor"] = f"{mark}, {poor_level}"
+
+                def unsuit(p):
+                    return (_going(p["going"]) != _going(win["going"])
+                            or (p["dist"] and win["dist"] and abs(p["dist"] - win["dist"]) > 2.5)
+                            or track_group(p["course"], p["type"]) != track_group(win["course"], win["type"]))
+                poor_runs = [p for p in r3 if _poor(p)]
+                f["CORE v: poor runs in unsuitable conds"] = (
+                    "all poor runs unsuitable" if all(unsuit(p) for p in poor_runs) else
+                    "some" if any(unsuit(p) for p in poor_runs) else "none (poor in suitable conds)")
+                m_g = _going(win["going"]) == g_now
+                m_d = bool(t["dist"] and win["dist"] and abs(t["dist"] - win["dist"]) <= 2.5)
+                m_t = track_group(win["course"], win["type"]) == grp
+                f["CORE v: today matches last win"] = {3: "all 3", 2: "2 of 3", 1: "1 of 3", 0: "none"}[m_g + m_d + m_t]
+                f["CORE v: × code"] = {"C": "chase", "H": "hurdle"}.get(c, c)
+                months = (tday - date.fromisoformat(win["date"])).days / 30.4
+                f["CORE v: win age"] = "≤12m" if months <= 12 else "12-24m" if months <= 24 else "24m+"
+
     # riding-tactics plot: last win from the front, recently held up
     wins = [p for p in nh if p["pos"] == 1]
     if wins and len(nh) >= 2 and wins[-1]["style"] in ("F", "P"):
