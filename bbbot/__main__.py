@@ -693,9 +693,35 @@ def cmd_pacecheck(cfg: Config) -> None:
     print(f"\nRequests used: {api.requests}")
 
 
+def cmd_histdl(cfg: Config) -> None:
+    """Download 12 months of UK/IRE results (Racing API Standard plan) into history.sqlite."""
+    from .history import History
+    from .pace import RacingApi
+
+    if not (cfg.racingapi_user and cfg.racingapi_pass):
+        raise SystemExit("RACINGAPI_USER / RACINGAPI_PASS not set in .env")
+    base = Path(cfg.db_path).resolve().parent
+    hist = History(str(base / "history.sqlite"))
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    t = time.time()
+    n = hist.download(api)
+    total = hist.db.execute("SELECT COUNT(*) FROM races").fetchone()[0]
+    print(f"downloaded {n} new races ({total} stored) in {time.time() - t:.0f}s, {api.requests} requests")
+
+
+def cmd_histreport(cfg: Config) -> None:
+    """Backtest running-style angles against BSP on the downloaded history."""
+    from .history import History, report
+
+    base = Path(cfg.db_path).resolve().parent
+    text = report(History(str(base / "history.sqlite")))
+    (base / "backtest.txt").write_text(text)
+    print(text)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -704,7 +730,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport}[
         args.command
     ](cfg)
 
