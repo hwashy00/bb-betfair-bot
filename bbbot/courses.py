@@ -98,7 +98,9 @@ def group(course: str, race_type: str = "") -> str:
     if not t:
         return "?"
     shape, profile = t
-    if shape == "Stiff" or profile == "Uphill":
+    # Harry: Cheltenham is stiff. Its "very undulating" group (Cheltenham, Hexham, Towcester) all
+    # finish uphill and test stamina, so all three go in with stiff.
+    if shape == "Stiff" or profile in ("Uphill", "V Undulating"):
         return "stiff"
     if shape in ("Sharp", "V Sharp", "Tight"):
         return "sharp"

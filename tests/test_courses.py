@@ -10,4 +10,5 @@ def test_groups():
     assert group("Galway (IRE)", "Chase") == "sharp"
     assert group("Punchestown (IRE)", "NH Flat") == "galloping"
     assert group("Nowhere Downs", "Flat") == "?"
-    assert detail("Cheltenham", "Chase") == "galloping-very undulating"
+    assert group("Cheltenham", "Chase") == "stiff"
+    assert detail("Cheltenham", "Chase") == "stiff-very undulating"
