@@ -61,3 +61,19 @@ def test_recent_alerts_clv(tmp_path):
     rows = {r["bet"]: r for r in led.recent_alerts()}
     assert round(rows["The Draw"]["clv"], 3) == round(4.1 * 0.27 - 1, 3)
     assert rows["Over 2.5"]["clv"] is None
+
+
+def test_stale_close_is_not_a_close(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from bbbot.ledger import Ledger
+
+    led = Ledger(str(tmp_path / "c.sqlite"))
+    start = datetime.now(timezone.utc) - timedelta(minutes=10)  # game kicked off 10 min ago
+    led.record_closing("ev1", {"home": 0.5}, start)
+    # pretend that price was last updated 3 hours before kick-off
+    led.db.execute("UPDATE closing SET at=?", ((start - timedelta(hours=3)).isoformat(),))
+    led.db.commit()
+    assert led._close_p("ev1", "home") is None
+    led.record_closing("ev1", {"home": 0.5}, start)  # fresh update
+    assert led._close_p("ev1", "home") == 0.5

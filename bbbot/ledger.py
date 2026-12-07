@@ -51,6 +51,10 @@ class Ledger:
         if "phase" not in cols:  # migrate existing databases
             self.db.execute("ALTER TABLE bets ADD COLUMN phase TEXT")
             self.db.commit()
+        ccols = {r[1] for r in self.db.execute("PRAGMA table_info(closing)")}
+        if "start" not in ccols:  # kick-off time, so a price last seen hours before KO isn't called a close
+            self.db.execute("ALTER TABLE closing ADD COLUMN start TEXT")
+            self.db.commit()
         if "bf_ref" not in cols:  # 'market_id/selection_id' on Betfair, to settle without the Odds API
             self.db.execute("ALTER TABLE bets ADD COLUMN bf_ref TEXT")
             self.db.commit()
@@ -121,14 +125,34 @@ class Ledger:
         return self.db.execute(q, args).fetchall()
 
     # ---- closing line (last Pinnacle fair price seen before kick-off) ----
-    def record_closing(self, event_id: str, probs: dict[str, float]) -> None:
+    def record_closing(self, event_id: str, probs: dict[str, float], start: datetime | None = None) -> None:
+        st = start.isoformat() if start else None
         for oc, p in probs.items():
             self.db.execute(
-                "INSERT INTO closing VALUES (?,?,?,?) ON CONFLICT(event_id, outcome) DO UPDATE SET p=excluded.p,"
-                " at=excluded.at",
-                (event_id, oc, p, now_iso()),
+                "INSERT INTO closing (event_id, outcome, p, at, start) VALUES (?,?,?,?,?)"
+                " ON CONFLICT(event_id, outcome) DO UPDATE SET p=excluded.p, at=excluded.at,"
+                " start=COALESCE(excluded.start, closing.start)",
+                (event_id, oc, p, now_iso(), st),
             )
         self.db.commit()
+
+    STALE_CLOSE_MIN = 90
+
+    def _close_p(self, event_id: str, outcome: str) -> float | None:
+        """Closing prob, or None if the game has started but our last price was taken long before KO
+        (the market stopped being tracked - not a real close)."""
+        c = self.db.execute("SELECT p, at, start FROM closing WHERE event_id=? AND outcome=?",
+                            (event_id, outcome)).fetchone()
+        if not c:
+            return None
+        if c["start"]:
+            start = datetime.fromisoformat(c["start"])
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            at = datetime.fromisoformat(c["at"])
+            if datetime.now(timezone.utc) > start and at < start - timedelta(minutes=self.STALE_CLOSE_MIN):
+                return None
+        return c["p"]
 
     def clv(self, mode: str | None = None) -> tuple[int, float]:
         """(bets with a closing price, average CLV). CLV = your price x closing fair prob - 1."""
@@ -140,11 +164,9 @@ class Ledger:
             parts = (r["bb_id"] or "").split(":")
             if len(parts) < 2:
                 continue
-            c = self.db.execute(
-                "SELECT p FROM closing WHERE event_id=? AND outcome=?", (parts[0], parts[1])
-            ).fetchone()
-            if c:
-                vals.append(r["price"] * c["p"] - 1)
+            cp = self._close_p(parts[0], parts[1])
+            if cp:
+                vals.append(r["price"] * cp - 1)
         return len(vals), (sum(vals) / len(vals) if vals else 0.0)
 
     # ---- games with alerts: keep their closing price up to date even while the bot sleeps ----
@@ -201,9 +223,9 @@ class Ledger:
             parts = (b["bb_id"] or "").split(":")
             if len(parts) < 2:
                 continue
-            c = self.db.execute("SELECT p FROM closing WHERE event_id=? AND outcome=?", (parts[0], parts[1])).fetchone()
-            if c:
-                sums.setdefault(sport, []).append(b["price"] * c["p"] - 1)
+            cp = self._close_p(parts[0], parts[1])
+            if cp:
+                sums.setdefault(sport, []).append(b["price"] * cp - 1)
         for sport, vals in sums.items():
             board[sport]["clv_n"] = len(vals)
             board[sport]["clv"] = sum(vals) / len(vals)
@@ -216,27 +238,26 @@ class Ledger:
             parts = (r["bb_id"] or "").split(":")
             if len(parts) < 2:
                 continue
-            c = self.db.execute("SELECT p FROM closing WHERE event_id=? AND outcome=?", (parts[0], parts[1])).fetchone()
-            if c:
-                out.setdefault(r["phase"] or "untagged", []).append(r["price"] * c["p"] - 1)
+            cp = self._close_p(parts[0], parts[1])
+            if cp:
+                out.setdefault(r["phase"] or "untagged", []).append(r["price"] * cp - 1)
         return {k: (len(v), sum(v) / len(v)) for k, v in out.items()}
 
     def recent_alerts(self, limit: int = 15, mode: str = "alert") -> list[dict]:
         """Latest alerts with their closing-line value (None until a closing price exists)."""
-        q = ("SELECT b.placed_at, b.event, b.runner, b.price, b.result, b.profit, b.phase, c.p AS close_p FROM bets b"
-             " LEFT JOIN closing c ON c.event_id = substr(b.bb_id, 1, instr(b.bb_id, ':') - 1)"
-             " AND c.outcome = substr(substr(b.bb_id, instr(b.bb_id, ':') + 1), 1,"
-             " instr(substr(b.bb_id, instr(b.bb_id, ':') + 1), ':') - 1)"
+        q = ("SELECT b.bb_id, b.placed_at, b.event, b.runner, b.price, b.result, b.profit, b.phase FROM bets b"
              " WHERE b.mode = ? ORDER BY b.placed_at DESC LIMIT ?")
         out = []
         for r in self.db.execute(q, (mode, limit)).fetchall():
+            parts = (r["bb_id"] or "").split(":")
+            close_p = self._close_p(parts[0], parts[1]) if len(parts) >= 2 else None
             out.append({
                 "when": r["placed_at"][5:16].replace("T", " "),
                 "game": (r["event"] or "").split("|", 1)[-1],
                 "bet": r["runner"],
                 "price": r["price"],
-                "close_fair": (1 / r["close_p"]) if r["close_p"] else None,
-                "clv": (r["price"] * r["close_p"] - 1) if r["close_p"] else None,
+                "close_fair": (1 / close_p) if close_p else None,
+                "clv": (r["price"] * close_p - 1) if close_p else None,
                 "result": r["result"] or "pending",
                 "profit": r["profit"],
                 "phase": r["phase"],

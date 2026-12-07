@@ -168,7 +168,7 @@ def _run_oddsapi(cfg: Config, bf, ledger, engine) -> None:
             if sports:
                 refs = sc.fetch_refs(sports)
                 for r in refs:
-                    ledger.record_closing(r.event_id, r.probs)
+                    ledger.record_closing(r.event_id, r.probs, r.start)
                 cands, _ = sc.evaluate(refs)
                 for c in cands:
                     try:
@@ -303,7 +303,7 @@ def _run_alerts(cfg: Config) -> None:
                         close_fetch["oddspapi"] = time.time()
                         got = op.fetch_refs(only_ids=op_ids)
                         for r in got:
-                            ledger.record_closing(r.key, r.probs)
+                            ledger.record_closing(r.key, r.probs, r.start)
                         log.info("closing-line update OddsPapi: %d of %d alerted games", len(got), len(op_ids))
                     for sp, ids in due.items():
                         if is_op(sp):
@@ -314,7 +314,7 @@ def _run_alerts(cfg: Config) -> None:
                         n = 0
                         for r in sc.fetch_refs([sp]):
                             if r.event_id in ids:
-                                ledger.record_closing(r.key, r.probs)
+                                ledger.record_closing(r.key, r.probs, r.start)
                                 n += 1
                         log.info("closing-line update %s: %d markets for %d alerted games", sp, n, len(ids))
                 except Exception:
@@ -375,7 +375,7 @@ def _run_alerts(cfg: Config) -> None:
                     refs = refs + keep
                     sports = list(sports) + sorted({r.sport for r in keep})
                 for r in refs:
-                    ledger.record_closing(r.key, r.probs)
+                    ledger.record_closing(r.key, r.probs, r.start)
                 alerts = exchange_alerts(refs, cfg)
                 new_by_sport: dict[str, int] = {}
                 for a in alerts:
