@@ -245,6 +245,13 @@ class Ledger:
                 out.setdefault(r["phase"] or "untagged", []).append(r["price"] * cp - 1)
         return {k: (len(v), sum(v) / len(v)) for k, v in out.items()}
 
+    def placed_vs_expected(self, mode: str) -> tuple[int, int, float]:
+        """(settled, actually placed/won, expected by the model's own probabilities)."""
+        r = self.db.execute(
+            "SELECT COUNT(*) n, SUM(CASE WHEN result='WINNER' THEN 1 ELSE 0 END) w, SUM(p) e FROM bets"
+            " WHERE mode=? AND result IN ('WINNER','LOSER')", (mode,)).fetchone()
+        return int(r["n"] or 0), int(r["w"] or 0), float(r["e"] or 0.0)
+
     def recent_alerts(self, limit: int = 15, mode: str = "alert") -> list[dict]:
         """Latest alerts with their closing-line value (None until a closing price exists)."""
         q = ("SELECT b.bb_id, b.placed_at, b.event, b.runner, b.price, b.result, b.profit, b.phase FROM bets b"

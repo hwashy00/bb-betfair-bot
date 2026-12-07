@@ -262,7 +262,7 @@ def _run_alerts(cfg: Config) -> None:
     watching = "all sports" if [k.lower() for k in cfg.sport_keys] == ["all"] else f"{len(cfg.sport_keys)} leagues"
     note.send(f"bbbot started (alerts), {watching}, every {int(cfg.fast_poll_seconds)}s near KO / "
               f"{int(cfg.slow_poll_seconds)}s otherwise" + (" · Betfair API on" if bfp else "")
-              + (f" · OddsPapi {'+'.join(op.sports)}" if op else "") + (" · 🐎 racing" if rs else ""))
+              + (f" · OddsPapi {'+'.join(op.sports)}" if op else "") + ((" · 🐎 racing" + ("" if cfg.race_send else " (test mode, silent)")) if rs else ""))
     paused_file = Path(cfg.db_path).resolve().parent / "PAUSED"
     last_settle, last_report_day, last_trim = 0.0, None, 0.0
     last_scan = "no scan yet"
@@ -345,7 +345,7 @@ def _run_alerts(cfg: Config) -> None:
                         record_race_alert(ledger, a, mode="race_skip")  # logged, not sent
                         continue
                     is_new = record_race_alert(ledger, a)
-                    if is_new or a.key in note.sent:
+                    if cfg.race_send and (is_new or a.key in note.sent):
                         note.once(a.key, a.price, a.text())
                 for a in rs.shadow:
                     record_race_alert(ledger, a, mode="race_alt")
@@ -535,6 +535,11 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
     rn, rclv = ledger.clv("race")
     if rn:
         lines.append(f"🐎 Racing CLV vs place SP: {rclv*100:+.2f}% over {rn} alerts")
+    for m, label in (("race", "sent model"), ("race_alt", "other model")):
+        n_, w_, e_ = ledger.placed_vs_expected(m)
+        if n_:
+            lines.append(f"🐎 {label}: placed {w_} of {n_} · model expected {e_:.1f} "
+                         f"({'on track' if abs(w_ - e_) <= max(2, 0.25 * e_) else 'OFF - check the model'})")
     split = ledger.clv_by_phase("race")
     names = {"F": "front", "P": "prominent", "M": "midfield", "H": "hold-up", "n/a": "unknown"}
     parts = [f"{names[k]} {split[k][1]*100:+.1f}% ({split[k][0]})" for k in ("F", "P", "M", "H", "n/a") if k in split]

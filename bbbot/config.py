@@ -79,6 +79,8 @@ class Config:
     racingapi_pass: str = field(default_factory=lambda: os.getenv("RACINGAPI_PASS", "").strip())
     # running styles never sent as racing alerts (still logged silently, to check the rule pays)
     race_skip_styles: list = field(default_factory=lambda: [x.strip().upper() for x in os.getenv("RACE_SKIP_STYLES", "F").split(",") if x.strip()])
+    # racing in test mode: alerts are logged and tracked, not sent to Telegram
+    race_send: bool = field(default_factory=lambda: os.getenv("RACE_SEND", "off").lower() in ("1", "on", "true", "yes"))
     race_fit: bool = field(default_factory=lambda: os.getenv("RACE_FIT", "on").lower() in ("1", "on", "true", "yes"))
     race_lambdas: list = field(default_factory=lambda: [float(x) for x in os.getenv("RACE_LAMBDAS", "1,0.81,0.65,0.55").split(",") if x.strip()])
     oddspapi_book: str = field(default_factory=lambda: os.getenv("ODDSPAPI_BOOK", "pinnacle"))
