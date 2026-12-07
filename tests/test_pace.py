@@ -32,3 +32,18 @@ def test_alert_shows_style():
     r = Race("Kempton", datetime.now(timezone.utc) + timedelta(minutes=9), "1", "2", 3, {}, 50000)
     a = PlaceAlert(r, 1, "Captain Ted", 4.6, 4.3, 0.23, 0.05, 30, 1.85, 4.55, 13, style="H")
     assert "hold-up" in a.text()
+
+
+def test_racing_api_comment_style():
+    """Real comment wording from The Racing API (Ffos Las, 7 Dec)."""
+    cases = {
+        "Up with the pace early - still close 3 out but soon pushed along": "P",
+        "Settled at rear of the field early - moved up into 3rd on the inner": "H",
+        "Pulled hard early and edged right at obstacles - sat mid-pack and untidy at 1st": "M",
+        "Settled just behind the pace - moved through to challenge 3f out": "P",
+        "Held up in last group - detached before 3 out": "H",
+        "Went straight to the front - lost the advantage before three out": "F",
+        "Tracked leaders, led 2f out": "P",
+    }
+    for comment, want in cases.items():
+        assert style_of_comment(comment) == want, comment

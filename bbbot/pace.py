@@ -23,26 +23,32 @@ log = logging.getLogger(__name__)
 BASE = "https://api.theracingapi.com"
 STYLE_ICON = {"F": "🏃 front-runner", "P": "↗️ prominent", "M": "➖ midfield", "H": "🐢 hold-up"}
 
-# order matters: first match wins, most specific first
+# Phrases for where a horse raced EARLY. Comments are read clause by clause (split on " - " / commas)
+# and the first clause that says where it was decides - later moves ("led 2f out") don't count.
 PATTERNS = [
-    ("F", r"\bmade (all|most|virtually all)\b|\bset (the )?(pace|strong pace)\b|\bmade (the )?running\b|"
-          r"\bled\b|\bdisputed (the )?lead\b|\bwith leader\b|\bpressed leader\b|"
-          r"\b(went|soon|straight) (straight )?(to the )?front\b|\bin front\b|\bat the head\b"),
-    ("P", r"\bprominent\b|\btracked (the )?leaders?\b|\bchased (the )?leaders?\b|\bclose up\b|\bhandy\b|"
-          r"\bchased leader\b|\bin touch\b|\bclose[ -]up\b"),
-    ("H", r"\bheld up\b|\bin rear\b|\btowards rear\b|\bdropped in\b|\bbehind\b|\bwell in rear\b|"
-          r"\bdetached\b|\bslowly away\b|\bdwelt\b"),
-    ("M", r"\bmidfield\b|\bmid[- ]division\b|\bmid-pack\b"),
+    ("F", r"\bmade (all|most|virtually all)\b|\bset (the |a )?(strong |steady )?pace\b|\bmade (the )?running\b|"
+          r"\bup with the pace\b|\bwith the pace\b|\bon the pace\b|\bdisputed (the )?lead\b|\bwith leader\b|"
+          r"\bpressed (the )?leaders?\b|\b(went|soon|straight) (straight )?(to the )?front\b|\bin front\b|"
+          r"\bat the head\b|\bsoon led\b|^led\b|\bled early\b|\bled until\b|\bled to\b|\bled briefly\b"),
+    ("P", r"\bjust behind the pace\b|\bclose to the pace\b|\bbehind the (leaders?|pace)\b|\bprominent\b|"
+          r"\btracked (the )?(leaders?|pace)\b|\bchased (the )?(leaders?|pace)\b|\bclose up\b|\bhandy\b|"
+          r"\bin touch\b|\bhandily placed\b|\bwell placed\b"),
+    ("M", r"\bmid[- ]?(field|division|pack)\b|\bin the pack\b|\bsat mid\b|\bmiddle of the (field|pack)\b"),
+    ("H", r"\bheld up\b|\bsettled (at|towards|in) (the )?(rear|back)\b|\b(in|at|towards) (the )?(rear|back)\b|"
+          r"\blast group\b|\brear of the field\b|\bdropped in\b|\bdetached\b|\bslowly away\b|\bdwelt\b|"
+          r"\bbehind early\b|\bnear last\b|\bin last\b"),
 ]
 SCORE = {"F": 1, "P": 2, "M": 3, "H": 4}
 
 
 def style_of_comment(comment: str) -> str | None:
+    """Early position from one race comment: first clause that names a position wins."""
     c = (comment or "").lower()
-    # "led" inside "led until"/"led briefly" still means it raced up front early
-    for code, pat in PATTERNS:
-        if re.search(pat, c):
-            return code
+    for clause in re.split(r"\s+[-–]\s+|;|,", c):
+        clause = clause.strip()
+        for code, pat in PATTERNS:
+            if re.search(pat, clause):
+                return code
     return None
 
 
