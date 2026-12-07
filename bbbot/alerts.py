@@ -112,7 +112,8 @@ def exchange_alerts(refs: list[Ref], cfg) -> list[BetAlert]:
 
 def record_alert(ledger, a: BetAlert) -> bool:
     """Log the alert as a notional bet at the alerted price so report/CLV work. False if already logged."""
-    if ledger.already_bet(a.ref.key, OUTCOMES.index(a.outcome), "alert"):
+    bf_ref = "/".join(map(str, a.ref.bf_sel[a.outcome])) if a.outcome in a.ref.bf_sel else None
+    if ledger.already_bet(a.ref.key, OUTCOMES.index(a.outcome), "alert") or ledger.already_bf(bf_ref, "alert"):
         return False
     ledger.add_bet(
         bb_id=f"{a.ref.key}:{a.outcome}:{int(time.time() // 60)}",
@@ -126,7 +127,7 @@ def record_alert(ledger, a: BetAlert) -> bool:
         p=a.ref.probs[a.outcome],
         ev=a.ev,
         phase=a.phase,
-        bf_ref="/".join(map(str, a.ref.bf_sel[a.outcome])) if a.outcome in a.ref.bf_sel else None,
+        bf_ref=bf_ref,
     )
     return True
 

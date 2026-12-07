@@ -86,6 +86,11 @@ class Ledger:
             is not None
         )
 
+    def already_bf(self, bf_ref: str | None, mode: str) -> bool:
+        """Same Betfair market+selection already alerted (catches one game listed twice by two feeds)."""
+        return bool(bf_ref) and self.db.execute(
+            "SELECT 1 FROM bets WHERE bf_ref=? AND mode=?", (bf_ref, mode)).fetchone() is not None
+
     def add_bet(self, **kw) -> None:
         kw.setdefault("placed_at", now_iso())
         cols = ",".join(kw)
