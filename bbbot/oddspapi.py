@@ -138,7 +138,7 @@ def consistent(ref: Ref, max_gap: float = 0.15) -> bool:
 
 class OddsPapi:
     def __init__(self, key: str, sports: list[str], lookahead_hours: float = 4, tiers=TENNIS_TIERS,
-                 poll_seconds: float = 300):
+                 poll_seconds: float = 300, daily_budget: int = 0):
         self.key = key
         self.sports = [s.strip().lower() for s in sports if s.strip()]
         self.lookahead_h = lookahead_hours
@@ -152,6 +152,12 @@ class OddsPapi:
         self._sport_ids: dict[str, int] = {}
         self._fixtures: dict[str, tuple[float, list[dict]]] = {}
         self.stats: dict[str, dict] = {}
+        self.daily_budget = daily_budget  # 0 = unlimited
+        self.fixtures_ttl = 1800 if not daily_budget else 6 * 3600  # small plans: fixture list 4x a day
+        if daily_budget:  # free plan: spread a few scans across the day instead of burning it by 11am
+            self.poll_seconds = max(poll_seconds, 4 * 3600)
+        self._day = time.strftime("%Y-%m-%d", time.gmtime())
+        self.today = 0  # requests made today
 
     # --- http ---
     def _get(self, path: str, **params):
@@ -161,6 +167,10 @@ class OddsPapi:
             if gap > 0:
                 time.sleep(gap)
             self.last_call = time.time()
+            day = time.strftime("%Y-%m-%d", time.gmtime())
+            if day != self._day:
+                self._day, self.today = day, 0
+            self.today += 1
             r = self.s.get(f"{BASE}{path}", params=params, timeout=25)
             self.requests += 1
             if r.status_code == 429:
@@ -194,7 +204,8 @@ class OddsPapi:
         limit = flat.get("request_limit") or flat.get("requestLimit") or flat.get("limit")
         if limit:
             return f"OddsPapi: {used if used is not None else '?'} of {limit} requests this month"
-        return f"OddsPapi: {self.requests} requests since start"
+        b = f" · {self.today}/{self.daily_budget} today" if self.daily_budget else ""
+        return f"OddsPapi: {self.requests} requests since start{b}"
 
     # --- data ---
     def sport_id(self, sport: str) -> int | None:
@@ -224,7 +235,7 @@ class OddsPapi:
     def fixtures(self, sport: str) -> list[dict]:
         """Upcoming fixtures with odds, cached 30 min."""
         hit = self._fixtures.get(sport)
-        if hit and time.time() - hit[0] < 1800:
+        if hit and time.time() - hit[0] < self.fixtures_ttl:
             return hit[1]
         sid = self.sport_id(sport)
         if sid is None:
@@ -252,13 +263,27 @@ class OddsPapi:
                     out[str(fx["fixtureId"])] = fx.get("bookmakerOdds") or {}
         return out
 
+    def budget_left(self) -> int | None:
+        if not self.daily_budget:
+            return None
+        if time.strftime("%Y-%m-%d", time.gmtime()) != self._day:
+            return self.daily_budget
+        return max(0, self.daily_budget - self.today)
+
     def due(self) -> bool:
+        left = self.budget_left()
+        if left is not None and left < 3:  # a scan needs ~3+ requests
+            return False
         return time.time() - self.last_scan >= self.poll_seconds
 
     def fetch_refs(self, only_ids: set[str] | None = None) -> list[Ref]:
         """Pinnacle refs for fixtures starting within the lookahead (or just only_ids, for closing prices)."""
         self.last_scan = time.time()
         self.stats = {}
+        left = self.budget_left()
+        if left is not None and left < 2:
+            log.info("OddsPapi daily budget used (%d) - skipping", self.daily_budget)
+            return []
         now = datetime.now(timezone.utc)
         horizon = now + timedelta(hours=self.lookahead_h)
         refs: list[Ref] = []

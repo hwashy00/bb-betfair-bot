@@ -64,6 +64,8 @@ class Config:
     oddspapi_key: str = field(default_factory=lambda: os.getenv("ODDSPAPI_KEY", "").strip())
     oddspapi_sports: list = field(default_factory=lambda: [x for x in os.getenv("ODDSPAPI_SPORTS", "tennis,cricket").split(",") if x.strip()])
     oddspapi_poll_seconds: float = field(default_factory=lambda: _f("ODDSPAPI_POLL_SECONDS", 300))
+    # free plan = 250 requests/month -> ~8/day. 0 = no limit (paid plan)
+    oddspapi_daily_budget: int = field(default_factory=lambda: int(_f("ODDSPAPI_DAILY_BUDGET", 8)))
     oddspapi_tiers: list = field(default_factory=lambda: [x.strip() for x in os.getenv("ODDSPAPI_TENNIS_TIERS", "Challenger,WTA 125K,ITF Men,ITF Women,ATP,WTA").split(",") if x.strip()])
     fast_poll_seconds: float = field(default_factory=lambda: _f("FAST_POLL_SECONDS", 120))
     slow_poll_seconds: float = field(default_factory=lambda: _f("SLOW_POLL_SECONDS", 900))

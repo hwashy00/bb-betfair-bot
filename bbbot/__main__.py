@@ -241,8 +241,7 @@ def _run_alerts(cfg: Config) -> None:
     op = None
     if cfg.oddspapi_key and bfp:
         op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers,
-                      cfg.oddspapi_poll_seconds)
-        op.refresh_account()
+                      cfg.oddspapi_poll_seconds, cfg.oddspapi_daily_budget)
         log.info("OddsPapi on (%s) – %s", ",".join(op.sports), op.quota_text())
     elif cfg.oddspapi_key:
         log.warning("ODDSPAPI_KEY set but Betfair API is off - OddsPapi needs Betfair API prices, skipping")
@@ -397,7 +396,7 @@ def _run_alerts(cfg: Config) -> None:
             if now.tm_hour == cfg.daily_report_hour and last_report_day != now.tm_yday:
                 note.send(f"Daily report\n{report_text(cfg)}\n\n{league_text(cfg, top=6)}"
                           f"\nOdds API credits left: {sc.api.remaining}"
-                          + (f"\n{op.refresh_account() is not None and op.quota_text()}" if op else ""))
+                          + (f"\n{op.quota_text()}" if op else ""))
                 last_report_day = now.tm_yday
         except Exception:
             log.exception("loop error")
@@ -555,7 +554,6 @@ def cmd_opscan(cfg: Config) -> None:
     if not cfg.oddspapi_key:
         raise SystemExit("ODDSPAPI_KEY not set in .env")
     op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers)
-    op.refresh_account()
     print(op.quota_text())
     refs = op.fetch_refs()
     print(f"{len(refs)} matches with Pinnacle in the next {cfg.lookahead_hours:g}h")
