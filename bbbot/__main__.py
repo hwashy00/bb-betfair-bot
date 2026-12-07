@@ -286,6 +286,8 @@ def _run_alerts(cfg: Config) -> None:
                           + (f"\n🐎 {rs.last_summary}" if rs else ""))
             elif cmd == "/report":
                 note.send(report_text(cfg))
+            elif cmd == "/sports":
+                note.send(sports_text(cfg))
             elif cmd == "/leagues":
                 note.send(league_text(cfg, top=25))
             elif cmd == "/alerts":
@@ -295,7 +297,7 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
-                          "/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
+                          "/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -567,16 +569,36 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
         sent, other = ("fitted", "textbook") if cfg.race_fit else ("textbook", "fitted")
         lines.append(f"🐎 Model test: {sent} (sent) {rclv*100:+.2f}% ({rn}) vs {other} (silent) "
                      f"{aclv*100:+.2f}% ({an})")
-        split = ledger.clv_by_phase("alert")
-        parts = [f"{label} {split[k][1]*100:+.1f}% ({split[k][0]})"
-                 for k, label in (("before", "before line-ups"), ("after", "after line-ups"), ("n/a", "other sports"))
-                 if k in split]
-        if parts:
-            lines.append("CLV by timing: " + " · ".join(parts))
+    lines += _timing_lines(ledger)
     if reasons:
         top = ledger.reject_reasons()[:6]
         if top:
             lines.append("top skip reasons: " + ", ".join(f"{r['reason']} {r['n']}" for r in top))
+    return "\n".join(lines)
+
+
+def _timing_lines(ledger) -> list[str]:
+    split = ledger.clv_by_phase("alert")
+    parts = [f"{label} {split[k][1]*100:+.1f}% ({split[k][0]})"
+             for k, label in (("before", "before line-ups"), ("after", "after line-ups"), ("n/a", "other sports"))
+             if k in split]
+    return ["CLV by timing: " + " · ".join(parts)] if parts else []
+
+
+def sports_text(cfg: Config) -> str:
+    """Sports only: CLV vs Pinnacle close, timing split, by sport, last alerts."""
+    ledger = Ledger(cfg.db_path)
+    n, clv = ledger.clv("alert")
+    lines = ["⚽🎾 SPORTS"]
+    lines.append(f"CLV vs Pinnacle close: {clv*100:+.2f}% over {n} alerts (positive = real edge)" if n
+                 else "No closing prices yet")
+    lines += _timing_lines(ledger)
+    board = [b for b in ledger.league_board(30) if b["clv_n"]]
+    if board:
+        lines.append("By competition (30 days): " + " · ".join(
+            f"{b['sport']} {b['clv']*100:+.1f}% ({b['clv_n']})" for b in sorted(board, key=lambda b: -b["clv_n"])[:10]))
+    lines.append("")
+    lines.append(alerts_text(cfg, limit=10))
     return "\n".join(lines)
 
 
