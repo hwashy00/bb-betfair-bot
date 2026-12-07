@@ -140,6 +140,12 @@ def build_index(hist) -> dict:
           WINDOW w AS (PARTITION BY r.horse_id ORDER BY ra.date, ra.off))
         WHERE pos BETWEEN 1 AND 4 AND ndate IS NOT NULL""")
     db.execute("CREATE INDEX hot_i ON hotlist(race_id)")
+    for who in ("trainer", "jockey"):
+        db.execute(f"DROP TABLE IF EXISTS {who}_day")
+        db.execute(f"""CREATE TABLE {who}_day AS SELECT r.{who}_id AS id, ra.date AS date, COUNT(*) AS n,
+            SUM(r.pos = 1) AS w, SUM(r.pos BETWEEN 1 AND 3 OR r.ovr <= 5) AS g
+            FROM runs r JOIN races2 ra USING(race_id) WHERE r.{who}_id IS NOT NULL GROUP BY 1, 2""")
+        db.execute(f"CREATE INDEX {who}_day_i ON {who}_day(id, date)")
     db.commit()
     races = db.execute("SELECT COUNT(*) FROM races2").fetchone()[0]
     runs = db.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
@@ -169,6 +175,21 @@ def hot_score(db, race_id, horse_id, before: str):
     rows = db.execute("SELECT good FROM hotlist WHERE race_id=? AND horse_id<>? AND ndate<?",
                       (race_id, horse_id, before)).fetchall()
     return (sum(r[0] or 0 for r in rows) / len(rows), len(rows)) if len(rows) >= 2 else (None, 0)
+
+
+def _form(db, table: str, who, day: str, days: int):
+    """(runs, wins, good) for a trainer/jockey in the `days` before `day` (never including it)."""
+    if not who:
+        return 0, 0, 0
+    start = date.fromordinal(date.fromisoformat(day).toordinal() - days).isoformat()
+    r = db.execute(f"SELECT SUM(n), SUM(w), SUM(g) FROM {table} WHERE id=? AND date>=? AND date<?",
+                   (who, start, day)).fetchone()
+    return tuple(x or 0 for x in r)
+
+
+def _cls(c):
+    m = re.search(r"(\d)", str(c or ""))
+    return int(m.group(1)) if m else None
 
 
 def factors_for(db, t: dict, prev: list[dict]) -> dict:
@@ -337,6 +358,54 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     elif any(_cd(p) and p["pos"] == 1 for p in nh):
         f["C&D winner"] = "yes"
 
+    # ---- batch 2 ----
+    # honking yard: last 14 days vs its own last year
+    n14, w14, g14 = _form(db, "trainer_day", t["trainer_id"], t["date"], 14)
+    n365, w365, _g = _form(db, "trainer_day", t["trainer_id"], t["date"], 365)
+    if n14 >= 6 and n365 >= 40:
+        base = w365 / n365
+        sr = w14 / n14
+        f["yard form (14 days vs own year)"] = ("honking (2x+, 4+ wins)" if w14 >= 4 and sr >= 2 * base else
+                                                "cold (0 wins, 10+ runs)" if w14 == 0 and n14 >= 10 else "normal")
+        f["yard ran well 14d (top3/≤5L)"] = _bucket(g14 / n14, [0.25, 0.45], ["<25%", "25-45%", "45%+"])
+
+    # jockey upgrade vs last run's jockey (12-month strike rates)
+    if last and t["jockey_id"] and last.get("jockey_id") and t["jockey_id"] != last["jockey_id"]:
+        a = _form(db, "jockey_day", t["jockey_id"], t["date"], 365)
+        b = _form(db, "jockey_day", last["jockey_id"], t["date"], 365)
+        if a[0] >= 30 and b[0] >= 30:
+            d = a[1] / a[0] - b[1] / b[0]
+            f["jockey change (12m SR)"] = "upgrade 5%+" if d >= 0.05 else "downgrade 5%+" if d <= -0.05 else "similar"
+    elif last and t["jockey_id"]:
+        f["jockey change (12m SR)"] = "same jockey"
+
+    # headgear
+    hg = set((t["headgear"] or "").lower()) - {" "}
+    seen = set("".join((p.get("headgear") or "").lower() for p in prev))
+    if hg - seen and prev:
+        f["headgear"] = "first-time " + "".join(sorted(hg - seen))
+    elif hg:
+        runs_with = sum(1 for p in prev if set((p.get("headgear") or "").lower()) & hg)
+        f["headgear"] = "2nd-4th time" if runs_with <= 3 else "regular"
+
+    # class change
+    if last and _cls(t["cls"]) and _cls(last["cls"]):
+        d = _cls(t["cls"]) - _cls(last["cls"])
+        f["class vs last run"] = "drop" if d > 0 else "rise" if d < 0 else "same"
+
+    # this horse fresh: its record after 60+ days off
+    if last and (tday - date.fromisoformat(last["date"])).days >= 60:
+        fresh = [p for i, p in enumerate(prev[1:], 1)
+                 if (date.fromisoformat(p["date"]) - date.fromisoformat(prev[i - 1]["date"])).days >= 60]
+        f["after a break: own fresh record"] = ("goes well fresh" if any(_good(p) for p in fresh) else
+                                                "poor fresh (2+)" if len(fresh) >= 2 else "unknown")
+
+    # big weight: has it run well carrying this much?
+    if t["hcap"] and t["wt"] and t["wt"] >= 158:
+        heavy = [p for p in nh if p["wt"] and p["wt"] >= t["wt"] - 2]
+        f["big weight (11st4+): own record"] = ("ran well with it" if any(_good(p) for p in heavy) else
+                                                "poor with it (2+)" if len(heavy) >= 2 else "never carried it")
+
     # Irish raider
     if t["region"] == "GB" and last and last["region"] == "IRE":
         f["Irish raider"] = "yes"
@@ -344,13 +413,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
 
 
 RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,
-       r.err, r.trav, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
+       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
        ra.in_hist, x.brank,
        (SELECT w.easy FROM runs w WHERE w.race_id = r.race_id AND w.pos = 1 LIMIT 1) AS easy_winner
 FROM runs r JOIN races2 ra USING(race_id) LEFT JOIN rx x ON x.race_id = r.race_id AND x.horse_id = r.horse_id
 WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"""
 COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bsp", "wt", "age", "style", "err",
-        "trav", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
+        "trav", "trainer_id", "jockey_id", "headgear", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
         "brank", "easy_winner"]
 
 
