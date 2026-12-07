@@ -21,7 +21,9 @@ log = logging.getLogger(__name__)
 
 class History:
     def __init__(self, path: str):
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=60)
+        if path != ":memory:":
+            self.db.execute("PRAGMA journal_mode=WAL")  # readers don't block the overnight downloads
         self.db.execute("CREATE TABLE IF NOT EXISTS races (race_id TEXT PRIMARY KEY, day TEXT, raw TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, n INTEGER)")
         self.db.commit()
