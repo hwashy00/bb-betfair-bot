@@ -144,6 +144,23 @@ def build_index(hist) -> dict:
           WINDOW w AS (PARTITION BY r.horse_id ORDER BY ra.date, ra.off))
         WHERE pos BETWEEN 1 AND 4 AND ndate IS NOT NULL""")
     db.execute("CREATE INDEX hot_i ON hotlist(race_id)")
+    # each runner's usual running style BEFORE each race (for pace setup of the whole field)
+    db.execute("DROP TABLE IF EXISTS pstyle")
+    db.execute("CREATE TABLE pstyle (race_id TEXT, horse_id TEXT, style TEXT)")
+    score = {"F": 1, "P": 2, "M": 3, "H": 4}
+    cur_h, past = None, []
+    batch = []
+    for rid, hid, st in db.execute("SELECT r.race_id, r.horse_id, r.style FROM runs r JOIN races2 ra USING(race_id)"
+                                   " WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off").fetchall():
+        if hid != cur_h:
+            cur_h, past = hid, []
+        if len(past) >= 2:
+            avg = sum(score[x] for x in past[-6:]) / len(past[-6:])
+            batch.append((rid, hid, "F" if avg < 1.6 else "P" if avg < 2.5 else "M" if avg < 3.3 else "H"))
+        if st in score:
+            past.append(st)
+    db.executemany("INSERT INTO pstyle VALUES (?,?,?)", batch)
+    db.execute("CREATE INDEX pstyle_i ON pstyle(race_id)")
     for who in ("trainer", "jockey"):
         db.execute(f"DROP TABLE IF EXISTS {who}_day")
         db.execute(f"""CREATE TABLE {who}_day AS SELECT r.{who}_id AS id, ra.date AS date, COUNT(*) AS n,
@@ -447,6 +464,18 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         f["big weight (11st4+): own record"] = ("ran well with it" if any(_good(p) for p in heavy) else
                                                 "poor with it (2+)" if len(heavy) >= 2 else "never carried it")
 
+    # pace setup of today's race (from every runner's usual style before today)
+    try:
+        styles = dict(db.execute("SELECT horse_id, style FROM pstyle WHERE race_id=?", (t["race_id"],)).fetchall())
+    except Exception:  # noqa: BLE001 - index built before pace setup existed
+        styles = {}
+    mine = styles.get(t["horse_id"])
+    if mine and len(styles) >= 5:
+        fronts = sum(1 for v in styles.values() if v == "F")
+        setup = "lone front runner" if fronts == 1 and mine == "F" else (
+            "pace duel/collapse (3+ F)" if fronts >= 3 else "normal")
+        f["pace setup × my style"] = f"{setup}, me {mine}"
+
     # Irish raider
     if t["region"] == "GB" and last and last["region"] == "IRE":
         f["Irish raider"] = "yes"
@@ -486,6 +515,16 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
         if want and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
             yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"]
         prev.append(r)
+
+
+def _lay_roi(rows, commission: float = 0.02, cap: float = 50.0) -> float:
+    """Laying £1 (backer's stake) at BSP: lose (BSP-1) when it wins, win £1 less commission when it loses."""
+    rs = [r for r in rows if r["bsp"] <= cap]
+    if not rs:
+        return 0.0
+    pl = sum(-(r["bsp"] - 1) if r["won"] else (1 - commission) for r in rs)
+    risk = sum(r["bsp"] - 1 for r in rs)
+    return pl / risk if risk else 0.0
 
 
 def factor_test(hist, min_n: int = 150, older: str | None = None) -> str:
@@ -529,7 +568,7 @@ def factor_test(hist, min_n: int = 150, older: str | None = None) -> str:
             out.append(f"\n{k}")
             last_k = k
         out.append(f"{tag} {str(v)[:22]:22} n{s['n']:<6} A/E {s['ae']:.2f} ({a['ae']:.2f}/{b['ae']:.2f})"
-                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%}")
+                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%}" + (f" · LAY {_lay_roi(rows):+.0%}" if s["ae"] < 0.97 else ""))
     return "\n".join(out)
 
 
