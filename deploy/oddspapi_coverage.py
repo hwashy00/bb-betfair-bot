@@ -22,6 +22,17 @@ except ImportError:
 KEY = os.getenv("ODDSPAPI_KEY", "").strip() or sys.exit("ODDSPAPI_KEY not set")
 BASE = "https://api.oddspapi.io/v4"
 SPORTS = {"soccer": 10, "basketball": 11, "ice hockey": 15, "tennis": 12}
+if len(sys.argv) > 1:  # e.g.  oddspapi_coverage.py handball snooker mma
+    want = [a.lower().replace("_", " ") for a in sys.argv[1:]]
+    r = requests.get(f"{BASE}/sports", params={"apiKey": KEY}, timeout=30).json()
+    time.sleep(1.2)
+    SPORTS = {}
+    for sp in (r if isinstance(r, list) else r.get("data", [])):
+        name = str(sp.get("sportName") or sp.get("name") or "").lower()
+        for w in want:
+            if w in name and w not in SPORTS:
+                SPORTS[w] = sp.get("sportId") or sp.get("id")
+    print("sport ids:", SPORTS, "| not found:", [w for w in want if w not in SPORTS])
 used = 0
 
 
@@ -49,12 +60,12 @@ def lst(x):
 
 
 now = datetime.now(timezone.utc)
-soon = (now + timedelta(hours=12)).isoformat()[:19]
+soon = (now + timedelta(hours=48)).isoformat()[:19]
 for name, sid in SPORTS.items():
     fl = lst(get("/fixtures", sportId=sid, **{"from": now.date().isoformat(),
-                                              "to": (now.date() + timedelta(days=1)).isoformat()}))
+                                              "to": (now.date() + timedelta(days=2)).isoformat()}))
     up = [f for f in fl if f.get("hasOdds") and now.isoformat()[:19] < str(f.get("startTime", "")) <= soon]
-    print(f"\n## {name}: {len(fl)} fixtures listed, {len(up)} with odds starting in next 12h")
+    print(f"\n## {name}: {len(fl)} fixtures listed, {len(up)} with odds starting in next 48h")
     if not up:
         continue
     tours = Counter(f.get("tournamentId") for f in up)
