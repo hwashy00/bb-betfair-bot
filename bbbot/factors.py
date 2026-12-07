@@ -433,7 +433,7 @@ COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bs
         "brank", "easy_winner"]
 
 
-def target_rows(hist, regions=("GB", "IRE"), older: str | None = None):
+def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None):
     """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
     db = hist.db
     read = hist.db.cursor()
@@ -448,7 +448,10 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None):
         if r["brank"] and fld >= 4 and r["bsp"]:
             fin = r["pos"] if r["pos"] else fld
             r["pve"] = (r["brank"] - fin) / fld
-        want = (not r["in_hist"] and r["date"] >= older) if older else r["in_hist"]
+        if since:
+            want = r["in_hist"] or r["date"] >= since
+        else:
+            want = (not r["in_hist"] and r["date"] >= older) if older else r["in_hist"]
         if want and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
             yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"]
         prev.append(r)

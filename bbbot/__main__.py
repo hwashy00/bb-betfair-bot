@@ -286,6 +286,18 @@ def _run_alerts(cfg: Config) -> None:
                           + (f"\n🐎 {rs.last_summary}" if rs else ""))
             elif cmd == "/report":
                 note.send(report_text(cfg))
+            elif cmd == "/card" and rs:
+                try:
+                    from .history import History
+                    from .pace import RacingApi
+                    from .tissue import price_card
+
+                    base = Path(cfg.db_path).resolve().parent
+                    note.send(price_card(History(str(base / "history.sqlite")),
+                                         RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), rs.bf,
+                                         str(base / "tissue.json"), cfg.race_countries, only_next=3))
+                except Exception as e:  # noqa: BLE001
+                    note.send(f"card failed: {e}")
             elif cmd == "/sports":
                 note.send(sports_text(cfg))
             elif cmd == "/leagues":
@@ -297,7 +309,7 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
-                          "/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
+                          "/card – our odds vs Betfair, next 3 NH races\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -771,6 +783,18 @@ def cmd_factorindex(cfg: Config) -> None:
     print(build_index(History(str(base / "history.sqlite"))), f"{time.time() - t:.0f}s")
 
 
+def cmd_card(cfg: Config) -> None:
+    """Today's NH races priced: our odds vs Betfair."""
+    from .history import History
+    from .pace import RacingApi
+    from .tissue import price_card
+
+    base = Path(cfg.db_path).resolve().parent
+    n = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--next=")), None)
+    print(price_card(History(str(base / "history.sqlite")), RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"),
+                     _bf(cfg), str(base / "tissue.json"), cfg.race_countries, only_next=n))
+
+
 def cmd_histreport(cfg: Config) -> None:
     """Backtest running-style angles against BSP on the downloaded history."""
     from .history import History, report
@@ -791,6 +815,10 @@ def cmd_histreport(cfg: Config) -> None:
         from .factors import factor_test
 
         text = factor_test(h, older="2023-07-01" if "--older" in sys.argv else None)
+    elif "--tissue" in sys.argv:
+        from .tissue import fit
+
+        text = fit(h, str(base / "tissue.json"))
     elif "--model" in sys.argv:
         from .factors import model_test
 
@@ -833,13 +861,15 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
     ap.add_argument("--factors", action="store_true", help="histreport: Harry's rules vs BSP (run factorindex first)")
     ap.add_argument("--older", action="store_true", help="with --factors: test on seasons before the last 12 months")
+    ap.add_argument("--tissue", action="store_true", help="histreport: fit + check own-odds weights (tissue.json)")
     ap.add_argument("--model", action="store_true", help="histreport: market + factors own prices, walk-forward")
     ap.add_argument("--diag", action="store_true", help="histreport: data checks for the factor index")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
+    ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -848,7 +878,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card}[
         args.command
     ](cfg)
 
