@@ -153,8 +153,8 @@ class OddsPapi:
         self._fixtures: dict[str, tuple[float, list[dict]]] = {}
         self.stats: dict[str, dict] = {}
         self.daily_budget = daily_budget  # 0 = unlimited
-        self.fixtures_ttl = 1800 if not daily_budget else 6 * 3600  # small plans: fixture list 4x a day
-        if daily_budget:  # free plan: spread a few scans across the day instead of burning it by 11am
+        self.fixtures_ttl = 1800 if not daily_budget else 3 * 3600  # small plans: fixture list every 3h
+        if daily_budget and daily_budget < 30:  # free plan: a few scans spread over the day
             self.poll_seconds = max(poll_seconds, 4 * 3600)
         self._day = time.strftime("%Y-%m-%d", time.gmtime())
         self.today = 0  # requests made today
