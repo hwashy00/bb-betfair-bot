@@ -330,11 +330,12 @@ def _run_alerts(cfg: Config) -> None:
         if rs and rs.due():
             try:
                 bfp.bf.keep_alive()
-                if pace:
+                if pace and pace.day != time.strftime("%Y-%m-%d", time.gmtime()):
                     try:
                         pace.refresh()
                     except Exception as e:
                         log.warning("pace refresh: %s", e)
+                    pace.day = time.strftime("%Y-%m-%d", time.gmtime())  # once a day, even on failure
                 race_alerts, _ = rs.scan()
                 for a in race_alerts + rs.shadow:
                     if pace:

@@ -142,6 +142,10 @@ class RacingApi:
             try:
                 st, n = style_of_runs(self.comments(horse_id))
             except Exception as e:
+                if "401" in str(e) or "403" in str(e):
+                    # plan doesn't include horse form: stop for today instead of hammering every horse
+                    log.warning("pace: horse form not on this Racing API plan (%s) - no styles today", e)
+                    break
                 log.warning("pace %s: %s", horse, e)
                 continue
             if st:
