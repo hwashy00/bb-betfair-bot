@@ -105,6 +105,18 @@ class RacingApi:
             return r.json()
         raise RuntimeError("rate limited")
 
+    def racecards(self, day: str = "today") -> list[dict]:
+        """Today's racecards, richest plan endpoint first."""
+        last_err = None
+        for path in ("/v1/racecards/pro", "/v1/racecards/standard", "/v1/racecards/basic", "/v1/racecards/free"):
+            try:
+                kw = {"day": day} if path != "/v1/racecards/pro" else {"date": datetime.now(timezone.utc).date().isoformat()}
+                data = self._get(path, **kw)
+                return data.get("racecards") or []
+            except Exception as e:
+                last_err = e
+        raise RuntimeError(f"racecards: {last_err}")
+
     def todays_runners(self, regions: tuple = ("GB", "IRE")) -> list[tuple[str, str, str]]:
         """[(horse_id, horse, course)] for today's UK/IRE racecards (first plan endpoint that works)."""
         last_err = None

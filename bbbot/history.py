@@ -295,3 +295,185 @@ def pedigree_report(hist: History, type_word: str = "nh flat", min_f: float = 15
             for k, st in dres[:6]:
                 lines.append(f"    {k[:28]:28} n={st['n']:3} wins {st['w']:2}  A/E {st['ae']:.2f}  z {st['z']:+.1f}")
     return "\n".join(lines)
+
+
+# ---------- pedigree model: score each runner's sire + damsire for THIS race's conditions ----------
+def _cond(going: str) -> str:
+    return "soft" if going in ("soft/heavy", "yielding") else "good"
+
+
+class PedigreeModel:
+    """Learns, from past results, how each sire's and damsire's stock perform against BSP in bumpers:
+    overall, on this ground, and first time out. Small samples are shrunk towards 'no edge' (A/E 1.0),
+    so a sire needs real evidence before it moves the score.
+
+    score = sire factor x damsire factor (each an A/E estimate). 1.00 = nothing special.
+    """
+
+    def __init__(self, prior: float = 8.0):
+        self.prior = prior  # pseudo-runs of 'A/E 1.0' added to every group
+        self.t: dict = defaultdict(lambda: [0.0, 0.0])  # key -> [wins, expected wins]
+
+    def fit(self, rows) -> "PedigreeModel":
+        for r in rows:
+            e = 1 / r["bsp"]
+            for side in ("sire", "damsire"):
+                name = r[side]
+                if name == "?":
+                    continue
+                keys = [(side, name), (side, name, _cond(r.get("going", "good")))]
+                if r.get("debut"):
+                    keys.append((side, name, "debut"))
+                for k in keys:
+                    self.t[k][0] += r["won"]
+                    self.t[k][1] += e
+        return self
+
+    def _ae(self, key) -> float:
+        w, e = self.t.get(key, (0.0, 0.0))
+        k = self.prior * 0.12  # prior expected wins ~ prior runs at ~8/1
+        return (w + k) / (e + k)
+
+    def factor(self, side: str, name: str, going: str, debut: bool | None) -> float:
+        if not name or name == "?":
+            return 1.0
+        # blend (geometric): overall record with its record on this ground, then first-time-out record
+        f = (self._ae((side, name)) * self._ae((side, name, _cond(going)))) ** 0.5
+        if debut:
+            f = (f * self._ae((side, name, "debut"))) ** 0.5
+        return max(0.5, min(2.0, f))
+
+    def score(self, sire: str, damsire: str, going: str, debut: bool | None) -> float:
+        return self.factor("sire", sire, going, debut) * self.factor("damsire", damsire, going, debut)
+
+
+def bumper_rows(hist: History, min_f: float = 14.0, max_f: float = 18.5):
+    """All bumper runners with BSP, ground and debut flag (for the model)."""
+    seen: set = set()
+    first_day = None
+    for day, rc in hist.races():
+        first_day = first_day or day
+        rtype = str(rc.get("type") or "").lower()
+        y = _f(rc.get("dist_y"))
+        fur = (y / 220) if y else None
+        ok = "nh flat" in rtype and fur is not None and min_f <= fur <= max_f
+        for rn in rc.get("runners") or []:
+            hid = rn.get("horse_id")
+            bsp = _f(rn.get("bsp"))
+            if ok and bsp:
+                trusted = day >= (date.fromisoformat(first_day) + timedelta(days=90)).isoformat()
+                yield {"day": day, "sire": rn.get("sire") or "?", "damsire": rn.get("damsire") or "?",
+                       "going": _going(rc.get("going")), "bsp": bsp, "won": _won(rn.get("position")),
+                       "debut": (hid not in seen) if trusted else None, "horse": rn.get("horse")}
+            if hid:
+                seen.add(hid)
+
+
+def pedigree_model_test(hist: History) -> str:
+    """Walk-forward: learn on the first half, score the second half's runners, check A/E by score."""
+    rows = list(bumper_rows(hist))
+    if len(rows) < 500:
+        return f"only {len(rows)} bumper runners - not enough"
+    days = sorted({r["day"] for r in rows})
+    mid = days[len(days) // 2]
+    model = PedigreeModel().fit([r for r in rows if r["day"] < mid])
+    test = [r for r in rows if r["day"] >= mid]
+    for r in test:
+        r["score"] = model.score(r["sire"], r["damsire"], r["going"], r["debut"])
+    lines = [f"Pedigree model: learned on {days[0]}..{mid}, tested on {mid}..{days[-1]} "
+             f"({len(test)} bumper runners it had never seen)",
+             "If the model works, higher scores should have higher A/E in the test period.",
+             "  score band      n     wins   A/E   z     ROI(bsp<=50)"]
+    for lo, hi, label in ((0, 0.9, "< 0.90 (avoid)"), (0.9, 1.1, "0.90-1.10"), (1.1, 1.3, "1.10-1.30"),
+                          (1.3, 9, "1.30+  (bet)")):
+        grp = [r for r in test if lo <= r["score"] < hi]
+        if grp:
+            st = stats(grp)
+            lines.append(f"  {label:14} {st['n']:5} {st['w']:6}   {st['ae']:.2f}  {st['z']:+.1f}  {st['roi'] * 100:+.1f}%")
+    deb = [r for r in test if r["debut"] and r["score"] >= 1.3]
+    if deb:
+        st = stats(deb)
+        lines.append(f"  debutants scoring 1.30+: n={st['n']} wins {st['w']} A/E {st['ae']:.2f} z {st['z']:+.1f}")
+    return "\n".join(lines)
+
+
+# ---------- live: today's bumpers, scored, logged for forward testing ----------
+def _ensure_picks(hist: History) -> None:
+    hist.db.execute("CREATE TABLE IF NOT EXISTS pedpicks (day TEXT, race TEXT, horse_id TEXT, horse TEXT,"
+                    " score REAL, debut INTEGER, PRIMARY KEY (day, horse_id))")
+    hist.db.commit()
+
+
+def todays_bumpers(hist: History, api) -> list[dict]:
+    """[{race, off, going, runners: [(score, horse, sire, damsire, debut, horse_id)]}] for today's UK/IRE bumpers."""
+    model = PedigreeModel().fit(bumper_rows(hist))
+    known = {rn.get("horse_id") for _, rc in hist.races() for rn in (rc.get("runners") or [])}
+    out = []
+    for rc in api.racecards():
+        if str(rc.get("region") or "").upper() not in ("GB", "IRE"):
+            continue
+        if "nh flat" not in str(rc.get("type") or "").lower():
+            continue
+        going = _going(rc.get("going"))
+        runners = []
+        for rn in rc.get("runners") or []:
+            form = str(rn.get("form") or "").strip("-/ ")
+            debut = (not form) if "form" in rn else (rn.get("horse_id") not in known)
+            sc = model.score(rn.get("sire") or "?", rn.get("damsire") or "?", going, debut)
+            runners.append((sc, rn.get("horse", "?"), rn.get("sire") or "?", rn.get("damsire") or "?", debut,
+                            rn.get("horse_id")))
+        runners.sort(key=lambda t: -t[0])
+        out.append({"race": f"{rc.get('course', '?')} {rc.get('off_time') or rc.get('off', '')}".strip(),
+                    "going": rc.get("going") or "?", "runners": runners})
+    return out
+
+
+def log_picks(hist: History, bumpers: list[dict]) -> int:
+    _ensure_picks(hist)
+    day = date.today().isoformat()
+    n = 0
+    for b in bumpers:
+        for sc, horse, _s, _d, debut, hid in b["runners"]:
+            if hid:
+                hist.db.execute("INSERT OR REPLACE INTO pedpicks VALUES (?,?,?,?,?,?)",
+                                (day, b["race"], hid, horse, sc, int(bool(debut))))
+                n += 1
+    hist.db.commit()
+    return n
+
+
+def bumpers_text(bumpers: list[dict], min_score: float = 1.2) -> str:
+    if not bumpers:
+        return "🐎 No UK/IRE bumpers today"
+    lines = ["🐎 Bumper pedigree ratings (test – tracked vs BSP, not a tip). 1.00 = average for the race type."]
+    for b in bumpers:
+        top = [r for r in b["runners"] if r[0] >= min_score][:3]
+        if not top:
+            continue
+        lines.append(f"\n{b['race']} · {b['going']}")
+        for sc, horse, sire, dam, debut, _ in top:
+            lines.append(f"  {sc:.2f} {horse} ({sire} / {dam}){' · debut' if debut else ''}")
+    return "\n".join(lines) if len(lines) > 1 else "🐎 Bumpers today, but no runner rates 1.20+ on pedigree"
+
+
+def picks_report(hist: History) -> str:
+    """Forward test: logged pedigree scores vs what actually happened at BSP."""
+    _ensure_picks(hist)
+    res = {}
+    for day, rc in hist.races():
+        for rn in rc.get("runners") or []:
+            res[(day, rn.get("horse_id"))] = (_f(rn.get("bsp")), _won(rn.get("position")))
+    rows = []
+    for day, hid, sc in hist.db.execute("SELECT day, horse_id, score FROM pedpicks"):
+        bsp, won = res.get((day, hid), (None, False))
+        if bsp:
+            rows.append({"bsp": bsp, "won": won, "score": sc})
+    if not rows:
+        return "Pedigree forward test: no settled runners yet"
+    lines = [f"Pedigree forward test: {len(rows)} settled bumper runners"]
+    for lo, hi, label in ((0, 1.0, "< 1.00"), (1.0, 1.2, "1.00-1.20"), (1.2, 9, "1.20+")):
+        g = [r for r in rows if lo <= r["score"] < hi]
+        if g:
+            st = stats(g)
+            lines.append(f"  {label:10} n={st['n']:4} wins {st['w']:3} A/E {st['ae']:.2f} z {st['z']:+.1f}")
+    return "\n".join(lines)

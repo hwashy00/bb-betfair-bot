@@ -43,3 +43,38 @@ def test_pedigree_report(tmp_path):
     h.db.commit()
     out = pedigree_report(h, min_n=25)
     assert "Walk In The Park" in out and out.index("Walk In The Park") < out.index("Mount Nelson")
+
+
+def test_pedigree_model_scores_good_sire_higher():
+    from bbbot.history import PedigreeModel
+
+    rows = []
+    for i in range(60):
+        rows.append({"sire": "Good Sire", "damsire": "X", "going": "soft/heavy", "bsp": 6.0, "won": i % 3 == 0,
+                     "debut": True})
+        rows.append({"sire": "Bad Sire", "damsire": "X", "going": "soft/heavy", "bsp": 6.0, "won": False,
+                     "debut": True})
+    m = PedigreeModel().fit(rows)
+    good = m.score("Good Sire", "X", "soft/heavy", True)
+    bad = m.score("Bad Sire", "X", "soft/heavy", True)
+    unknown = m.score("Never Seen", "?", "good", False)
+    assert good > 1.3 and bad < 0.8 and abs(unknown - 1.0) < 1e-9
+
+
+def test_pedigree_model_test_needs_data(tmp_path):
+    from bbbot.history import pedigree_model_test
+
+    assert "not enough" in pedigree_model_test(History(str(tmp_path / "m.sqlite")))
+
+
+def test_bumpers_text_and_logging(tmp_path):
+    from bbbot.history import bumpers_text, log_picks, picks_report
+
+    b = [{"race": "Punchestown 15:40", "going": "Soft",
+          "runners": [(1.45, "Debut Star", "No Risk At All", "Presenting", True, "h1"),
+                      (0.92, "Plodder", "Vadamos", "Old Vic", False, "h2")]}]
+    txt = bumpers_text(b)
+    assert "Debut Star" in txt and "Plodder" not in txt and "debut" in txt
+    h = History(str(tmp_path / "l.sqlite"))
+    assert log_picks(h, b) == 2
+    assert "no settled" in picks_report(h)

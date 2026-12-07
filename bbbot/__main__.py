@@ -243,6 +243,7 @@ def _run_alerts(cfg: Config) -> None:
     if rs:
         log.info("racing on: %s, place value in the last %g min", ",".join(cfg.race_countries), cfg.race_window_min)
     last_race_close = 0.0
+    ped_day = ""
     pace = None
     if rs and cfg.racingapi_user and cfg.racingapi_pass:
         from .pace import RacingApi
@@ -330,6 +331,19 @@ def _run_alerts(cfg: Config) -> None:
         if rs and rs.due():
             try:
                 bfp.bf.keep_alive()
+                today_s = time.strftime("%Y-%m-%d", time.gmtime())
+                if pace and ped_day != today_s:
+                    ped_day = today_s
+                    try:  # keep 12 months of results fresh, then rate today's bumpers on pedigree
+                        from .history import History, bumpers_text, log_picks, todays_bumpers
+
+                        hist = History(str(Path(cfg.db_path).resolve().parent / "history.sqlite"))
+                        hist.download(pace, days=4)
+                        bumpers = todays_bumpers(hist, pace)
+                        log_picks(hist, bumpers)
+                        note.send(bumpers_text(bumpers))
+                    except Exception as e:
+                        log.warning("bumper pedigree: %s", e)
                 if pace and pace.day != time.strftime("%Y-%m-%d", time.gmtime()):
                     try:
                         pace.refresh()
@@ -721,17 +735,35 @@ def cmd_histreport(cfg: Config) -> None:
         from .history import pedigree_report
 
         text = pedigree_report(h)
+    elif "--pedmodel" in sys.argv:
+        from .history import pedigree_model_test, picks_report
+
+        text = pedigree_model_test(h) + "\n\n" + picks_report(h)
     else:
         text = edge_finder(h) if "--edges" in sys.argv else report(h)
     (base / "backtest.txt").write_text(text)
     print(text)
 
 
+def cmd_bumpers(cfg: Config) -> None:
+    """Today's UK/IRE bumpers rated on pedigree (logged for the forward test)."""
+    from .history import History, bumpers_text, log_picks, todays_bumpers
+    from .pace import RacingApi
+
+    base = Path(cfg.db_path).resolve().parent
+    h = History(str(base / "history.sqlite"))
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    b = todays_bumpers(h, api)
+    print(f"{len(b)} bumpers today, logged {log_picks(h, b)} runners")
+    print(bumpers_text(b, min_score=0))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
     ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
     ap.add_argument("--bumpers", action="store_true", help="histreport: sires/damsires in ~2m bumpers")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport"])
+    ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -740,7 +772,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers}[
         args.command
     ](cfg)
 
