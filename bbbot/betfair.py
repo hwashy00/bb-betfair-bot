@@ -159,14 +159,14 @@ class Betfair:
         return out
 
     # --- used by alert mode to price football markets straight from Betfair ---
-    def find_events(self, query: str, start: datetime, window_min: float = 45,
+    def find_events(self, query: str | None, start: datetime, window_min: float = 45,
                     event_type: str = SOCCER_EVENT_TYPE) -> list[tuple[str, str]]:
-        """[(event_id, event_name)] for events matching query that start near `start`."""
+        """[(event_id, event_name)] for events matching query (None = every event) that start near `start`."""
         f = self.filters
         res = self.client.betting.list_events(
             filter=f.market_filter(
                 event_type_ids=[event_type],
-                text_query=query,
+                text_query=query or None,
                 market_start_time=f.time_range(
                     from_=(start - timedelta(minutes=window_min)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     to=(start + timedelta(minutes=window_min)).strftime("%Y-%m-%dT%H:%M:%SZ"),

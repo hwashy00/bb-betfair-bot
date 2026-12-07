@@ -122,6 +122,7 @@ class BetfairPrices:
         self.bf = bf
         self.book = exchange_book
         self._events: dict[str, tuple[float, list[dict] | None]] = {}  # odds-api event id -> markets
+        self._windows: dict[tuple, tuple[float, list]] = {}
 
     @staticmethod
     def _queries(name: str) -> list[str]:
@@ -130,6 +131,18 @@ class BetfairPrices:
         if len(toks) > 1 and len(toks[-1]) >= 4:
             qs.append(toks[-1])  # surname / nickname: 'Alcaraz', 'Lakers'
         return qs
+
+    def _window(self, etype: str, start) -> list[tuple[str, str]]:
+        """All events of one sport starting within 45 min of `start` (cached 10 min per 15-min slot)."""
+        slot = (etype, int(start.timestamp() // 900))
+        hit = self._windows.get(slot)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        from datetime import datetime, timezone
+        mid = datetime.fromtimestamp(slot[1] * 900 + 450, tz=timezone.utc)
+        evs = self.bf.find_events(None, mid, window_min=53, event_type=etype)
+        self._windows[slot] = (time.time(), evs)
+        return evs
 
     def _markets_for(self, ref: Ref) -> list[dict] | None:
         hit = self._events.get(ref.event_id)
@@ -144,7 +157,11 @@ class BetfairPrices:
         try:
             if etype:
                 idx, cands = None, []
-                for q in self._queries(ref.home) + self._queries(ref.away):
+                # 1) every Betfair event of this sport around kick-off, matched on names locally:
+                #    copes with 'Burgos CF' vs 'Burgos', 'Al-Zulfi FC' vs 'Al Zulfi'
+                cands = self._window(etype, ref.start)
+                idx = pick_event_name([n for _, n in cands], ref.home, ref.away, loose=not soccer)
+                for q in ([] if idx is not None else self._queries(ref.home) + self._queries(ref.away)):
                     cands = self.bf.find_events(q, ref.start, event_type=etype)
                     idx = pick_event_name([n for _, n in cands], ref.home, ref.away, loose=not soccer)
                     if idx is not None:

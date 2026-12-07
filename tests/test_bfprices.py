@@ -36,7 +36,7 @@ class FakeBF:
     def __init__(self):
         self.calls = 0
 
-    def find_events(self, q, start, event_type="1"):
+    def find_events(self, q, start, event_type="1", window_min=45):
         self.calls += 1
         return [("ev9", "Hull v Stoke")]
 
@@ -94,7 +94,7 @@ class FakeUS:
     def __init__(self):
         self.types = []
 
-    def find_events(self, q, start, event_type="1"):
+    def find_events(self, q, start, event_type="1", window_min=45):
         self.types.append(event_type)
         if event_type == "7524":
             return [("e2", "Boston Bruins @ Toronto Maple Leafs")]
@@ -132,3 +132,33 @@ def test_other_sports_moneyline_and_surname_search():
     assert nhl[0].bf_sizes["home"] == 120.0
     ten_prices = {oc: p for b, oc, p in ten[0].softs if b == "betfair_ex_uk"}
     assert ten_prices == {"home": 1.95, "away": 1.98}
+
+
+def test_window_match_without_text_query():
+    """'Burgos CF' v 'Cadiz CF' finds Betfair's 'Burgos v Cadiz' from the kick-off window list."""
+    from datetime import datetime, timedelta, timezone
+
+    from bbbot.bfprices import BetfairPrices
+    from bbbot.scanner import Ref
+
+    class BF:
+        queries = []
+
+        def find_events(self, q, start, event_type="1", window_min=45):
+            self.queries.append(q)
+            return [("e1", "Real Oviedo v Sporting Gijon"), ("e7", "Burgos v Cadiz")] if q is None else []
+
+        def event_markets(self, eid, types):
+            return [{"market_id": "1.7", "market_type": "MATCH_ODDS",
+                     "runners": [(1, "Burgos", 0.0), (2, "Cadiz", 0.0), (3, "The Draw", 0.0)]}]
+
+        def books_with_handicap(self, mids):
+            return {"1.7": {"status": "OPEN", "inplay": False,
+                            "runners": {(1, 0.0): (2.5, 100.0), (2, 0.0): (3.1, 80.0), (3, 0.0): (3.0, 90.0)}}}
+
+    start = datetime.now(timezone.utc) + timedelta(hours=2)
+    r = Ref("op-1", "soccer_op_spain_laliga_2", "Burgos CF", "Cadiz CF", start,
+            {"home": 0.4, "draw": 0.3, "away": 0.3}, {}, 0.0, 0.02)
+    bf = BF()
+    assert BetfairPrices(bf).attach([r]) == 1
+    assert bf.queries == [None] and r.bf_sel["home"] == ("1.7", 1)
