@@ -98,14 +98,24 @@ def build_index(hist) -> dict:
         _add_race(db, rc, 1)
         n += 1
     hist_n = n
+    kinds: dict = {}
     try:
-        cur = db.execute("SELECT raw FROM careers")
+        kinds = dict(db.execute("SELECT typeof(raw), COUNT(*) FROM careers GROUP BY 1").fetchall())
+        ids = [r[0] for r in db.execute("SELECT horse_id FROM careers WHERE typeof(raw) IN ('text','blob')")]
     except Exception:  # noqa: BLE001 - careers not downloaded yet
-        cur = []
-    for (raw,) in cur:
-        for rc in unpack(raw):
-            _add_race(db, rc, 0)
-            n += 1
+        ids = []
+    bad = 0
+    for hid in ids:
+        raw = db.execute("SELECT raw FROM careers WHERE horse_id=?", (hid,)).fetchone()[0]
+        try:
+            races = unpack(raw)
+        except Exception:  # noqa: BLE001 - one damaged record shouldn't stop the lot
+            bad += 1
+            continue
+        for rc in races:
+            if isinstance(rc, dict):
+                _add_race(db, rc, 0)
+                n += 1
     db.commit()
     db.execute("CREATE INDEX IF NOT EXISTS runs_h ON runs(horse_id)")
     db.execute("DROP TABLE IF EXISTS rx")
@@ -125,7 +135,8 @@ def build_index(hist) -> dict:
     db.commit()
     races = db.execute("SELECT COUNT(*) FROM races2").fetchone()[0]
     runs = db.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
-    return {"history_races": hist_n, "race_records": n, "races": races, "runs": runs}
+    return {"history_races": hist_n, "race_records": n, "races": races, "runs": runs,
+            "career_types": kinds, "unreadable": bad}
 
 
 # ---------------------------------------------------------------- step 2: factors
