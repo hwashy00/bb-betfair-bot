@@ -340,6 +340,9 @@ def _run_alerts(cfg: Config) -> None:
                     if pace:
                         a.style = pace.style(a.horse)
                 for a in race_alerts:
+                    if a.style and a.style in cfg.race_skip_styles:
+                        record_race_alert(ledger, a, mode="race_skip")  # logged, not sent
+                        continue
                     is_new = record_race_alert(ledger, a)
                     if is_new or a.key in note.sent:
                         note.once(a.key, a.price, a.text())
@@ -536,6 +539,9 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
     parts = [f"{names[k]} {split[k][1]*100:+.1f}% ({split[k][0]})" for k in ("F", "P", "M", "H", "n/a") if k in split]
     if rn and len(parts) > 1:
         lines.append("🐎 CLV by running style: " + " · ".join(parts))
+    kn, kclv = ledger.clv("race_skip")
+    if kn:
+        lines.append(f"🐎 Skipped front-runners (not sent): {kclv*100:+.2f}% CLV over {kn}")
     an, aclv = ledger.clv("race_alt")
     if rn or an:
         sent, other = ("fitted", "textbook") if cfg.race_fit else ("textbook", "fitted")

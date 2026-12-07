@@ -339,7 +339,7 @@ def record_race_alert(ledger, a: PlaceAlert, mode: str = "race") -> bool:
 
 def close_and_settle(ledger, rs: RaceScanner, commission: float) -> tuple[int, int]:
     """Store the place BSP as the closing price, then settle finished races. Returns (closed, settled)."""
-    rows = [r for r in ledger.unsettled() if r["mode"] in ("race", "race_alt")]
+    rows = [r for r in ledger.unsettled() if r["mode"] in ("race", "race_alt", "race_skip")]
     if not rows:
         return 0, 0
     mids = sorted({r["market_id"] for r in rows})
