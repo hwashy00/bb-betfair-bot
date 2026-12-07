@@ -25,8 +25,9 @@ STYLE_ICON = {"F": "🏃 front-runner", "P": "↗️ prominent", "M": "➖ midfi
 
 # order matters: first match wins, most specific first
 PATTERNS = [
-    ("F", r"\bmade (all|most|virtually all)\b|\bset (the )?(pace|strong pace)\b|\bmade running\b|"
-          r"\bled\b|\bdisputed (the )?lead\b|\bwith leader\b|\bpressed leader\b"),
+    ("F", r"\bmade (all|most|virtually all)\b|\bset (the )?(pace|strong pace)\b|\bmade (the )?running\b|"
+          r"\bled\b|\bdisputed (the )?lead\b|\bwith leader\b|\bpressed leader\b|"
+          r"\b(went|soon|straight) (straight )?(to the )?front\b|\bin front\b|\bat the head\b"),
     ("P", r"\bprominent\b|\btracked (the )?leaders?\b|\bchased (the )?leaders?\b|\bclose up\b|\bhandy\b|"
           r"\bchased leader\b|\bin touch\b|\bclose[ -]up\b"),
     ("H", r"\bheld up\b|\bin rear\b|\btowards rear\b|\bdropped in\b|\bbehind\b|\bwell in rear\b|"
@@ -98,8 +99,8 @@ class RacingApi:
             return r.json()
         raise RuntimeError("rate limited")
 
-    def todays_runners(self) -> list[tuple[str, str, str]]:
-        """[(horse_id, horse, course)] for today's racecards (first plan endpoint that works)."""
+    def todays_runners(self, regions: tuple = ("GB", "IRE")) -> list[tuple[str, str, str]]:
+        """[(horse_id, horse, course)] for today's UK/IRE racecards (first plan endpoint that works)."""
         last_err = None
         for path in ("/v1/racecards/standard", "/v1/racecards/basic", "/v1/racecards/free"):
             try:
@@ -109,6 +110,9 @@ class RacingApi:
                 continue
             out = []
             for rc in (data.get("racecards") or []):
+                reg = str(rc.get("region") or "").upper()
+                if regions and reg and reg not in regions:
+                    continue
                 for rn in rc.get("runners") or []:
                     if rn.get("horse_id"):
                         out.append((rn["horse_id"], rn.get("horse", ""), rc.get("course", "")))
