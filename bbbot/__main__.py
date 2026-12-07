@@ -723,6 +723,22 @@ def cmd_histdl(cfg: Config) -> None:
     print(f"downloaded {n} new races ({total} stored) in {time.time() - t:.0f}s, {api.requests} requests")
 
 
+def cmd_careerdl(cfg: Config) -> None:
+    """Full career for every horse in history.sqlite (Racing API Pro). Resumable; run overnight."""
+    from . import careers
+    from .history import History
+    from .pace import RacingApi
+
+    base = Path(cfg.db_path).resolve().parent
+    hist = History(str(base / "history.sqlite"))
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    t = time.time()
+    lim = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--limit=")), None)
+    got, err = careers.download(hist, api, limit=lim)
+    total = hist.db.execute("SELECT COUNT(*), SUM(n) FROM careers").fetchone()
+    print(f"fetched {got} careers ({err} errors) in {time.time() - t:.0f}s; stored {total[0]} horses, {total[1]} runs")
+
+
 def cmd_histreport(cfg: Config) -> None:
     """Backtest running-style angles against BSP on the downloaded history."""
     from .history import History, report
@@ -773,8 +789,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
+    ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -783,7 +800,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl}[
         args.command
     ](cfg)
 
