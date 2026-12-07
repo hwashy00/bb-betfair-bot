@@ -49,3 +49,15 @@ def test_tracked_due(tmp_path):
     led.track_event("soon", "basketball_nba", now + timedelta(minutes=30))  # duplicate ignored
     assert led.tracked_due(45) == {"basketball_nba": {"soon"}}
     assert led.db.execute("SELECT COUNT(*) FROM tracked").fetchone()[0] == 2  # 'old' pruned
+
+
+def test_recent_alerts_clv(tmp_path):
+    led = Ledger(str(tmp_path / "a.sqlite"))
+    led.add_bet(bb_id="ev1:draw:1", mode="alert", market_id="ev1", selection_id=1, runner="The Draw",
+                event="soccer_chile_campeonato|O'Higgins v Coquimbo", price=4.1, stake=2, p=0.26, ev=0.07)
+    led.add_bet(bb_id="ev2|totals|2.5:over:2", mode="alert", market_id="ev2|totals|2.5", selection_id=3,
+                runner="Over 2.5", event="soccer_epl|A v B", price=2.2, stake=3, p=0.5, ev=0.07)
+    led.record_closing("ev1", {"home": 0.4, "draw": 0.27, "away": 0.33})
+    rows = {r["bet"]: r for r in led.recent_alerts()}
+    assert round(rows["The Draw"]["clv"], 3) == round(4.1 * 0.27 - 1, 3)
+    assert rows["Over 2.5"]["clv"] is None

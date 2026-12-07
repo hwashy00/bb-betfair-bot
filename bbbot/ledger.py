@@ -202,6 +202,27 @@ class Ledger:
             board[sport]["clv"] = sum(vals) / len(vals)
         return sorted(board.values(), key=lambda x: (-x["alerts"], -x["credits"]))
 
+    def recent_alerts(self, limit: int = 15) -> list[dict]:
+        """Latest alerts with their closing-line value (None until a closing price exists)."""
+        q = ("SELECT b.placed_at, b.event, b.runner, b.price, b.result, b.profit, c.p AS close_p FROM bets b"
+             " LEFT JOIN closing c ON c.event_id = substr(b.bb_id, 1, instr(b.bb_id, ':') - 1)"
+             " AND c.outcome = substr(substr(b.bb_id, instr(b.bb_id, ':') + 1), 1,"
+             " instr(substr(b.bb_id, instr(b.bb_id, ':') + 1), ':') - 1)"
+             " WHERE b.mode = 'alert' ORDER BY b.placed_at DESC LIMIT ?")
+        out = []
+        for r in self.db.execute(q, (limit,)).fetchall():
+            out.append({
+                "when": r["placed_at"][5:16].replace("T", " "),
+                "game": (r["event"] or "").split("|", 1)[-1],
+                "bet": r["runner"],
+                "price": r["price"],
+                "close_fair": (1 / r["close_p"]) if r["close_p"] else None,
+                "clv": (r["price"] * r["close_p"] - 1) if r["close_p"] else None,
+                "result": r["result"] or "pending",
+                "profit": r["profit"],
+            })
+        return out
+
     def dead_leagues(self, min_credits: int, days: int = 7) -> set[str]:
         return {r["sport"] for r in self.league_board(days) if r["alerts"] == 0 and r["credits"] >= min_credits}
 

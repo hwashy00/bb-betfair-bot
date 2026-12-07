@@ -265,6 +265,8 @@ def _run_alerts(cfg: Config) -> None:
                 note.send(report_text(cfg))
             elif cmd == "/leagues":
                 note.send(league_text(cfg, top=25))
+            elif cmd == "/alerts":
+                note.send(alerts_text(cfg))
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)")
@@ -461,10 +463,29 @@ def league_text(cfg: Config, top: int = 10) -> str:
     return "\n".join(lines)
 
 
+def alerts_text(cfg: Config, limit: int = 15) -> str:
+    rows = Ledger(cfg.db_path).recent_alerts(limit)
+    if not rows:
+        return "No alerts yet"
+    lines = [f"Last {len(rows)} alerts: price you got → Pinnacle closing fair · CLV · result"]
+    for r in rows:
+        clv = f"{r['clv']*100:+.1f}%" if r["clv"] is not None else "no close yet"
+        fair = f"{r['close_fair']:.2f}" if r["close_fair"] else "?"
+        res = r["result"] if r["profit"] is None else f"{r['result']} £{r['profit']:+.2f}"
+        lines.append(f"• {r['bet']} @ {r['price']:.2f} → {fair} · {clv} · {res}\n   {r['game']} ({r['when']} UTC)")
+    vals = [r["clv"] for r in rows if r["clv"] is not None]
+    if vals:
+        pos = sum(v > 0 for v in vals)
+        lines.append(f"Beat the close on {pos}/{len(vals)} · average CLV {sum(vals)/len(vals)*100:+.1f}%")
+    return "\n".join(lines)
+
+
 def cmd_report(cfg: Config) -> None:
     print(report_text(cfg))
     print()
     print(league_text(cfg, top=50))
+    print()
+    print(alerts_text(cfg, limit=30))
 
 
 def main(argv: list[str] | None = None) -> None:
