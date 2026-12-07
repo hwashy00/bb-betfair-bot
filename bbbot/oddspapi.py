@@ -195,6 +195,8 @@ def line_markets(bookmaker_odds: dict, kind: str, book: str | None = None) -> di
             continue
         if abs((abs(line) * 2) % 2 - 1) > 1e-9:  # keep x.5 only
             continue
+        if not all(1.4 <= p <= 3.3 for p in prices.values()):
+            continue  # main-ish lines only: Betfair's far-out lines are thin and give fake edges
         out[line] = prices
     return out
 
