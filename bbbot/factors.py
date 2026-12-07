@@ -208,6 +208,13 @@ def _form(db, table: str, who, day: str, days: int):
     return tuple(x or 0 for x in r)
 
 
+def _class_band(c) -> str:
+    n = _cls(c)
+    if n is None:
+        return "?"
+    return "Class 1-3" if n <= 3 else "Class 4" if n == 4 else "Class 5-7"
+
+
 def _cls(c):
     m = re.search(r"(\d)", str(c or ""))
     return int(m.group(1)) if m else None
@@ -347,6 +354,7 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                 m_t = track_group(win["course"], win["type"]) == grp
                 f["CORE v: today matches last win"] = {3: "all 3", 2: "2 of 3", 1: "1 of 3", 0: "none"}[m_g + m_d + m_t]
                 f["CORE v: × code"] = {"C": "chase", "H": "hurdle"}.get(c, c)
+                f["CORE v: × class"] = _class_band(t["cls"])
                 months = (tday - date.fromisoformat(win["date"])).days / 30.4
                 f["CORE v: win age"] = "≤12m" if months <= 12 else "12-24m" if months <= 24 else "24m+"
 
@@ -463,6 +471,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         heavy = [p for p in nh if p["wt"] and p["wt"] >= t["wt"] - 2]
         f["big weight (11st4+): own record"] = ("ran well with it" if any(_good(p) for p in heavy) else
                                                 "poor with it (2+)" if len(heavy) >= 2 else "never carried it")
+
+    # class band (whole market efficiency by class) and the main core angle split by class
+    band = _class_band(t["cls"])
+    if band != "?":
+        f["race class (all runners)"] = band
+        if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
+            f["CORE yes × class"] = band
 
     # pace setup of today's race (from every runner's usual style before today)
     try:
