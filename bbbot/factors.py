@@ -250,8 +250,10 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             f["won prominent, held up last 2"] = "yes"
 
     # travelled then faded last time
+    # Harry: only an upgrade when that run was the first back from a break (needed the run)
     if last and last["trav"] and not _good(last):
-        f["travelled well, faded LTO"] = "yes"
+        gap = (date.fromisoformat(last["date"]) - date.fromisoformat(prev[-2]["date"])).days if len(prev) >= 2 else None
+        f["travelled well, faded LTO"] = "first run back (60+ days off)" if gap is None or gap >= 60 else "no break"
 
     # top weight
     if t["hcap"] and t["wt"] and t["wmax"] and t["wt"] >= t["wmax"]:
