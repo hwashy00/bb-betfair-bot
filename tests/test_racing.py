@@ -58,3 +58,20 @@ def test_evaluate_skips_thin_win_market():
     race = Race("X", datetime.now(timezone.utc), "1", "2", 3, {}, 500)
     alerts, dbg = evaluate(race, {}, {}, _cfg())
     assert alerts == [] and "skip" in dbg
+
+
+def test_fit_absorbs_systematic_bias_but_keeps_single_outlier():
+    from bbbot.racing import fit_discount, market_place_probs
+
+    raw = [0.3, 0.2, 0.15, 0.12, 0.09, 0.07, 0.05, 0.02]
+    win = {i: q for i, q in enumerate(raw)}
+    # market uses a stronger discount (0.6) than the textbook - no horse is really mispriced
+    true = place_probs(win, 3, tuple(0.6 ** k for k in range(4)))
+    book = {i: (round(1 / true[i] * 0.98, 3), 100, round(1 / true[i] * 1.02, 3), 100) for i in win}
+    t = fit_discount(win, market_place_probs(book, 3), 3)
+    assert abs(t - 0.6) < 0.05
+    win_book = {i: (round(1 / q, 3), 200, round(1.01 / q, 3), 200) for i, q in enumerate(raw)}
+    race = Race("Musselburgh", datetime.now(timezone.utc) + timedelta(minutes=5), "1", "2", 3,
+                {i: f"H{i}" for i in win}, 60000)
+    alerts, _ = evaluate(race, win_book, {i: (book[i][0], 100, book[i][2], 100) for i in win}, _cfg())
+    assert alerts == []  # textbook model would have flagged the favourite here

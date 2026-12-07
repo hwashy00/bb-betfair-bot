@@ -626,6 +626,8 @@ def cmd_racescan(cfg: Config) -> None:
         if "skip" in dbg:
             print("  skipped:", dbg["skip"])
             continue
+        if "_fit" in dbg:
+            print(f"  model fitted to this place market: discount {dbg.pop('_fit'):.2f} (textbook 0.81)")
         for sid, (name, pw, pp, back) in sorted(dbg.items(), key=lambda kv: -kv[1][1]):
             ev = f"{(pp * (back - 1) * (1 - cfg.commission) - (1 - pp)) * 100:+.1f}%" if back else ""
             print(f"  {name[:18]:18} win {1/pw:6.2f} | place fair {1/pp:5.2f} vs {back or '-':>5} {ev}")

@@ -75,6 +75,7 @@ class Config:
     race_min_liquidity: float = field(default_factory=lambda: _f("RACE_MIN_LIQUIDITY", 20))
     race_min_prob: float = field(default_factory=lambda: _f("RACE_MIN_PROB", 0.15))
     race_min_matched: float = field(default_factory=lambda: _f("RACE_MIN_MATCHED", 10000))
+    race_fit: bool = field(default_factory=lambda: os.getenv("RACE_FIT", "on").lower() in ("1", "on", "true", "yes"))
     race_lambdas: list = field(default_factory=lambda: [float(x) for x in os.getenv("RACE_LAMBDAS", "1,0.81,0.65,0.55").split(",") if x.strip()])
     oddspapi_book: str = field(default_factory=lambda: os.getenv("ODDSPAPI_BOOK", "pinnacle"))
     oddspapi_daily_budget: int = field(default_factory=lambda: int(_f("ODDSPAPI_DAILY_BUDGET", 8)))

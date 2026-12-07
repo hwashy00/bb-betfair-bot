@@ -74,6 +74,35 @@ def win_probs_from_book(runners: dict) -> dict | None:
     return {k: v / tot for k, v in raw.items()}
 
 
+def market_place_probs(place_book: dict, places: int) -> dict | None:
+    """Place market's own view: mid of back/lay, scaled so the chances add up to `places`."""
+    raw = {}
+    for sid, (back, _bs, lay, _ls) in place_book.items():
+        if back and lay:
+            raw[sid] = (1 / back + 1 / lay) / 2
+        elif back:
+            raw[sid] = 1 / back
+    if len(raw) < len(place_book) * 0.7:
+        return None
+    tot = sum(raw.values())
+    return {k: v * places / tot for k, v in raw.items()} if tot > 0 else None
+
+
+def fit_discount(win: dict, market: dict, places: int) -> float:
+    """One-number fit: lambdas = (1, t, t^2, ...). Picks the t that makes the model agree best with the
+    place market overall, so a systematic model bias isn't mistaken for value; single-horse
+    mispricings still stand out. Lo & Bacon-Shone's 0.81/0.65 is t ~ 0.81."""
+    best_t, best_err = 0.81, float("inf")
+    t = 0.40
+    while t <= 1.2001:
+        pp = place_probs(win, places, tuple(t ** k for k in range(places + 1)))
+        err = sum((pp[k] - market[k]) ** 2 for k in market if k in pp)
+        if err < best_err:
+            best_t, best_err = t, err
+        t += 0.02
+    return best_t
+
+
 # ---------- one race ----------
 @dataclass
 class Race:
@@ -127,6 +156,12 @@ def evaluate(race: Race, win_book: dict, place_book: dict, cfg, lambdas=DEFAULT_
     win = win_probs_from_book({s: win_book[s] for s in ids})
     if not win:
         return [], {"skip": "win market not tight"}
+    if getattr(cfg, "race_fit", True):
+        mkt = market_place_probs({s: place_book[s] for s in ids}, race.places)
+        if mkt:
+            t = fit_discount(win, mkt, race.places)
+            lambdas = tuple(t ** k for k in range(race.places + 1))
+            debug["_fit"] = t
     plc = place_probs(win, race.places, lambdas)
     alerts = []
     for sid in ids:
