@@ -268,7 +268,14 @@ class OddsPapi:
                     wait = 2
                 time.sleep(min(wait, 30) + 0.3)
                 continue
-            r.raise_for_status()
+            if r.status_code != 200:
+                # never put the URL in the error: it carries the API key
+                try:
+                    err = r.json().get("error", {})
+                    msg = f"{err.get('code')}: {err.get('message')} {err.get('details') or ''}".strip()
+                except Exception:
+                    msg = r.text[:200]
+                raise RuntimeError(f"HTTP {r.status_code} {msg}")
             return r.json()
         raise RuntimeError(f"OddsPapi {path}: rate limited")
 
