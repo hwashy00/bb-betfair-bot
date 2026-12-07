@@ -479,6 +479,24 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
             f["CORE yes × class"] = band
 
+    # racecard facts (bookie price, wind op, new yard, travel, prize)
+    from .cardfx import lookup
+    cx = lookup(db, t["race_id"], t["horse_id"]) if t.get("race_id") else None
+    if cx:
+        if cx["bookie"] and t.get("bsp"):
+            r = t["bsp"] / cx["bookie"]
+            f["BSP vs best bookie price"] = ("BSP 20%+ bigger" if r >= 1.2 else "BSP 5-20% bigger" if r >= 1.05 else
+                                             "about the same" if r > 0.95 else "BSP 5%+ shorter")
+        if cx["wind"]:
+            f["wind op run"] = f"run {cx['wind_run'] or '1'} after"
+        if cx["new_yard"] and prev and prev[-1].get("trainer_id") and prev[-1]["trainer_id"] != t.get("trainer_id"):
+            f["first run for new yard"] = "yes"
+        if cx["km"] is not None:
+            far = "250km+" if cx["km"] >= 250 else "100-250km" if cx["km"] >= 100 else "<100km"
+            f["travelled × yard runners at meeting"] = f"{far}, {'1-2' if cx['yard_runners'] <= 2 else '3+'} in race"
+        if t["region"] == "GB" and last and last["region"] == "IRE" and cx["prize"]:
+            f["Irish raider × prize"] = "£50k+" if cx["prize"] >= 50000 else "under £50k"
+
     # pace setup of today's race (from every runner's usual style before today)
     try:
         styles = dict(db.execute("SELECT horse_id, style FROM pstyle WHERE race_id=?", (t["race_id"],)).fetchall())

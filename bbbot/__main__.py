@@ -817,6 +817,11 @@ def cmd_cardsdl(cfg: Config) -> None:
     if "--coverage" in sys.argv:
         print(cards.coverage(h))
         return
+    if "--index" in sys.argv:
+        from .cardfx import build
+
+        print(build(h))
+        return
     t = time.time()
     n = cards.download(h, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"))
     print(f"stored {n} racecards in {time.time() - t:.0f}s")
@@ -906,6 +911,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--diag", action="store_true", help="histreport: data checks for the factor index")
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
+    ap.add_argument("--index", action="store_true", help="cardsdl: build racecard facts (cardx) + travel distances")
     ap.add_argument("--coverage", action="store_true", help="cardsdl: just report what the stored cards contain")
     ap.add_argument("--date", default=None, help="cardprobe: YYYY-MM-DD")
     ap.add_argument("--next", default=None, help="card: only the next N races")
