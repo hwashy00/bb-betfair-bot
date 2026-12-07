@@ -222,6 +222,7 @@ def _run_alerts(cfg: Config) -> None:
     from .alerts import exchange_alerts, record_alert, settle_alerts, settle_from_betfair
     from .notify import Notifier
     from .oddspapi import OddsPapi, consistent, is_op
+    from .racing import RaceScanner, close_and_settle, record_race_alert
 
 
     sc = _scanner(cfg, None)
@@ -238,6 +239,10 @@ def _run_alerts(cfg: Config) -> None:
         except Exception as e:
             log.error("Betfair login failed (%s) - carrying on with Odds API prices only", e)
             note.send(f"⚠️ Betfair login failed: {e}. Alerts continue using Odds API prices only.")
+    rs = RaceScanner(bfp.bf, cfg) if (bfp and cfg.racing) else None
+    if rs:
+        log.info("racing on: %s, place value in the last %g min", ",".join(cfg.race_countries), cfg.race_window_min)
+    last_race_close = 0.0
     op = None
     if cfg.oddspapi_key and bfp:
         op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers,
@@ -251,7 +256,7 @@ def _run_alerts(cfg: Config) -> None:
     watching = "all sports" if [k.lower() for k in cfg.sport_keys] == ["all"] else f"{len(cfg.sport_keys)} leagues"
     note.send(f"bbbot started (alerts), {watching}, every {int(cfg.fast_poll_seconds)}s near KO / "
               f"{int(cfg.slow_poll_seconds)}s otherwise" + (" · Betfair API on" if bfp else "")
-              + (f" · OddsPapi {'+'.join(op.sports)}" if op else ""))
+              + (f" · OddsPapi {'+'.join(op.sports)}" if op else "") + (" · 🐎 racing" if rs else ""))
     paused_file = Path(cfg.db_path).resolve().parent / "PAUSED"
     last_settle, last_report_day, last_trim = 0.0, None, 0.0
     last_scan = "no scan yet"
@@ -270,16 +275,20 @@ def _run_alerts(cfg: Config) -> None:
                 state = "⏸ paused" if paused_file.exists() else (
                     "▶️ running" if cfg.in_active_hours() else f"💤 outside active hours ({cfg.hours_today()})")
                 note.send(f"{state}\nLast scan: {last_scan}\nOdds API credits left: {sc.api.remaining}"
-                          + (f"\n{op.quota_text()}" if op else ""))
+                          + (f"\n{op.quota_text()}" if op else "")
+                          + (f"\n🐎 {rs.last_summary}" if rs else ""))
             elif cmd == "/report":
                 note.send(report_text(cfg))
             elif cmd == "/leagues":
                 note.send(league_text(cfg, top=25))
             elif cmd == "/alerts":
                 note.send(alerts_text(cfg))
+            elif cmd == "/races":
+                note.send(alerts_text(cfg, mode="race"))
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
-                          "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)")
+                          "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
+                          "/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -312,6 +321,24 @@ def _run_alerts(cfg: Config) -> None:
                     log.exception("closing tracker")
             time.sleep(15)
             continue
+        if rs and rs.due():
+            try:
+                bfp.bf.keep_alive()
+                race_alerts, _ = rs.scan()
+                for a in race_alerts:
+                    is_new = record_race_alert(ledger, a)
+                    if is_new or a.key in note.sent:
+                        note.once(a.key, a.price, a.text())
+            except Exception:
+                log.exception("racing scan")
+        if rs and time.time() - last_race_close > 120:
+            try:
+                c_, s_ = close_and_settle(ledger, rs, cfg.commission)
+                if c_ or s_:
+                    log.info("racing: closing SP for %d races, settled %d alerts", c_, s_)
+            except Exception:
+                log.exception("racing close/settle")
+            last_race_close = time.time()
         try:
             sports = sc.due_sports()
             op_due = bool(op and op.due())
@@ -482,9 +509,12 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
             f"[{r['mode']}] bets {r['n']} (settled {r['settled']})  staked £{r['staked'] or 0:.2f}  "
             f"P&L £{r['pnl']:.2f}  ROI {roi:+.1f}%  avg EV {(r['avg_ev'] or 0) * 100:+.1f}%"
         )
-    n, clv = ledger.clv()
+    n, clv = ledger.clv("alert")
     if n:
         lines.append(f"CLV vs Pinnacle close: {clv*100:+.2f}% over {n} bets (positive = real edge)")
+    rn, rclv = ledger.clv("race")
+    if rn:
+        lines.append(f"🐎 Racing CLV vs place SP: {rclv*100:+.2f}% over {rn} alerts")
         split = ledger.clv_by_phase("alert")
         parts = [f"{label} {split[k][1]*100:+.1f}% ({split[k][0]})"
                  for k, label in (("before", "before line-ups"), ("after", "after line-ups"), ("n/a", "other sports"))
@@ -517,11 +547,12 @@ def league_text(cfg: Config, top: int = 10) -> str:
     return "\n".join(lines)
 
 
-def alerts_text(cfg: Config, limit: int = 15) -> str:
-    rows = Ledger(cfg.db_path).recent_alerts(limit)
+def alerts_text(cfg: Config, limit: int = 15, mode: str = "alert") -> str:
+    rows = Ledger(cfg.db_path).recent_alerts(limit, mode)
     if not rows:
-        return "No alerts yet"
-    lines = [f"Last {len(rows)} alerts: price you got → Pinnacle closing fair · CLV · result"]
+        return "No alerts yet" if mode == "alert" else "No racing alerts yet"
+    close = "Pinnacle closing fair" if mode == "alert" else "place SP"
+    lines = [f"Last {len(rows)} alerts: price you got → {close} · CLV · result"]
     for r in rows:
         clv = f"{r['clv']*100:+.1f}%" if r["clv"] is not None else "no close yet"
         fair = f"{r['close_fair']:.2f}" if r["close_fair"] else "?"
@@ -582,9 +613,30 @@ def cmd_opscan(cfg: Config) -> None:
     print(f"\nRequests used this run: {op.requests}")
 
 
+def cmd_racescan(cfg: Config) -> None:
+    """Races in the next RACE_WINDOW_MIN minutes: win fair, place fair, place price. Places nothing."""
+    from .racing import RaceScanner
+
+    rs = RaceScanner(_bf(cfg), cfg)
+    races = rs.races()
+    print(f"{len(races)} races with win+place markets in the next 25 min ({','.join(cfg.race_countries)})")
+    alerts, details = rs.scan(debug=True)
+    for r, dbg in details:
+        print(f"\n{r.venue} {r.start:%H:%M} · {r.places} places · win matched £{r.win_matched:,.0f}")
+        if "skip" in dbg:
+            print("  skipped:", dbg["skip"])
+            continue
+        for sid, (name, pw, pp, back) in sorted(dbg.items(), key=lambda kv: -kv[1][1]):
+            ev = f"{(pp * (back - 1) * (1 - cfg.commission) - (1 - pp)) * 100:+.1f}%" if back else ""
+            print(f"  {name[:18]:18} win {1/pw:6.2f} | place fair {1/pp:5.2f} vs {back or '-':>5} {ev}")
+    print(f"\n{len(alerts)} place alert(s):")
+    for a in alerts:
+        print(" ", a.text().replace("\n", " | "))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -593,7 +645,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan}[
         args.command
     ](cfg)
 

@@ -221,15 +221,15 @@ class Ledger:
                 out.setdefault(r["phase"] or "untagged", []).append(r["price"] * c["p"] - 1)
         return {k: (len(v), sum(v) / len(v)) for k, v in out.items()}
 
-    def recent_alerts(self, limit: int = 15) -> list[dict]:
+    def recent_alerts(self, limit: int = 15, mode: str = "alert") -> list[dict]:
         """Latest alerts with their closing-line value (None until a closing price exists)."""
         q = ("SELECT b.placed_at, b.event, b.runner, b.price, b.result, b.profit, b.phase, c.p AS close_p FROM bets b"
              " LEFT JOIN closing c ON c.event_id = substr(b.bb_id, 1, instr(b.bb_id, ':') - 1)"
              " AND c.outcome = substr(substr(b.bb_id, instr(b.bb_id, ':') + 1), 1,"
              " instr(substr(b.bb_id, instr(b.bb_id, ':') + 1), ':') - 1)"
-             " WHERE b.mode = 'alert' ORDER BY b.placed_at DESC LIMIT ?")
+             " WHERE b.mode = ? ORDER BY b.placed_at DESC LIMIT ?")
         out = []
-        for r in self.db.execute(q, (limit,)).fetchall():
+        for r in self.db.execute(q, (mode, limit)).fetchall():
             out.append({
                 "when": r["placed_at"][5:16].replace("T", " "),
                 "game": (r["event"] or "").split("|", 1)[-1],
