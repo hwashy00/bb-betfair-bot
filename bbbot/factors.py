@@ -98,18 +98,25 @@ def build_index(hist) -> dict:
         _add_race(db, rc, 1)
         n += 1
     hist_n = n
+    # Read careers by rowid and pick the column that actually holds the races (compressed bytes or JSON
+    # text), so an older table with a different column order still works.
     kinds: dict = {}
     try:
-        kinds = dict(db.execute("SELECT typeof(raw), COUNT(*) FROM careers GROUP BY 1").fetchall())
-        ids = [r[0] for r in db.execute("SELECT horse_id FROM careers WHERE typeof(raw) IN ('text','blob')")]
+        cols = [r[1] for r in db.execute("PRAGMA table_info(careers)")]
+        kinds = {"columns": ",".join(cols)}
+        rowids = [r[0] for r in db.execute("SELECT rowid FROM careers")]
     except Exception:  # noqa: BLE001 - careers not downloaded yet
-        ids = []
+        rowids = []
     bad = 0
-    for hid in ids:
-        raw = db.execute("SELECT raw FROM careers WHERE horse_id=?", (hid,)).fetchone()[0]
+    for rid in rowids:
+        row = db.execute("SELECT * FROM careers WHERE rowid=?", (rid,)).fetchone()
+        raw = next((v for v in (row or ()) if isinstance(v, (bytes, bytearray))
+                    or (isinstance(v, str) and v.lstrip().startswith("["))), None)
         try:
-            races = unpack(raw)
+            races = unpack(raw) if raw is not None else None
         except Exception:  # noqa: BLE001 - one damaged record shouldn't stop the lot
+            races = None
+        if not isinstance(races, list):
             bad += 1
             continue
         for rc in races:
