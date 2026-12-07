@@ -23,7 +23,9 @@ from .pace import style_of_comment
 log = logging.getLogger(__name__)
 
 EASY = re.compile(r"eased|readily|cosily|hands and heels|unextended|plenty in hand|comfortably|easily", re.I)
-TRAVEL = re.compile(r"travelled (?:well|strongly|best)|cruised|going well|still travelling|looked a threat", re.I)
+TRAVEL = re.compile(r"travell?(?:ed|ing) (?:well|strongly|best|easily|powerfully|smoothly|comfortably|nicely)"
+                    r"|cruis(?:ed|ing)|going (?:well|easily|best|strongly)|still on the bridle|on the bridle"
+                    r"|looked (?:a threat|dangerous|the winner|likely)|held every chance going well", re.I)
 STAYED = re.compile(r"stayed on|kept on|ran on", re.I)
 
 
@@ -232,10 +234,16 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     hc = sum(1 for p in same if p["hcap"])
     if t["hcap"]:
         f["handicap runs"] = _bucket(hc, [0, 3, 8, 15], ["first", "1-3", "4-8", "9-15", "16+"])
-        r4 = [p["rpr"] for p in same[-4:] if p["rpr"]]
-        if len(r4) == 4:
-            plateau = max(r4) - min(r4) <= 6 and max(r4) not in r4[-2:]
-            f["plateau (last 4 RPR)"] = "flat" if plateau else "moving"
+        r4 = [p["rating"] for p in same[-4:] if p["rating"]]  # RPR isn't in this feed: use the official rating
+        if len(r4) == 4 and t["rating"]:
+            if max(r4 + [t["rating"]]) - min(r4 + [t["rating"]]) <= 4:
+                f["plateau (OR, last 4 + today)"] = "stuck within 4lb"
+            elif t["rating"] > max(r4):
+                f["plateau (OR, last 4 + today)"] = "rising (career-high mark)"
+            elif t["rating"] < min(r4):
+                f["plateau (OR, last 4 + today)"] = "falling (lowest of last 5)"
+            else:
+                f["plateau (OR, last 4 + today)"] = "moving"
         if t["age"] and t["age"] >= 10:
             f["age 10+ in handicap"] = "yes"
 
