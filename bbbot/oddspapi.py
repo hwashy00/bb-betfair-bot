@@ -38,6 +38,7 @@ ALIASES = {"football": "soccer", "icehockey": "ice hockey", "ice_hockey": "ice h
            "americanfootball": "american football", "american_football": "american football", "nfl": "american football"}
 # preferred match-winner market id per prefix (falls back to Pinnacle's full-match moneyline)
 WINNER_MARKETS = {"tennis": "121", "cricket": "271", "soccer": "101", "basketball": "111", "icehockey": "151"}
+BOOK = "pinnacle"  # or "pinnacle+30" (30s-delayed Pinnacle, cheaper plans) - set via ODDSPAPI_BOOK
 TENNIS_TIERS = ("Challenger", "WTA 125K", "ITF Men", "ITF Women", "ATP", "WTA")
 SKIP_WORDS = ("utr", "simulated", "srl", "esoccer", "ebasketball", "virtual", "doubles", "cyber")
 
@@ -93,6 +94,12 @@ def _num(x: str) -> float | None:
         return None
 
 
+def _book_markets(bookmaker_odds: dict, book: str | None = None) -> dict:
+    bo = bookmaker_odds or {}
+    b = bo.get(book or BOOK) or bo.get("pinnacle") or bo.get("pinnacle+30") or {}
+    return b.get("markets", {}) or {}
+
+
 def _full_match(markets: dict, kind: str) -> list[tuple[str, dict]]:
     """Pinnacle full-match markets of one kind (moneyline / totals / spreads)."""
     out = []
@@ -107,11 +114,11 @@ def _sorted_outcomes(m: dict) -> list[tuple[str, dict]]:
     return sorted((m.get("outcomes") or {}).items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0)
 
 
-def winner_prices(bookmaker_odds: dict, sport: str, book: str = "pinnacle") -> tuple[dict, float] | None:
+def winner_prices(bookmaker_odds: dict, sport: str, book: str | None = None) -> tuple[dict, float] | None:
     """({'home': p, ['draw': p,] 'away': p}, seconds since last change). Outcome ids run in participant
     order (lowest = participant 1 = home). Football is 3-way, everything else 2-way."""
     prefix = prefix_of(sport)
-    markets = (bookmaker_odds or {}).get(book, {}).get("markets", {}) or {}
+    markets = _book_markets(bookmaker_odds, book)
     n_way = 3 if prefix == "soccer" else 2
     mid = WINNER_MARKETS.get(prefix)
     mk = markets.get(mid) if mid else None
@@ -140,10 +147,10 @@ def winner_prices(bookmaker_odds: dict, sport: str, book: str = "pinnacle") -> t
     return prices, age
 
 
-def line_markets(bookmaker_odds: dict, kind: str, book: str = "pinnacle") -> dict[float, dict[str, float]]:
+def line_markets(bookmaker_odds: dict, kind: str, book: str | None = None) -> dict[float, dict[str, float]]:
     """Football totals / Asian handicap: {line: {outcome: price}}. bookmakerOutcomeId looks like
     '2.5/over' or '-0.5/home' (the number is the HOME handicap for spreads). x.5 lines only (no pushes)."""
-    markets = (bookmaker_odds or {}).get(book, {}).get("markets", {}) or {}
+    markets = _book_markets(bookmaker_odds, book)
     out: dict[float, dict[str, float]] = {}
     for _k, m in _full_match(markets, kind):
         prices, line = {}, None
@@ -226,7 +233,10 @@ def consistent(ref: Ref, max_gap: float = 0.15) -> bool:
 
 class OddsPapi:
     def __init__(self, key: str, sports: list[str], lookahead_hours: float = 4, tiers=TENNIS_TIERS,
-                 poll_seconds: float = 300, daily_budget: int = 0):
+                 poll_seconds: float = 300, daily_budget: int = 0, book: str = ""):
+        global BOOK
+        if book:
+            BOOK = book.strip()
         self.key = key
         self.sports = [canon(s) for s in sports if s.strip()]
         self.lookahead_h = lookahead_hours
@@ -347,7 +357,7 @@ class OddsPapi:
         for i in range(0, len(ids), 5):  # API max 5 tournaments per call
             chunk = ids[i:i + 5]
             try:
-                data = self._get("/odds-by-tournaments", tournamentIds=",".join(chunk), bookmakers="pinnacle")
+                data = self._get("/odds-by-tournaments", tournamentIds=",".join(chunk), bookmakers=BOOK)
             except Exception as e:
                 log.warning("oddspapi odds %s: %s", chunk, e)
                 continue
@@ -416,7 +426,7 @@ class OddsPapi:
                     # the bulk call can leave out 1X2 - fetch the single match (capped per scan)
                     missing_1x2 += 1
                     try:
-                        one = self._get("/odds", fixtureId=f["fixtureId"], bookmakers="pinnacle")
+                        one = self._get("/odds", fixtureId=f["fixtureId"], bookmakers=BOOK)
                         got = build_refs(f, one.get("bookmakerOdds") or {}, sport, league) or got
                     except Exception as e:
                         log.warning("oddspapi odds %s: %s", f["fixtureId"], e)

@@ -241,7 +241,7 @@ def _run_alerts(cfg: Config) -> None:
     op = None
     if cfg.oddspapi_key and bfp:
         op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers,
-                      cfg.oddspapi_poll_seconds, cfg.oddspapi_daily_budget)
+                      cfg.oddspapi_poll_seconds, cfg.oddspapi_daily_budget, cfg.oddspapi_book)
         log.info("OddsPapi on (%s) – %s", ",".join(op.sports), op.quota_text())
     elif cfg.oddspapi_key:
         log.warning("ODDSPAPI_KEY set but Betfair API is off - OddsPapi needs Betfair API prices, skipping")
@@ -551,7 +551,8 @@ def cmd_opscan(cfg: Config) -> None:
 
     if not cfg.oddspapi_key:
         raise SystemExit("ODDSPAPI_KEY not set in .env")
-    op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers)
+    op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers,
+                  book=cfg.oddspapi_book)
     print(op.quota_text())
     refs = op.fetch_refs()
     print(f"{len(refs)} matches with Pinnacle in the next {cfg.lookahead_hours:g}h")
