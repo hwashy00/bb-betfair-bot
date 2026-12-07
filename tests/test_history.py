@@ -28,3 +28,18 @@ def test_edge_finder_runs(tmp_path):
     assert s["n"] == 2 and abs(s["ae"] - 1.0) < 1e-9 and abs(s["z"]) < 1e-9
     h = History(str(tmp_path / "e.sqlite"))
     assert "not enough history" in edge_finder(h)
+
+
+def test_pedigree_report(tmp_path):
+    from bbbot.history import pedigree_report
+
+    h = History(str(tmp_path / "p.sqlite"))
+    for i in range(30):
+        rc = {"race_id": f"b{i}", "course": "Punchestown", "type": "NH Flat", "dist_y": "3520",
+              "runners": [{"horse_id": f"x{i}", "sire": "Walk In The Park", "position": "1", "bsp": "5.0"},
+                          {"horse_id": f"y{i}", "sire": "Mount Nelson", "position": "2", "bsp": "2.0"}]}
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], f"2026-0{1 + i // 10}-1{i % 10}",
+                                                         json.dumps(rc)))
+    h.db.commit()
+    out = pedigree_report(h, min_n=25)
+    assert "Walk In The Park" in out and out.index("Walk In The Park") < out.index("Mount Nelson")

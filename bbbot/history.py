@@ -227,3 +227,71 @@ def edge_finder(hist: History, min_n: int = 150, z_find: float = 2.0) -> str:
         for gname, k, a, b in flops:
             lines.append(f"  {' · '.join(map(str, k))[:40]:40}| A/E {a['ae']:.2f} z {a['z']:+.1f} -> {b['ae']:.2f} z {b['z']:+.1f}")
     return "\n".join(lines)
+
+
+# ---------- pedigree: which sires' (or damsires') stock suit a race type ----------
+def pedigree_rows(hist: History, type_word: str = "nh flat", min_f: float = 15.0, max_f: float = 17.5):
+    """Runners (with BSP) in races of this type and trip. Adds sire/damsire and whether it's a debut
+    (no earlier run in our data; only trusted after the first 90 days of history)."""
+    seen: set = set()
+    first_day = None
+    for day, rc in hist.races():
+        first_day = first_day or day
+        rtype = str(rc.get("type") or "").lower()
+        y = _f(rc.get("dist_y"))
+        furlongs = (y / 220) if y else None
+        ok = type_word in rtype and furlongs is not None and min_f <= furlongs <= max_f
+        for rn in rc.get("runners") or []:
+            hid = rn.get("horse_id")
+            bsp = _f(rn.get("bsp"))
+            if ok and bsp:
+                debut = None
+                if day >= (date.fromisoformat(first_day) + timedelta(days=90)).isoformat():
+                    debut = hid not in seen
+                yield {"day": day, "sire": rn.get("sire") or "?", "damsire": rn.get("damsire") or "?",
+                       "bsp": bsp, "won": _won(rn.get("position")), "debut": debut,
+                       "region": str(rc.get("region") or "?")}
+            if hid:
+                seen.add(hid)
+
+
+def pedigree_report(hist: History, type_word: str = "nh flat", min_f: float = 15.0, max_f: float = 17.5,
+                    min_n: int = 25) -> str:
+    rows = list(pedigree_rows(hist, type_word, min_f, max_f))
+    if not rows:
+        return f"no {type_word} runners between {min_f:g}f and {max_f:g}f in the data"
+    all_s = stats(rows)
+    lines = [f"{type_word.upper()} {min_f:g}-{max_f:g}f: {all_s['n']:,} runners, A/E {all_s['ae']:.2f} overall",
+             "A/E > 1 = wins more than BSP expects. z = how sure (|z| >= 2 is worth a look, < 1.5 is noise).",
+             f"Only groups with {min_n}+ runners. Small samples - treat as leads, not proof."]
+    deb = [r for r in rows if r["debut"] is True]
+    exp = [r for r in rows if r["debut"] is False]
+    if deb and exp:
+        a, b = stats(deb), stats(exp)
+        lines.append(f"Debutants: n={a['n']} A/E {a['ae']:.2f} z {a['z']:+.1f} · "
+                     f"had run before: n={b['n']} A/E {b['ae']:.2f} z {b['z']:+.1f}")
+    for field in ("sire", "damsire"):
+        g = defaultdict(list)
+        for r in rows:
+            g[r[field]].append(r)
+        res = [(k, stats(v)) for k, v in g.items() if len(v) >= min_n and k != "?"]
+        res.sort(key=lambda kv: -kv[1]["z"])
+        lines.append(f"\n== by {field} (best to worst, {len(res)} with {min_n}+ runners) ==")
+        show = res[:10] + ([("...", None)] if len(res) > 14 else []) + (res[-4:] if len(res) > 14 else res[10:])
+        for k, st in show:
+            if st is None:
+                lines.append("  ...")
+                continue
+            lines.append(f"  {k[:30]:30} n={st['n']:4} wins {st['w']:3}  A/E {st['ae']:.2f}  z {st['z']:+.1f}  "
+                         f"ROI {st['roi'] * 100:+.0f}%")
+        # debutants by sire: where the market knows least
+        gd = defaultdict(list)
+        for r in deb:
+            gd[r[field]].append(r)
+        dres = [(k, stats(v)) for k, v in gd.items() if len(v) >= max(12, min_n // 2) and k != "?"]
+        dres.sort(key=lambda kv: -kv[1]["z"])
+        if dres:
+            lines.append(f"  debutants only, top {field}s:")
+            for k, st in dres[:6]:
+                lines.append(f"    {k[:28]:28} n={st['n']:3} wins {st['w']:2}  A/E {st['ae']:.2f}  z {st['z']:+.1f}")
+    return "\n".join(lines)
