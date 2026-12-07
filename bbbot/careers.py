@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import zlib
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def download(hist, api, limit: int | None = None) -> tuple[int, int]:
                 raise SystemExit(f"too many errors, last: {msg[:120]}")
             continue
         hist.db.execute("INSERT OR REPLACE INTO careers VALUES (?,?,?,?)",
-                        (hid, time.strftime("%Y-%m-%d"), len(runs), json.dumps(runs)))
+                        (hid, time.strftime("%Y-%m-%d"), len(runs), pack(runs)))
         got += 1
         if i % 200 == 0:
             hist.db.commit()
@@ -72,6 +73,17 @@ def download(hist, api, limit: int | None = None) -> tuple[int, int]:
     return got, errors
 
 
+def pack(runs: list[dict]) -> bytes:
+    return zlib.compress(json.dumps(runs, separators=(",", ":")).encode(), 6)
+
+
+def unpack(raw) -> list[dict]:
+    """Careers are stored zlib-compressed (about 10x smaller); early rows may be plain JSON text."""
+    if isinstance(raw, (bytes, bytearray)):
+        return json.loads(zlib.decompress(raw))
+    return json.loads(raw)
+
+
 def career(hist, horse_id: str) -> list[dict]:
     row = hist.db.execute("SELECT raw FROM careers WHERE horse_id=?", (horse_id,)).fetchone()
-    return json.loads(row[0]) if row else []
+    return unpack(row[0]) if row else []

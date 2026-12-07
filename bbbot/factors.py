@@ -1,0 +1,365 @@
+"""Harry's handicapping rules as testable factors.
+
+Step 1 (index): flatten careers + history into slim tables (races2, runs, hotlist).
+Step 2 (test):  walk every horse's runs in date order; for each NH run in the history window, work out
+                the factors from its EARLIER runs only, then score each factor bucket against BSP
+                (A/E, capped ROI, and first half vs second half of the year so we only keep what repeats).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections import defaultdict
+from datetime import date
+
+from .careers import unpack
+from .courses import group as track_group
+from .fences import ERR as JUMP_ERR
+from .history import _f, _going, stats
+from .pace import style_of_comment
+
+log = logging.getLogger(__name__)
+
+EASY = re.compile(r"eased|readily|cosily|hands and heels|unextended|plenty in hand|comfortably|easily", re.I)
+TRAVEL = re.compile(r"travelled (?:well|strongly|best)|cruised|going well|still travelling|looked a threat", re.I)
+STAYED = re.compile(r"stayed on|kept on|ran on", re.I)
+
+
+def code(rtype: str) -> str:
+    t = (rtype or "").lower()
+    if "chase" in t:
+        return "C"
+    if "hurdle" in t:
+        return "H"
+    if "nh flat" in t or "bumper" in t:
+        return "B"
+    return "F"
+
+
+def _pos(p):
+    s = str(p or "").strip()
+    return int(s) if s.isdigit() else None
+
+
+def _num(x):
+    try:
+        return float(str(x).replace("lbs", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _dist(rc):
+    y = _f(rc.get("dist_y"))
+    return round(y / 220, 1) if y else _f(str(rc.get("dist_f") or "").rstrip("f"))
+
+
+# ---------------------------------------------------------------- step 1: index
+SCHEMA = [
+    "CREATE TABLE IF NOT EXISTS races2 (race_id TEXT PRIMARY KEY, date TEXT, off TEXT, course TEXT, type TEXT,"
+    " hcap INTEGER, going TEXT, dist REAL, cls TEXT, region TEXT, field INTEGER, wmax REAL, wmin REAL, in_hist INTEGER)",
+    "CREATE TABLE IF NOT EXISTS runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, btn REAL,"
+    " ovr REAL, rating REAL, rpr REAL, bsp REAL, wt REAL, age INTEGER, style TEXT, easy INTEGER, err INTEGER,"
+    " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, PRIMARY KEY (race_id, horse_id))",
+]
+
+
+def _add_race(db, rc: dict, in_hist: int) -> None:
+    rid = rc.get("race_id")
+    runners = rc.get("runners") or []
+    if not rid or not runners:
+        return
+    wts = [w for w in (_num(r.get("weight_lbs")) for r in runners) if w]
+    name = str(rc.get("race_name") or "").lower()
+    db.execute("INSERT OR IGNORE INTO races2 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)", (
+        rid, rc.get("date") or str(rc.get("off_dt") or "")[:10], str(rc.get("off_dt") or rc.get("off") or ""),
+        rc.get("course"), rc.get("type"), int("handicap" in name or "h'cap" in name), rc.get("going"), _dist(rc),
+        str(rc.get("class") or ""), str(rc.get("region") or "").upper(), len(runners),
+        max(wts) if wts else None, min(wts) if wts else None))
+    if in_hist:
+        db.execute("UPDATE races2 SET in_hist=1 WHERE race_id=?", (rid,))
+    for r in runners:
+        c = r.get("comment") or ""
+        p = _pos(r.get("position"))
+        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            rid, r.get("horse_id"), r.get("horse"), p, int(p is None), _num(r.get("btn")), _num(r.get("ovr_btn")),
+            _num(r.get("or")), _num(r.get("rpr")), _f(r.get("bsp")), _num(r.get("weight_lbs")), _num(r.get("age")),
+            style_of_comment(c), int(bool(EASY.search(c))), int(bool(JUMP_ERR.search(c))),
+            int(bool(TRAVEL.search(c))), int(bool(STAYED.search(c))), r.get("trainer_id"), r.get("jockey_id"),
+            r.get("headgear") or ""))
+
+
+def build_index(hist) -> dict:
+    db = hist.db
+    for s in SCHEMA:
+        db.execute(s)
+    n = 0
+    for _day, rc in hist.races():
+        _add_race(db, rc, 1)
+        n += 1
+    hist_n = n
+    try:
+        cur = db.execute("SELECT raw FROM careers")
+    except Exception:  # noqa: BLE001 - careers not downloaded yet
+        cur = []
+    for (raw,) in cur:
+        for rc in unpack(raw):
+            _add_race(db, rc, 0)
+            n += 1
+    db.commit()
+    db.execute("CREATE INDEX IF NOT EXISTS runs_h ON runs(horse_id)")
+    db.execute("DROP TABLE IF EXISTS rx")
+    db.execute("CREATE TABLE rx AS SELECT race_id, horse_id, RANK() OVER (PARTITION BY race_id ORDER BY"
+               " COALESCE(bsp, 1e9)) AS brank FROM runs")
+    db.execute("CREATE INDEX rx_i ON rx(race_id, horse_id)")
+    # next run of every horse (for hot form), dated so we never peek past the target race
+    db.execute("DROP TABLE IF EXISTS hotlist")
+    db.execute("""CREATE TABLE hotlist AS
+        SELECT race_id, horse_id, ndate, (npos BETWEEN 1 AND 3 OR nbtn <= 3) AS good FROM (
+          SELECT r.race_id, r.horse_id, r.pos,
+                 LEAD(ra.date) OVER w AS ndate, LEAD(r.pos) OVER w AS npos, LEAD(r.ovr) OVER w AS nbtn
+          FROM runs r JOIN races2 ra USING(race_id)
+          WINDOW w AS (PARTITION BY r.horse_id ORDER BY ra.date, ra.off))
+        WHERE pos BETWEEN 1 AND 4 AND ndate IS NOT NULL""")
+    db.execute("CREATE INDEX hot_i ON hotlist(race_id)")
+    db.commit()
+    races = db.execute("SELECT COUNT(*) FROM races2").fetchone()[0]
+    runs = db.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    return {"history_races": hist_n, "race_records": n, "races": races, "runs": runs}
+
+
+# ---------------------------------------------------------------- step 2: factors
+def _good(run) -> bool:
+    return (run["pos"] is not None and run["pos"] <= 3) or (run["ovr"] is not None and run["ovr"] <= 5)
+
+
+def _poor(run) -> bool:
+    return run["nf"] or (run["ovr"] is not None and run["ovr"] > 10)
+
+
+def _bucket(v, edges, labels):
+    if v is None:
+        return None
+    for e, lab in zip(edges, labels):
+        if v <= e:
+            return lab
+    return labels[-1]
+
+
+def hot_score(db, race_id, horse_id, before: str):
+    rows = db.execute("SELECT good FROM hotlist WHERE race_id=? AND horse_id<>? AND ndate<?",
+                      (race_id, horse_id, before)).fetchall()
+    return (sum(r[0] or 0 for r in rows) / len(rows), len(rows)) if len(rows) >= 2 else (None, 0)
+
+
+def factors_for(db, t: dict, prev: list[dict]) -> dict:
+    """t = target run; prev = this horse's earlier runs (oldest first). Only past info is used."""
+    f: dict = {}
+    c = code(t["type"])
+    same = [p for p in prev if code(p["type"]) == c]
+    nh = [p for p in prev if code(p["type"]) in "HCB"]
+    last = prev[-1] if prev else None
+    tday = date.fromisoformat(t["date"])
+    g_now = _going(t["going"])
+    grp = track_group(t["course"], t["type"])
+
+    # freshness
+    if last:
+        d = (tday - date.fromisoformat(last["date"])).days
+        f["days since run"] = _bucket(d, [14, 30, 60, 120, 250], ["≤14", "15-30", "31-60", "61-120", "121-250", "250+"])
+    else:
+        f["days since run"] = "debut"
+
+    # last-time-out winner (Harry: avoid unless hot form)
+    if last:
+        f["won LTO"] = "yes" if last["pos"] == 1 else "no"
+
+    # handicap mark vs last winning mark, and ceiling
+    if t["hcap"] and t["rating"]:
+        wins = [p for p in same if p["pos"] == 1 and p["rating"]]
+        if wins:
+            diff = t["rating"] - wins[-1]["rating"]
+            f["mark vs last win"] = _bucket(diff, [-7, -1, 3, 9], ["7+ below", "1-6 below", "-0/+3", "+4-9", "10+ above"])
+            months = (tday - date.fromisoformat(wins[-1]["date"])).days / 30.4
+            if diff <= 0:
+                f["below win mark, win age"] = "≤18m" if months <= 18 else ">18m"
+            ceil = max(p["rating"] for p in wins)
+            f["vs ceiling"] = _bucket(t["rating"] - ceil, [-5, 0, 5], ["5+ below", "0-5 below", "1-5 above", "6+ above"])
+        else:
+            f["mark vs last win"] = "never won"
+
+    # exposure
+    hc = sum(1 for p in same if p["hcap"])
+    if t["hcap"]:
+        f["handicap runs"] = _bucket(hc, [0, 3, 8, 15], ["first", "1-3", "4-8", "9-15", "16+"])
+        r4 = [p["rpr"] for p in same[-4:] if p["rpr"]]
+        if len(r4) == 4:
+            plateau = max(r4) - min(r4) <= 6 and max(r4) not in r4[-2:]
+            f["plateau (last 4 RPR)"] = "flat" if plateau else "moving"
+        if t["age"] and t["age"] >= 10:
+            f["age 10+ in handicap"] = "yes"
+
+    # performance vs market expectation (last 3 runs)
+    pve = [p["pve"] for p in prev[-3:] if p.get("pve") is not None]
+    if len(pve) >= 2:
+        f["beat market expectation (last 3)"] = _bucket(sum(pve) / len(pve), [-0.15, -0.03, 0.03, 0.15],
+                                                         ["well below", "below", "as expected", "above", "well above"])
+
+    # hot form of last race (close to them, or behind an easy winner)
+    if last:
+        hs, _n = hot_score(db, last["race_id"], t["horse_id"], t["date"])
+        if hs is not None:
+            close = (last["ovr"] is not None and last["ovr"] <= 5) or last["easy_winner"]
+            hot = "hot" if hs >= 0.5 else "cold"
+            f["LTO race hot × close"] = f"{hot}, {'close' if close else 'beaten far'}"
+            if last["pos"] == 1:
+                f["won LTO × hot"] = hot
+
+    # conditions gate: going, trip, track type (own record)
+    def record(pred):
+        rs = [p for p in nh if pred(p)]
+        if not rs:
+            return "untried"
+        return "suits" if any(_good(p) for p in rs) else ("fails" if len(rs) >= 2 else "1 poor run")
+
+    f["going record"] = record(lambda p: _going(p["going"]) == g_now)
+    if t["dist"]:
+        f["trip record"] = record(lambda p: p["dist"] and abs(p["dist"] - t["dist"]) <= 2.5)
+    if grp != "?":
+        f["track-type record"] = record(lambda p: track_group(p["course"], p["type"]) == grp)
+    gate = [f.get("going record"), f.get("trip record"), f.get("track-type record")]
+    f["conditions gate"] = "fail" if "fails" in gate else ("all suit" if gate.count("suits") == 3 else "pass")
+
+    # excused poor form: last 2 poor, but at the other track types, and has form at today's type
+    if len(nh) >= 2 and grp != "?":
+        l2 = nh[-2:]
+        if all(_poor(p) for p in l2):
+            away = all(track_group(p["course"], p["type"]) != grp for p in l2)
+            f["poor last 2"] = "excused (other tracks)" if away and f.get("track-type record") == "suits" else "not excused"
+
+    # core angle: excused poor form / unsuitable conditions + mark at/below last win + conditions suit
+    if f.get("mark vs last win") in ("7+ below", "1-6 below", "-0/+3") and f["conditions gate"] != "fail":
+        poor_recent = len(nh) >= 2 and sum(_poor(p) for p in nh[-3:]) >= 2
+        f["CORE: on win mark, poor lately, conditions ok"] = "yes" if poor_recent else "no (in form)"
+
+    # riding-tactics plot: last win from the front, recently held up
+    wins = [p for p in nh if p["pos"] == 1]
+    if wins and len(nh) >= 2 and wins[-1]["style"] in ("F", "P"):
+        recent = [p["style"] for p in nh[-2:]]
+        if all(s in ("M", "H") for s in recent):
+            f["won prominent, held up last 2"] = "yes"
+
+    # travelled then faded last time
+    if last and last["trav"] and not _good(last):
+        f["travelled well, faded LTO"] = "yes"
+
+    # top weight
+    if t["hcap"] and t["wt"] and t["wmax"] and t["wt"] >= t["wmax"]:
+        spread = t["wmax"] - (t["wmin"] or t["wmax"])
+        if spread >= 7:
+            soft = g_now == "soft/heavy"
+            f["top weight"] = ("small field" if t["field"] < 8 else "big field") + (", soft" if soft else "")
+
+    # jumping
+    if c == "C":
+        cr = [p for p in prev if code(p["type"]) == "C"]
+        hr = [p for p in prev if code(p["type"]) == "H"]
+        if not cr:
+            f["chase debut, hurdle runs"] = _bucket(len(hr), [1, 6, 12], ["0-1", "2-6", "7-12", "13+"])
+        if last and last["err"]:
+            f["jumping errors LTO"] = "yes"
+
+    # bumper horses going hurdling
+    if c == "H" and not [p for p in prev if code(p["type"]) == "H"]:
+        bumpers = [p for p in prev if code(p["type"]) == "B"]
+        f["hurdle debut, bumper runs"] = _bucket(len(bumpers), [0, 2], ["0", "1-2", "3+"])
+        if bumpers and bumpers[-1]["pos"] == 1:
+            f["hurdle debut, won last bumper"] = "yes"
+    flat = [p for p in prev if code(p["type"]) == "F"]
+    if len(flat) >= 3 and c in "HC":
+        f["ex-Flat (3+ Flat runs)"] = f"{'hurdles' if c == 'H' else 'chases'}, {grp}"
+
+    # French import first handicap here
+    if "(FR)" in (t["horse"] or "") and t["hcap"]:
+        here = [p for p in prev if p["region"] in ("GB", "IRE") and p["hcap"]]
+        if not here:
+            f["French-bred, first GB/IRE handicap"] = "yes"
+
+    # summer form
+    if last:
+        m = int(last["date"][5:7])
+        if 5 <= m <= 9 and _going(last["going"]) in ("good", "firm/fast") and _good(last):
+            f["good LTO run was summer/fast ground"] = "yes"
+
+    # course form (places vs wins)
+    at = [p for p in nh if p["course"] == t["course"]]
+    if at:
+        f["course record"] = "won here" if any(p["pos"] == 1 for p in at) else (
+            "placed here" if any(_good(p) for p in at) else "ran here, no good run")
+
+    # Irish raider
+    if t["region"] == "GB" and last and last["region"] == "IRE":
+        f["Irish raider"] = "yes"
+    return f
+
+
+RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,
+       r.err, r.trav, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
+       ra.in_hist, x.brank,
+       (SELECT w.easy FROM runs w WHERE w.race_id = r.race_id AND w.pos = 1 LIMIT 1) AS easy_winner
+FROM runs r JOIN races2 ra USING(race_id) LEFT JOIN rx x ON x.race_id = r.race_id AND x.horse_id = r.horse_id
+WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"""
+COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bsp", "wt", "age", "style", "err",
+        "trav", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
+        "brank", "easy_winner"]
+
+
+def target_rows(hist, regions=("GB", "IRE")):
+    """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
+    db = hist.db
+    read = hist.db.cursor()
+    prev: list[dict] = []
+    cur_h = None
+    for row in read.execute(RUN_SQL):
+        r = dict(zip(COLS, row))
+        if r["horse_id"] != cur_h:
+            cur_h, prev = r["horse_id"], []
+        # performance vs expectation for this run (used by LATER runs only)
+        fld = r["field"] or 0
+        if r["brank"] and fld >= 4 and r["bsp"]:
+            fin = r["pos"] if r["pos"] else fld
+            r["pve"] = (r["brank"] - fin) / fld
+        if r["in_hist"] and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
+            yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"])
+        prev.append(r)
+
+
+def factor_test(hist, min_n: int = 150) -> str:
+    groups: dict[tuple, list] = defaultdict(list)
+    dates = []
+    for f, bsp, won, day, c in target_rows(hist):
+        dates.append(day)
+        for k, v in f.items():
+            if v is not None:
+                groups[(k, v)].append({"bsp": bsp, "won": won, "day": day})
+    if not dates:
+        return "No targets - run factorindex first."
+    mid = sorted(dates)[len(dates) // 2]
+    out = [f"HARRY FACTORS vs BSP · NH runs {min(dates)} → {max(dates)} · split at {mid}",
+           "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2", ""]
+    last_k = None
+    for (k, v), rows in sorted(groups.items()):
+        if len(rows) < min_n:
+            continue
+        s = stats(rows)
+        a = stats([r for r in rows if r["day"] < mid])
+        b = stats([r for r in rows if r["day"] >= mid])
+        tag = ("✅" if a["ae"] > 1.05 and b["ae"] > 1.05 and s["z"] > 2 else
+               "❌" if a["ae"] < 0.95 and b["ae"] < 0.95 and s["z"] < -2 else "  ")
+        if k != last_k:
+            out.append(f"\n{k}")
+            last_k = k
+        out.append(f"{tag} {str(v)[:22]:22} n{s['n']:<6} A/E {s['ae']:.2f} ({a['ae']:.2f}/{b['ae']:.2f})"
+                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%}")
+    return "\n".join(out)
+
