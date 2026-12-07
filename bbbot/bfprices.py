@@ -198,5 +198,6 @@ class BetfairPrices:
             r.book_ages[self.book] = 0.0
             r.titles[self.book] = "Betfair"
             r.bf_sizes = sizes
+            r.bf_sel = {oc: (mid, sid) for oc, (mid, sid, _h) in sels.items()}
             n += 1
         return n

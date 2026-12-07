@@ -51,6 +51,9 @@ class Ledger:
         if "phase" not in cols:  # migrate existing databases
             self.db.execute("ALTER TABLE bets ADD COLUMN phase TEXT")
             self.db.commit()
+        if "bf_ref" not in cols:  # 'market_id/selection_id' on Betfair, to settle without the Odds API
+            self.db.execute("ALTER TABLE bets ADD COLUMN bf_ref TEXT")
+            self.db.commit()
 
     def seen(self, bb_id: str) -> bool:
         return self.db.execute("SELECT 1 FROM signals WHERE bb_id=?", (bb_id,)).fetchone() is not None

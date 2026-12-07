@@ -1,0 +1,83 @@
+from datetime import datetime, timedelta, timezone
+
+from bbbot.alerts import settle_from_betfair
+from bbbot.ledger import Ledger
+from bbbot.oddspapi import build_ref, consistent, is_op, player_name, winner_prices
+
+
+def _bo(p1, p2, mid="121", active=True):
+    def pl(price):
+        return {"players": {"0": {"active": active, "price": price, "changedAt": "2026-12-07T08:05:00.000Z"}}}
+
+    return {"pinnacle": {"markets": {
+        "12163": {"bookmakerMarketId": "altLine/33/1/0/spreads", "outcomes": {"12163": pl(1.9), "12164": pl(1.9)}},
+        mid: {"bookmakerMarketId": "line/33/1/0/moneyline", "marketActive": True,
+              "outcomes": {str(int(mid) + 1): pl(p2), mid: pl(p1)}},
+    }}}
+
+
+def _fx(**kw):
+    start = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+    fx = {"fixtureId": "id123", "participant1Name": "Tabacco, Giorgio", "participant2Name": "Shebekin, Grigory",
+          "startTime": start, "categoryName": "Challenger"}
+    fx.update(kw)
+    return fx
+
+
+def test_player_name_order():
+    assert player_name("Tabacco, Giorgio") == "Giorgio Tabacco"
+    assert player_name("Gulf Giants") == "Gulf Giants"
+
+
+def test_winner_prices_maps_participants_by_outcome_id():
+    prices, _ = winner_prices(_bo(1.5, 2.7), "tennis")
+    assert prices == {"home": 1.5, "away": 2.7}
+
+
+def test_winner_prices_falls_back_to_moneyline():
+    prices, _ = winner_prices(_bo(1.8, 2.0, mid="999"), "tennis")
+    assert prices == {"home": 1.8, "away": 2.0}
+
+
+def test_inactive_market_skipped():
+    assert winner_prices(_bo(1.5, 2.7, active=False), "tennis") is None
+
+
+def test_build_ref():
+    r = build_ref(_fx(), _bo(1.5, 2.7), "tennis", "challenger")
+    assert r.event_id == "op-id123" and r.sport == "tennis_op_challenger" and is_op(r.sport)
+    assert r.home == "Giorgio Tabacco" and r.away == "Grigory Shebekin"
+    assert abs(sum(r.probs.values()) - 1) < 1e-9 and r.probs["home"] > r.probs["away"]
+    assert r.key == "op-id123"
+
+
+def test_doubles_skipped():
+    assert build_ref(_fx(participant1Name="A / B"), _bo(1.5, 2.7), "tennis", "challenger") is None
+
+
+def test_consistency_check():
+    r = build_ref(_fx(), _bo(1.5, 2.7), "tennis", "challenger")
+    r.softs = [("betfair_ex_uk", "home", 1.55), ("betfair_ex_uk", "away", 2.8)]
+    assert consistent(r)
+    r.softs = [("betfair_ex_uk", "home", 2.8), ("betfair_ex_uk", "away", 1.55)]  # players swapped
+    assert not consistent(r)
+
+
+class FakeBF:
+    def __init__(self, res):
+        self.res = res
+
+    def runner_result(self, mid, sid):
+        return self.res
+
+
+def test_settle_from_betfair(tmp_path):
+    led = Ledger(str(tmp_path / "l.sqlite"))
+    led.add_bet(bb_id="op-1:home:1", mode="alert", market_id="op-1", selection_id=0, runner="X",
+                event="tennis_op_challenger|X v Y", price=2.0, stake=10.0, p=0.55, ev=0.08, bf_ref="1.23/456")
+    led.add_bet(bb_id="abc:home:1", mode="alert", market_id="abc", selection_id=0, runner="Z",
+                event="soccer_epl|Z v W", price=2.0, stake=10.0, p=0.55, ev=0.08)
+    assert settle_from_betfair(led, FakeBF("WINNER"), 0.02) == 1
+    rows = {r["market_id"]: r for r in led.db.execute("SELECT * FROM bets")}
+    assert rows["op-1"]["result"] == "WINNER" and abs(rows["op-1"]["profit"] - 9.8) < 1e-9
+    assert rows["abc"]["result"] is None

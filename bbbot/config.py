@@ -60,6 +60,11 @@ class Config:
     max_ref_age_s: float = field(default_factory=lambda: _f("MAX_REF_AGE_S", 60))
     max_edge: float = field(default_factory=lambda: _f("MAX_EDGE", 0.15))  # above this = probably stale/mismatch
     lookahead_hours: float = field(default_factory=lambda: _f("LOOKAHEAD_HOURS", 24))
+    # second source: OddsPapi (Pinnacle) for Challenger/ITF tennis + cricket
+    oddspapi_key: str = field(default_factory=lambda: os.getenv("ODDSPAPI_KEY", "").strip())
+    oddspapi_sports: list = field(default_factory=lambda: [x for x in os.getenv("ODDSPAPI_SPORTS", "tennis,cricket").split(",") if x.strip()])
+    oddspapi_poll_seconds: float = field(default_factory=lambda: _f("ODDSPAPI_POLL_SECONDS", 300))
+    oddspapi_tiers: list = field(default_factory=lambda: [x.strip() for x in os.getenv("ODDSPAPI_TENNIS_TIERS", "Challenger,WTA 125K,ITF Men,ITF Women,ATP,WTA").split(",") if x.strip()])
     fast_poll_seconds: float = field(default_factory=lambda: _f("FAST_POLL_SECONDS", 120))
     slow_poll_seconds: float = field(default_factory=lambda: _f("SLOW_POLL_SECONDS", 900))
     fast_window_min: float = field(default_factory=lambda: _f("FAST_WINDOW_MIN", 90))

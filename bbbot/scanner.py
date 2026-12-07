@@ -61,6 +61,7 @@ class Ref:
     titles: dict[str, str] = field(default_factory=dict)  # book_key -> display name
     book_ages: dict[str, float] = field(default_factory=dict)  # book_key -> seconds since update
     bf_sizes: dict[str, float] = field(default_factory=dict)  # outcome -> £ available on Betfair (API only)
+    bf_sel: dict[str, tuple[str, int]] = field(default_factory=dict)  # outcome -> (market_id, selection_id)
     market: str = "h2h"  # h2h | totals | spreads
     line: float | None = None  # totals: goals/points line; spreads: HOME team's handicap
 

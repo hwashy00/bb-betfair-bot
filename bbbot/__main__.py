@@ -219,8 +219,9 @@ def betfair_reachability() -> str:
 
 
 def _run_alerts(cfg: Config) -> None:
-    from .alerts import exchange_alerts, record_alert, settle_alerts
+    from .alerts import exchange_alerts, record_alert, settle_alerts, settle_from_betfair
     from .notify import Notifier
+    from .oddspapi import OddsPapi, consistent, is_op
 
 
     sc = _scanner(cfg, None)
@@ -237,12 +238,21 @@ def _run_alerts(cfg: Config) -> None:
         except Exception as e:
             log.error("Betfair login failed (%s) - carrying on with Odds API prices only", e)
             note.send(f"⚠️ Betfair login failed: {e}. Alerts continue using Odds API prices only.")
+    op = None
+    if cfg.oddspapi_key and bfp:
+        op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers,
+                      cfg.oddspapi_poll_seconds)
+        op.refresh_account()
+        log.info("OddsPapi on (%s) – %s", ",".join(op.sports), op.quota_text())
+    elif cfg.oddspapi_key:
+        log.warning("ODDSPAPI_KEY set but Betfair API is off - OddsPapi needs Betfair API prices, skipping")
     if not (cfg.telegram_token and cfg.telegram_chat_id):
         log.warning("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set - alerts only go to the log")
     log.info("alert mode, est. Odds API credits/month: ~%d", cfg.monthly_credit_estimate())
     watching = "all sports" if [k.lower() for k in cfg.sport_keys] == ["all"] else f"{len(cfg.sport_keys)} leagues"
     note.send(f"bbbot started (alerts), {watching}, every {int(cfg.fast_poll_seconds)}s near KO / "
-              f"{int(cfg.slow_poll_seconds)}s otherwise" + (" · Betfair API on" if bfp else ""))
+              f"{int(cfg.slow_poll_seconds)}s otherwise" + (" · Betfair API on" if bfp else "")
+              + (f" · OddsPapi {'+'.join(op.sports)}" if op else ""))
     paused_file = Path(cfg.db_path).resolve().parent / "PAUSED"
     last_settle, last_report_day, last_trim = 0.0, None, 0.0
     last_scan = "no scan yet"
@@ -260,7 +270,8 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/status":
                 state = "⏸ paused" if paused_file.exists() else (
                     "▶️ running" if cfg.in_active_hours() else f"💤 outside active hours ({cfg.hours_today()})")
-                note.send(f"{state}\nLast scan: {last_scan}\nOdds API credits left: {sc.api.remaining}")
+                note.send(f"{state}\nLast scan: {last_scan}\nOdds API credits left: {sc.api.remaining}"
+                          + (f"\n{op.quota_text()}" if op else ""))
             elif cmd == "/report":
                 note.send(report_text(cfg))
             elif cmd == "/leagues":
@@ -278,7 +289,17 @@ def _run_alerts(cfg: Config) -> None:
             # Asleep (not paused): keep closing prices fresh for games we alerted on, so CLV stays honest
             if cfg.track_closing and not paused_file.exists() and not cfg.kill_switch_on():
                 try:
-                    for sp, ids in ledger.tracked_due(cfg.close_window_min).items():
+                    due = ledger.tracked_due(cfg.close_window_min)
+                    op_ids = set().union(*[ids for sp, ids in due.items() if is_op(sp)]) if due else set()
+                    if op and op_ids and time.time() - close_fetch.get("oddspapi", 0) >= cfg.close_poll_seconds:
+                        close_fetch["oddspapi"] = time.time()
+                        got = op.fetch_refs(only_ids=op_ids)
+                        for r in got:
+                            ledger.record_closing(r.key, r.probs)
+                        log.info("closing-line update OddsPapi: %d of %d alerted games", len(got), len(op_ids))
+                    for sp, ids in due.items():
+                        if is_op(sp):
+                            continue
                         if time.time() - close_fetch.get(sp, 0) < cfg.close_poll_seconds:
                             continue
                         close_fetch[sp] = time.time()
@@ -294,15 +315,39 @@ def _run_alerts(cfg: Config) -> None:
             continue
         try:
             sports = sc.due_sports()
-            if sports:
-                refs = sc.fetch_refs(sports)
+            op_due = bool(op and op.due())
+            if sports or op_due:
+                refs = sc.fetch_refs(sports) if sports else []
+                stats = dict(sc.fetch_stats) if sports else {}
+                op_refs = []
+                if op_due:
+                    try:
+                        op_refs = op.fetch_refs()
+                        stats.update(op.stats)
+                    except Exception:
+                        log.exception("oddspapi scan failed")
                 if bfp:
                     try:
                         bfp.bf.keep_alive()
-                        n_bf = bfp.attach(refs)
-                        log.info("Betfair API priced %d of %d markets", n_bf, len(refs))
+                        n_bf = bfp.attach(refs + op_refs)
+                        log.info("Betfair API priced %d of %d markets", n_bf, len(refs) + len(op_refs))
                     except Exception:
                         log.exception("betfair pricing failed")
+                if op_refs:
+                    # same Betfair market already covered by the Odds API (e.g. big ATP events): keep that one
+                    taken = {mid for r in refs for mid, _ in r.bf_sel.values()}
+                    keep = []
+                    for r in op_refs:
+                        if any(mid in taken for mid, _ in r.bf_sel.values()):
+                            continue
+                        if not consistent(r):
+                            log.warning("OddsPapi/Betfair disagree, skipping %s v %s", r.home, r.away)
+                            continue
+                        keep.append(r)
+                    log.info("OddsPapi: %d markets, %d on Betfair, %d used", len(op_refs),
+                             sum(bool(r.bf_sel) for r in op_refs), len(keep))
+                    refs = refs + keep
+                    sports = list(sports) + sorted({r.sport for r in keep})
                 for r in refs:
                     ledger.record_closing(r.key, r.probs)
                 alerts = exchange_alerts(refs, cfg)
@@ -314,7 +359,7 @@ def _run_alerts(cfg: Config) -> None:
                         ledger.track_event(a.ref.event_id, a.ref.sport, a.ref.start)
                     if is_new or a.key in note.sent:  # no repeats after a restart; re-alert only if price improves
                         note.once(a.key, a.price, a.text())
-                for sp, st in sc.fetch_stats.items():
+                for sp, st in stats.items():
                     sp_refs = [r for r in refs if r.sport == sp]
                     ledger.add_league_stats(sp, st["credits"], st["games"], len(sp_refs),
                                             sum(cfg.exchange_book in r.book_ages for r in sp_refs),
@@ -335,6 +380,11 @@ def _run_alerts(cfg: Config) -> None:
                 log.info("no games within %sh - waiting", cfg.lookahead_hours)
             if time.time() - last_settle > 3 * 3600:
                 n = settle_alerts(ledger, sc.api, cfg.commission)
+                if bfp:
+                    try:
+                        n += settle_from_betfair(ledger, bfp.bf, cfg.commission)
+                    except Exception:
+                        log.exception("betfair settle")
                 if n:
                     log.info("settled %d alerts", n)
                 last_settle = time.time()
@@ -346,7 +396,8 @@ def _run_alerts(cfg: Config) -> None:
             now = time.gmtime()
             if now.tm_hour == cfg.daily_report_hour and last_report_day != now.tm_yday:
                 note.send(f"Daily report\n{report_text(cfg)}\n\n{league_text(cfg, top=6)}"
-                          f"\nOdds API credits left: {sc.api.remaining}")
+                          f"\nOdds API credits left: {sc.api.remaining}"
+                          + (f"\n{op.refresh_account() is not None and op.quota_text()}" if op else ""))
                 last_report_day = now.tm_yday
         except Exception:
             log.exception("loop error")
@@ -495,9 +546,37 @@ def cmd_report(cfg: Config) -> None:
     print(alerts_text(cfg, limit=30))
 
 
+def cmd_opscan(cfg: Config) -> None:
+    """One OddsPapi pass (Challenger/ITF tennis + cricket) priced against Betfair. Places nothing."""
+    from .alerts import exchange_alerts
+    from .bfprices import BetfairPrices
+    from .oddspapi import OddsPapi, consistent
+
+    if not cfg.oddspapi_key:
+        raise SystemExit("ODDSPAPI_KEY not set in .env")
+    op = OddsPapi(cfg.oddspapi_key, cfg.oddspapi_sports, cfg.lookahead_hours, cfg.oddspapi_tiers)
+    op.refresh_account()
+    print(op.quota_text())
+    refs = op.fetch_refs()
+    print(f"{len(refs)} matches with Pinnacle in the next {cfg.lookahead_hours:g}h")
+    bfp = BetfairPrices(_bf(cfg), cfg.exchange_book)
+    print(f"Betfair priced {bfp.attach(refs)} of {len(refs)}")
+    for r in sorted(refs, key=lambda r: r.start):
+        bf = {oc: p for bk, oc, p in r.softs if bk == cfg.exchange_book}
+        fair = " / ".join(f"{1 / r.probs[o]:.2f}" for o in ("home", "away"))
+        bft = " / ".join(f"{bf[o]:.2f}" if o in bf else "-" for o in ("home", "away"))
+        flag = "" if consistent(r) else "  <- MISMATCH, skipped"
+        print(f"{r.start:%H:%M} {r.sport.split('_op_')[-1][:14]:14} {r.home} v {r.away} | fair {fair} | Betfair {bft}{flag}")
+    al = exchange_alerts([r for r in refs if consistent(r)], cfg)
+    print(f"\n{len(al)} value alert(s) right now:")
+    for a in al:
+        print(" ", a.text().replace("\n", " | "))
+    print(f"\nRequests used this run: {op.requests}")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -506,7 +585,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan}[
         args.command
     ](cfg)
 

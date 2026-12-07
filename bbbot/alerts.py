@@ -126,6 +126,7 @@ def record_alert(ledger, a: BetAlert) -> bool:
         p=a.ref.probs[a.outcome],
         ev=a.ev,
         phase=a.phase,
+        bf_ref="/".join(map(str, a.ref.bf_sel[a.outcome])) if a.outcome in a.ref.bf_sel else None,
     )
     return True
 
@@ -175,7 +176,7 @@ def settle_alerts(ledger, api, commission: float) -> int:
     by_sport: dict[str, list] = {}
     for r in rows:
         sport = (r["event"] or "").split("|", 1)[0]
-        if sport:
+        if sport and "_op_" not in sport:  # OddsPapi games settle from Betfair (settle_from_betfair)
             by_sport.setdefault(sport, []).append(r)
     done = 0
     for sport, items in by_sport.items():
@@ -193,4 +194,31 @@ def settle_alerts(ledger, api, commission: float) -> int:
             profit = r["stake"] * (r["price"] - 1) * (1 - commission) if won else -r["stake"]
             ledger.settle(r["id"], "WINNER" if won else "LOSER", round(profit, 2))
             done += 1
+    return done
+
+
+def settle_from_betfair(ledger, bf, commission: float) -> int:
+    """Settle alerts that the Odds API can't score (OddsPapi tennis/cricket) from the Betfair market result."""
+    rows = [r for r in ledger.unsettled() if r["mode"] == "alert" and "_op_" in (r["event"] or "")]
+    done = 0
+    for r in rows:
+        ref = r["bf_ref"] if "bf_ref" in r.keys() else None
+        if not ref or "/" not in ref:
+            continue
+        mid, sid = ref.split("/", 1)
+        try:
+            res = bf.runner_result(mid, int(sid))
+        except Exception as e:
+            log.warning("betfair result %s: %s", ref, e)
+            continue
+        if res == "WINNER":
+            profit = r["stake"] * (r["price"] - 1) * (1 - commission)
+        elif res == "LOSER":
+            profit = -r["stake"]
+        elif res == "REMOVED":
+            profit = 0.0
+        else:
+            continue
+        ledger.settle(r["id"], res, round(profit, 2))
+        done += 1
     return done
