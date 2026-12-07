@@ -1,4 +1,4 @@
-"""Second price source: OddsPapi (Pinnacle) for the tennis and cricket The Odds API doesn't cover.
+"""Second price source: OddsPapi (Pinnacle) - lower-league football, Challenger/ITF tennis, more of everything.
 
 The Odds API only has Grand Slams and ATP/WTA 1000/500 tennis. OddsPapi carries Pinnacle on
 Challenger, ITF and WTA 125 matches and on far more cricket. We take Pinnacle's match-winner price
@@ -24,11 +24,32 @@ from .scanner import Ref
 log = logging.getLogger(__name__)
 
 BASE = "https://api.oddspapi.io/v4"
-# match-winner market id per sport: outcome id N = participant 1, N+1 = participant 2
-WINNER_MARKETS = {"tennis": "121", "cricket": "271"}
-DEFAULT_SPORT_IDS = {"tennis": 12}
+# OddsPapi sport name -> (sportId, our sport prefix used by the Betfair matcher)
+SPORTS = {
+    "soccer": (10, "soccer"),
+    "basketball": (11, "basketball"),
+    "tennis": (12, "tennis"),
+    "american football": (14, "americanfootball"),
+    "ice hockey": (15, "icehockey"),
+    "handball": (22, "handball"),
+    "cricket": (27, "cricket"),
+}
+ALIASES = {"football": "soccer", "icehockey": "ice hockey", "ice_hockey": "ice hockey", "nhl": "ice hockey",
+           "americanfootball": "american football", "american_football": "american football", "nfl": "american football"}
+# preferred match-winner market id per prefix (falls back to Pinnacle's full-match moneyline)
+WINNER_MARKETS = {"tennis": "121", "cricket": "271", "soccer": "101", "basketball": "111", "icehockey": "151"}
 TENNIS_TIERS = ("Challenger", "WTA 125K", "ITF Men", "ITF Women", "ATP", "WTA")
-SKIP_WORDS = ("utr", "simulated", "srl", "esoccer", "virtual", "doubles")
+SKIP_WORDS = ("utr", "simulated", "srl", "esoccer", "ebasketball", "virtual", "doubles", "cyber")
+
+
+def canon(name: str) -> str:
+    n = name.strip().lower()
+    return ALIASES.get(n, n)
+
+
+def prefix_of(name: str) -> str:
+    n = canon(name)
+    return SPORTS[n][1] if n in SPORTS else re.sub(r"[^a-z]", "", n)
 
 
 def is_op(sport_key: str) -> bool:
@@ -61,76 +82,143 @@ def _as_list(x) -> list:
     return []
 
 
+def _pl(oc: dict) -> dict:
+    return (oc.get("players") or {}).get("0") or {}
+
+
+def _num(x: str) -> float | None:
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _full_match(markets: dict, kind: str) -> list[tuple[str, dict]]:
+    """Pinnacle full-match markets of one kind (moneyline / totals / spreads)."""
+    out = []
+    for k, m in markets.items():
+        bid = str(m.get("bookmakerMarketId", ""))
+        if "/0/" in bid and bid.rsplit("/", 1)[-1] == kind and m.get("marketActive", True) is not False:
+            out.append((k, m))
+    return out
+
+
+def _sorted_outcomes(m: dict) -> list[tuple[str, dict]]:
+    return sorted((m.get("outcomes") or {}).items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0)
+
+
 def winner_prices(bookmaker_odds: dict, sport: str, book: str = "pinnacle") -> tuple[dict, float] | None:
-    """({'home': price, 'away': price}, seconds since last change) from one fixture's bookmakerOdds."""
+    """({'home': p, ['draw': p,] 'away': p}, seconds since last change). Outcome ids run in participant
+    order (lowest = participant 1 = home). Football is 3-way, everything else 2-way."""
+    prefix = prefix_of(sport)
     markets = (bookmaker_odds or {}).get(book, {}).get("markets", {}) or {}
-    mid = WINNER_MARKETS.get(sport)
+    n_way = 3 if prefix == "soccer" else 2
+    mid = WINNER_MARKETS.get(prefix)
     mk = markets.get(mid) if mid else None
-    if mk is None:  # fallback: Pinnacle's full-match moneyline
-        for k, m in markets.items():
-            bid = str(m.get("bookmakerMarketId", ""))
-            if bid.startswith("line/") and bid.endswith("/0/moneyline") and len(m.get("outcomes", {})) == 2:
-                mid, mk = k, m
-                break
-    if not mk or mk.get("marketActive") is False:
+    if mk is None or len(mk.get("outcomes", {})) != n_way or mk.get("marketActive") is False:
+        mk = next((m for _, m in _full_match(markets, "moneyline") if len(m.get("outcomes", {})) == n_way), None)
+    if not mk:
         return None
-    outs = mk.get("outcomes", {}) or {}
-    if len(outs) != 2:
-        return None
+    sides = ("home", "draw", "away") if n_way == 3 else ("home", "away")
     prices, changed = {}, []
-    for side, oid in zip(("home", "away"), sorted(outs, key=lambda x: int(x) if str(x).isdigit() else 0)):
-        pl = (outs[oid].get("players") or {}).get("0") or {}
+    for side, (_oid, oc) in zip(sides, _sorted_outcomes(mk)):
+        pl = _pl(oc)
         if not pl.get("active", True):
             return None
-        try:
-            prices[side] = float(pl["price"])
-        except (KeyError, TypeError, ValueError):
+        p = _num(pl.get("price"))
+        if not p or p <= 1.0:
             return None
-        ts = pl.get("changedAt")
-        if ts:
+        prices[side] = p
+        if pl.get("changedAt"):
             try:
-                changed.append(parse_iso(ts))
+                changed.append(parse_iso(pl["changedAt"]))
             except Exception:
                 pass
-    if any(p <= 1.0 for p in prices.values()):
+    if len(prices) != n_way:
         return None
     age = (datetime.now(timezone.utc) - max(changed)).total_seconds() if changed else 0.0
     return prices, age
 
 
-def build_ref(fx: dict, bookmaker_odds: dict, sport: str, league: str) -> Ref | None:
-    got = winner_prices(bookmaker_odds, sport)
-    if not got:
-        return None
-    prices, _changed_age = got
-    home, away = player_name(fx.get("participant1Name")), player_name(fx.get("participant2Name"))
-    if not home or not away or "/" in home or "/" in away:  # doubles: Betfair naming too messy
-        return None
-    try:
-        start = parse_iso(fx["startTime"])
-    except Exception:
-        return None
-    odds = [prices["home"], prices["away"]]
-    probs = power(odds)
+def line_markets(bookmaker_odds: dict, kind: str, book: str = "pinnacle") -> dict[float, dict[str, float]]:
+    """Football totals / Asian handicap: {line: {outcome: price}}. bookmakerOutcomeId looks like
+    '2.5/over' or '-0.5/home' (the number is the HOME handicap for spreads). x.5 lines only (no pushes)."""
+    markets = (bookmaker_odds or {}).get(book, {}).get("markets", {}) or {}
+    out: dict[float, dict[str, float]] = {}
+    for _k, m in _full_match(markets, kind):
+        prices, line = {}, None
+        for _oid, oc in _sorted_outcomes(m):
+            pl = _pl(oc)
+            if not pl.get("active", True):
+                prices = {}
+                break
+            parts = str(pl.get("bookmakerOutcomeId", "")).split("/")
+            if len(parts) != 2:
+                continue
+            ln, side = _num(parts[0]), parts[1].lower()
+            p = _num(pl.get("price"))
+            if ln is None or not p or p <= 1.0:
+                continue
+            want = ("over", "under") if kind == "totals" else ("home", "away")
+            if side in want:
+                prices[side], line = p, ln
+        if line is None or len(prices) != 2:
+            continue
+        if abs((abs(line) * 2) % 2 - 1) > 1e-9:  # keep x.5 only
+            continue
+        out[line] = prices
+    return out
+
+
+def _ref(fx: dict, prefix: str, league: str, prices: dict, market: str = "h2h", line: float | None = None) -> Ref:
+    outs = list(prices)
+    odds = [prices[o] for o in outs]
     return Ref(
         event_id=f"op-{fx['fixtureId']}",
-        sport=f"{sport}_op_{league}",
-        home=home,
-        away=away,
-        start=start,
-        probs={"home": probs[0], "away": probs[1]},
+        sport=f"{prefix}_op_{league}",
+        home=player_name(fx.get("participant1Name")),
+        away=player_name(fx.get("participant2Name")),
+        start=parse_iso(fx["startTime"]),
+        probs=dict(zip(outs, power(odds))),
         ref_odds=dict(prices),
-        # Pinnacle's price was current when we fetched it (changedAt is only the last *move*)
+        # Pinnacle's price was current when fetched (changedAt is only the last *move*)
         age_s=0.0,
         margin=margin(odds),
         titles={"pinnacle": "Pinnacle"},
+        market=market,
+        line=line,
     )
 
 
+def build_refs(fx: dict, bookmaker_odds: dict, sport: str, league: str) -> list[Ref]:
+    """Match winner for every sport; football also over/under + Asian handicap."""
+    home, away = player_name(fx.get("participant1Name")), player_name(fx.get("participant2Name"))
+    if not home or not away or "/" in home or "/" in away:  # doubles: Betfair naming too messy
+        return []
+    try:
+        parse_iso(fx["startTime"])
+    except Exception:
+        return []
+    prefix = prefix_of(sport)
+    refs = []
+    got = winner_prices(bookmaker_odds, sport)
+    if got:
+        refs.append(_ref(fx, prefix, league, got[0]))
+    if prefix == "soccer":
+        for kind in ("totals", "spreads"):
+            for line, prices in line_markets(bookmaker_odds, kind).items():
+                refs.append(_ref(fx, prefix, league, prices, kind, line))
+    return refs
+
+
+def build_ref(fx: dict, bookmaker_odds: dict, sport: str, league: str) -> Ref | None:
+    return next((r for r in build_refs(fx, bookmaker_odds, sport, league) if r.market == "h2h"), None)
+
+
 def consistent(ref: Ref, max_gap: float = 0.15) -> bool:
-    """Betfair and Pinnacle should roughly agree. A big gap means a wrong match or swapped players."""
+    """Betfair and Pinnacle should roughly agree. A big gap means a wrong match or swapped teams."""
     bf = {oc: p for bk, oc, p in ref.softs if bk.startswith("betfair")}
-    if len(bf) != 2:
+    if len(bf) != len(ref.probs) or len(bf) < 2:
         return True
     tot = sum(1 / p for p in bf.values())
     return all(abs(ref.probs[oc] - (1 / bf[oc]) / tot) <= max_gap for oc in bf)
@@ -140,7 +228,7 @@ class OddsPapi:
     def __init__(self, key: str, sports: list[str], lookahead_hours: float = 4, tiers=TENNIS_TIERS,
                  poll_seconds: float = 300, daily_budget: int = 0):
         self.key = key
-        self.sports = [s.strip().lower() for s in sports if s.strip()]
+        self.sports = [canon(s) for s in sports if s.strip()]
         self.lookahead_h = lookahead_hours
         self.tiers = {t.lower() for t in tiers}
         self.poll_seconds = poll_seconds
@@ -209,19 +297,17 @@ class OddsPapi:
 
     # --- data ---
     def sport_id(self, sport: str) -> int | None:
-        if sport in self._sport_ids:
-            return self._sport_ids[sport]
-        if not self._sport_ids:
+        if sport in SPORTS:
+            return SPORTS[sport][0]
+        if sport not in self._sport_ids:
             try:
-                for s in _as_list(self._get("/sports")):
-                    name = str(s.get("sportName") or s.get("name") or s.get("slug") or "").lower()
-                    sid = s.get("sportId") or s.get("id")
-                    for want in self.sports:
-                        if want in name and want not in self._sport_ids and sid is not None:
-                            self._sport_ids[want] = int(sid)
+                for sp in _as_list(self._get("/sports")):
+                    name = str(sp.get("sportName") or sp.get("name") or "").lower()
+                    if name == sport:
+                        self._sport_ids[sport] = int(sp.get("sportId") or sp.get("id"))
             except Exception as e:
                 log.warning("oddspapi sports: %s", e)
-        return self._sport_ids.get(sport) or DEFAULT_SPORT_IDS.get(sport)
+        return self._sport_ids.get(sport)
 
     def wanted(self, sport: str, fx: dict) -> bool:
         cat = str(fx.get("categoryName") or "")
@@ -230,7 +316,7 @@ class OddsPapi:
             return False
         if sport == "tennis":
             return cat.lower() in self.tiers
-        return True
+        return "women" not in low or sport != "basketball"  # Pinnacle skips most women's basketball
 
     def fixtures(self, sport: str) -> list[dict]:
         """Upcoming fixtures with odds, cached 30 min."""
@@ -309,23 +395,33 @@ class OddsPapi:
                 continue
             odds = self._odds_for([f.get("tournamentId") for f in soon])
             n_before = len(refs)
+            missing_1x2 = 0
+            games: dict[str, set] = {}
             for f in soon:
                 bo = odds.get(str(f["fixtureId"]))
                 if not bo:
                     continue
-                league = slug(f.get("categoryName") or "") if sport == "tennis" else slug(
-                    f.get("tournamentName") or f.get("categoryName") or "")
-                r = build_ref(f, bo, sport, league)
-                if r:
-                    refs.append(r)
-            for r in refs[n_before:]:
-                st = self.stats.setdefault(r.sport, {"credits": 0, "games": 0})
-                st["games"] += 1
-            # charge the requests to the first league of the sport so the scoreboard sums right
+                cat = f.get("categoryName") or ""
+                league = slug(cat) if sport == "tennis" else slug(f"{cat} {f.get('tournamentName') or ''}")
+                got = build_refs(f, bo, sport, league)
+                if (sport == "soccer" and not any(r.market == "h2h" for r in got) and missing_1x2 < 10
+                        and parse_iso(f["startTime"]) <= now + timedelta(hours=2)):
+                    # the bulk call can leave out 1X2 - fetch the single match (capped per scan)
+                    missing_1x2 += 1
+                    try:
+                        one = self._get("/odds", fixtureId=f["fixtureId"], bookmakers="pinnacle")
+                        got = build_refs(f, one.get("bookmakerOdds") or {}, sport, league) or got
+                    except Exception as e:
+                        log.warning("oddspapi odds %s: %s", f["fixtureId"], e)
+                refs += got
+                for r in got:
+                    games.setdefault(r.sport, set()).add(r.event_id)
+            for sp_key, ids_ in games.items():
+                self.stats[sp_key] = {"credits": 0, "games": len(ids_)}
+            # charge the requests to the busiest league of the sport so the scoreboard sums right
             used = self.requests - before
-            first = next((r.sport for r in refs[n_before:]), None)
-            if first:
-                self.stats[first]["credits"] += used
-            log.info("OddsPapi %s: %d upcoming, %d with Pinnacle, %d requests", sport, len(soon),
-                     len(refs) - n_before, used)
+            if games:
+                self.stats[max(games, key=lambda k: len(games[k]))]["credits"] += used
+            log.info("OddsPapi %s: %d upcoming, %d with Pinnacle (%d markets), %d requests", sport, len(soon),
+                     len({r.event_id for r in refs[n_before:]}), len(refs) - n_before, used)
         return refs

@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from bbbot.alerts import settle_from_betfair
 from bbbot.ledger import Ledger
-from bbbot.oddspapi import build_ref, consistent, is_op, player_name, winner_prices
+from bbbot.oddspapi import build_ref, build_refs, consistent, is_op, player_name, prefix_of, winner_prices
 
 
 def _bo(p1, p2, mid="121", active=True):
@@ -81,3 +81,39 @@ def test_settle_from_betfair(tmp_path):
     rows = {r["market_id"]: r for r in led.db.execute("SELECT * FROM bets")}
     assert rows["op-1"]["result"] == "WINNER" and abs(rows["op-1"]["profit"] - 9.8) < 1e-9
     assert rows["abc"]["result"] is None
+
+
+def _soccer_bo():
+    def pl(price, boid):
+        return {"players": {"0": {"active": True, "price": price, "bookmakerOutcomeId": boid}}}
+
+    return {"pinnacle": {"markets": {
+        "101": {"bookmakerMarketId": "line/29/1/0/moneyline",
+                "outcomes": {"101": pl(2.46, "home"), "102": pl(2.93, "draw"), "103": pl(2.8, "away")}},
+        "1010": {"bookmakerMarketId": "41504550/1/0/totals",
+                 "outcomes": {"1010": pl(2.1, "2.5/over"), "1011": pl(1.662, "2.5/under")}},
+        "10166": {"bookmakerMarketId": "41504550/2/0/totals",  # quarter line - skipped
+                  "outcomes": {"10166": pl(1.409, "1.75/over"), "10167": pl(2.64, "1.75/under")}},
+        "1068": {"bookmakerMarketId": "1504550/3/0/spreads",
+                 "outcomes": {"1068": pl(2.41, "-0.5/home"), "1069": pl(1.487, "-0.5/away")}},
+        "1070": {"bookmakerMarketId": "1504550/4/1/spreads",  # first half - skipped
+                 "outcomes": {"1070": pl(2.0, "-0.5/home"), "1071": pl(1.8, "-0.5/away")}},
+    }}}
+
+
+def test_soccer_refs():
+    fx = _fx(participant1Name="GFK Tikvesh 1930", participant2Name="FK Sileks Kratovo", categoryName="North Macedonia",
+             tournamentName="1. MFL")
+    refs = {(r.market, r.line): r for r in build_refs(fx, _soccer_bo(), "soccer", "north_macedonia_1_mfl")}
+    assert set(refs) == {("h2h", None), ("totals", 2.5), ("spreads", -0.5)}
+    h2h = refs[("h2h", None)]
+    assert set(h2h.probs) == {"home", "draw", "away"} and h2h.sport == "soccer_op_north_macedonia_1_mfl"
+    assert refs[("totals", 2.5)].ref_odds == {"over": 2.1, "under": 1.662}
+    sp = refs[("spreads", -0.5)]
+    assert sp.ref_odds == {"home": 2.41, "away": 1.487} and sp.key == "op-id123|spreads|-0.5"
+    assert sp.selection("home") == "GFK Tikvesh 1930 -0.5"
+
+
+def test_sport_names():
+    assert prefix_of("ice hockey") == "icehockey" and prefix_of("nfl") == "americanfootball"
+    assert prefix_of("soccer") == "soccer"

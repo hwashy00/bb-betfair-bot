@@ -334,15 +334,13 @@ def _run_alerts(cfg: Config) -> None:
                         log.exception("betfair pricing failed")
                 if op_refs:
                     # same Betfair market already covered by the Odds API (e.g. big ATP events): keep that one
-                    taken = {mid for r in refs for mid, _ in r.bf_sel.values()}
-                    keep = []
+                    taken = {(mid, r.market, r.line) for r in refs for mid, _ in r.bf_sel.values()}
+                    bad = {r.event_id for r in op_refs if r.market == "h2h" and not consistent(r)}
                     for r in op_refs:
-                        if any(mid in taken for mid, _ in r.bf_sel.values()):
-                            continue
-                        if not consistent(r):
+                        if r.event_id in bad and r.market == "h2h":
                             log.warning("OddsPapi/Betfair disagree, skipping %s v %s", r.home, r.away)
-                            continue
-                        keep.append(r)
+                    keep = [r for r in op_refs if r.event_id not in bad
+                            and not any((mid, r.market, r.line) in taken for mid, _ in r.bf_sel.values())]
                     log.info("OddsPapi: %d markets, %d on Betfair, %d used", len(op_refs),
                              sum(bool(r.bf_sel) for r in op_refs), len(keep))
                     refs = refs + keep
@@ -559,13 +557,21 @@ def cmd_opscan(cfg: Config) -> None:
     print(f"{len(refs)} matches with Pinnacle in the next {cfg.lookahead_hours:g}h")
     bfp = BetfairPrices(_bf(cfg), cfg.exchange_book)
     print(f"Betfair priced {bfp.attach(refs)} of {len(refs)}")
-    for r in sorted(refs, key=lambda r: r.start):
+    for r in sorted((r for r in refs if r.market == "h2h"), key=lambda r: r.start)[:40]:
         bf = {oc: p for bk, oc, p in r.softs if bk == cfg.exchange_book}
-        fair = " / ".join(f"{1 / r.probs[o]:.2f}" for o in ("home", "away"))
-        bft = " / ".join(f"{bf[o]:.2f}" if o in bf else "-" for o in ("home", "away"))
+        fair = " / ".join(f"{1 / r.probs[o]:.2f}" for o in r.probs)
+        bft = " / ".join(f"{bf[o]:.2f}" if o in bf else "-" for o in r.probs)
         flag = "" if consistent(r) else "  <- MISMATCH, skipped"
         print(f"{r.start:%H:%M} {r.sport.split('_op_')[-1][:14]:14} {r.home} v {r.away} | fair {fair} | Betfair {bft}{flag}")
-    al = exchange_alerts([r for r in refs if consistent(r)], cfg)
+    by = {}
+    for r in refs:
+        k = (r.sport.split("_op_")[0], r.market)
+        c = by.setdefault(k, [0, 0])
+        c[0] += 1
+        c[1] += bool(r.bf_sel)
+    print("\nMarkets (Pinnacle / on Betfair):", ", ".join(f"{a} {m} {x}/{y}" for (a, m), (x, y) in sorted(by.items())))
+    bad = {r.event_id for r in refs if r.market == "h2h" and not consistent(r)}
+    al = exchange_alerts([r for r in refs if r.event_id not in bad], cfg)
     print(f"\n{len(al)} value alert(s) right now:")
     for a in al:
         print(" ", a.text().replace("\n", " | "))

@@ -267,7 +267,10 @@ class Scanner:
     # ---- which sports to watch ----
     def sport_list(self) -> list[str]:
         """SPORT_KEYS=all -> every in-season head-to-head sport the Odds API lists (free call, cached 6h)."""
-        if [k.lower() for k in self.cfg.sport_keys] != ["all"]:
+        keys = [k.lower() for k in self.cfg.sport_keys]
+        if keys in (["none"], ["off"], []):  # The Odds API switched off (OddsPapi only)
+            return []
+        if keys != ["all"]:
             return self.cfg.sport_keys
         if time.time() - self._sports_at > 6 * 3600 or not self._all:
             try:
