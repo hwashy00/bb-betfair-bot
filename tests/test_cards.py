@@ -36,6 +36,7 @@ def test_cardx_build_and_lookup():
           "prize": "£12,000",
           "runners": [{"horse_id": "a", "trainer_id": "t1", "trainer_location": "Lambourn, Berks",
                        "wind_surgery": "y", "wind_surgery_run": "2", "prev_trainers": [{"t": 1}],
+                       "medical": [{"date": "2025-01-01", "type": "Wind Surgery"}],
                        "odds": [{"decimal": "9", "updated": "2025-06-10 18:31:04"},
                                 {"decimal": "10", "updated": "2025-06-10 18:30:00"}]}]}
     h.db.execute("INSERT INTO cards VALUES ('r1','2025-06-10',?)", (zlib.compress(json.dumps(rc).encode()),))

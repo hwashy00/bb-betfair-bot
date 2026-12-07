@@ -57,6 +57,17 @@ def geocode(db, names: dict[str, str], session=None) -> dict:
     return {k: v for k, v in have.items() if v[0] is not None}
 
 
+def _txt(v) -> str:
+    """Racecard fields can be text, lists or dicts - flatten to short text for storage."""
+    if v is None:
+        return ""
+    if isinstance(v, list):
+        return "; ".join(_txt(x) for x in v if x)
+    if isinstance(v, dict):
+        return ", ".join(f"{k}: {x}" for k, x in v.items() if x)
+    return str(v)
+
+
 def _town(loc: str) -> str:
     return re.split(r"[,/(]", loc or "")[0].strip()
 
@@ -94,12 +105,12 @@ def build(hist, do_geo: bool = True) -> str:
                            "1-4 hours" if mins <= 240 else "4+ hours / earlier"] += 1
                 except (TypeError, ValueError):
                     pass
-            loc = _town(rn.get("trainer_location") or "")
+            loc = _town(_txt(rn.get("trainer_location")))
             if loc:
                 towns[loc] = cc
-            rows.append((rid, rn.get("horse_id"), best, len(prices), mins, rn.get("wind_surgery") or "",
-                         str(rn.get("wind_surgery_run") or ""), int(bool(rn.get("prev_trainers"))), None,
-                         yard_count.get(rn.get("trainer_id"), 0), prize, (rn.get("medical") or "")[:200],
+            rows.append((rid, rn.get("horse_id"), best, len(prices), mins, _txt(rn.get("wind_surgery")),
+                         _txt(rn.get("wind_surgery_run")), int(bool(rn.get("prev_trainers"))), None,
+                         yard_count.get(rn.get("trainer_id"), 0), prize, _txt(rn.get("medical"))[:200],
                          loc, course))
     geo = geocode(db, {**towns, **courses}) if do_geo else {}
     out_rows = []
