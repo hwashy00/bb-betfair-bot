@@ -54,6 +54,8 @@ class Ledger:
         ccols = {r[1] for r in self.db.execute("PRAGMA table_info(closing)")}
         if "start" not in ccols:  # kick-off time, so a price last seen hours before KO isn't called a close
             self.db.execute("ALTER TABLE closing ADD COLUMN start TEXT")
+            # one-off clean-up: OddsPapi handicap closes from before the main-line fix were stale prices
+            self.db.execute("DELETE FROM closing WHERE event_id LIKE 'op-%|spreads|%'")
             self.db.commit()
         if "bf_ref" not in cols:  # 'market_id/selection_id' on Betfair, to settle without the Odds API
             self.db.execute("ALTER TABLE bets ADD COLUMN bf_ref TEXT")
