@@ -14,7 +14,41 @@ CORE = "CORE: on win mark, poor lately, conditions ok"
 def _ensure(db) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS corepicks (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT,"
                " race TEXT, band TEXT, PRIMARY KEY (day, horse_id))")
+    db.execute("CREATE TABLE IF NOT EXISTS corepx (day TEXT, horse_id TEXT, at TEXT, bookie REAL, betfair REAL,"
+               " PRIMARY KEY (day, horse_id, at))")
     db.commit()
+
+
+def snapshot(hist, api, bf=None, label: str = "morning") -> int:
+    """Record the best bookie price (racecard odds) and Betfair back price NOW for today's core picks."""
+    from .tissue import _match, _name, betfair_win_books
+    _ensure(hist.db)
+    day = date.today().isoformat()
+    picks = {hid for (hid,) in hist.db.execute("SELECT horse_id FROM corepicks WHERE day=?", (day,))}
+    if not picks:
+        return 0
+    books = []
+    if bf is not None:
+        try:
+            books = betfair_win_books(bf, ["GB", "IE"])
+        except Exception:  # noqa: BLE001 - Betfair optional
+            books = []
+    n = 0
+    for rc in api.racecards():
+        b = _match(books, rc) if books else None
+        for rn in rc.get("runners") or []:
+            hid = rn.get("horse_id")
+            if hid not in picks:
+                continue
+            best = max((x for x in (_f(o.get("decimal")) for o in rn.get("odds") or []) if x and x > 1), default=None)
+            bfp = None
+            if b:
+                pr = b["runners"].get(_name(rn.get("horse")))
+                bfp = pr[0] if pr else None
+            hist.db.execute("INSERT OR REPLACE INTO corepx VALUES (?,?,?,?,?)", (day, hid, label, best, bfp))
+            n += 1
+    hist.db.commit()
+    return n
 
 
 def todays(hist, api) -> list[dict]:
@@ -74,14 +108,28 @@ def report(hist) -> str:
             res[(rc.get("race_id"), rn.get("horse_id"))] = (_f(rn.get("bsp")),
                                                            str(rn.get("position") or "").strip() == "1")
     rows = []
-    for rid, hid, band in hist.db.execute("SELECT race_id, horse_id, band FROM corepicks"):
+    for day, rid, hid, band in hist.db.execute("SELECT day, race_id, horse_id, band FROM corepicks"):
         bsp, won = res.get((rid, hid), (None, False))
         if bsp:
-            rows.append({"bsp": bsp, "won": won, "band": band})
+            rows.append({"bsp": bsp, "won": won, "band": band, "day": day, "hid": hid})
     if not rows:
         return "🎯 Core forward test: nothing settled yet"
+    px = {(d, h): (bk, bfp) for d, h, bk, bfp in hist.db.execute(
+        "SELECT day, horse_id, bookie, betfair FROM corepx WHERE at='morning'")}
     s = stats(rows)
     out = [f"🎯 Core forward test: {s['n']} settled · {s['w']} won · A/E {s['ae']:.2f} · BSP ROI {s['roi']:+.1%}"]
+    mrows = []
+    for r in rows:
+        bk, bfp = px.get((r["day"], r["hid"]), (None, None))
+        if bk:
+            mrows.append((r, bk, bfp))
+    if mrows:
+        shorter = sum(1 for r, bk, _ in mrows if r["bsp"] < bk)
+        ratio = sum(r["bsp"] / bk for r, bk, _ in mrows) / len(mrows)
+        roi_bk = sum((bk - 1) if r["won"] else -1 for r, bk, _ in mrows) / len(mrows)
+        roi_bsp = sum((r["bsp"] - 1) * 0.98 if r["won"] else -1 for r, _bk, _ in mrows) / len(mrows)
+        out.append(f"  10am best bookie vs BSP ({len(mrows)}): BSP shorter for {shorter} · avg BSP/morning {ratio:.2f}"
+                   f" · ROI at 10am bookie {roi_bk:+.1%} vs at BSP {roi_bsp:+.1%}")
     for band in ("Class 4", "Ireland", "Class 1-3", "Class 5-7"):
         g = [r for r in rows if r["band"] == band]
         if g:

@@ -13,6 +13,7 @@ rsync -a --delete \
 chown -R bbbot:bbbot /opt/bbbot
 # nightly racing job: fresh results, rebuild index, today's core-angle horses (06:05 UTC)
 echo '5 6 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot nightly >> /tmp/nightly.log 2>&1' > /etc/cron.d/bbbot-nightly
+echo '5 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot morning >> /tmp/morning.log 2>&1' >> /etc/cron.d/bbbot-nightly
 systemctl restart bbbot
 sleep 5
 systemctl is-active bbbot && journalctl -u bbbot -n 8 --no-pager
