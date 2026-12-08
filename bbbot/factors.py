@@ -128,6 +128,10 @@ def build_index(hist) -> dict:
     hist_n = n
     # Read careers by rowid and pick the column that actually holds the races (compressed bytes or JSON
     # text), so an older table with a different column order still works.
+    from .oldraces import races as old_races
+    for rc in old_races(hist):
+        _add_race(db, rc, 0)
+        n += 1
     kinds: dict = {}
     try:
         cols = [r[1] for r in db.execute("PRAGMA table_info(careers)")]
@@ -627,22 +631,26 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
 
 
 RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,
-       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, r.claim, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
+       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, r.claim, r.sp, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
        ra.in_hist, x.brank, ra.rtype,
        (SELECT w.easy FROM runs w WHERE w.race_id = r.race_id AND w.pos = 1 LIMIT 1) AS easy_winner
 FROM runs r JOIN races2 ra USING(race_id) LEFT JOIN rx x ON x.race_id = r.race_id AND x.horse_id = r.horse_id
 WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"""
 COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bsp", "wt", "age", "style", "err",
-        "trav", "trainer_id", "jockey_id", "headgear", "claim", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
+        "trav", "trainer_id", "jockey_id", "headgear", "claim", "sp", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
         "brank", "rtype", "easy_winner"]
 
 
 def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None,
-                codes: str = "HCB", with_row: bool = False):
+                codes: str = "HCB", with_row: bool = False, era: tuple | None = None):
     """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
     db = hist.db
     read = hist.db.cursor()
     prev: list[dict] = []
+    over = {}
+    if era:  # old seasons: no BSP, so use SP with the bookies' margin removed race by race ("fair SP")
+        over = dict(db.execute("SELECT r.race_id, SUM(1.0/r.sp) FROM runs r JOIN races2 ra USING(race_id)"
+                               " WHERE r.sp > 1 AND ra.date BETWEEN ? AND ? GROUP BY r.race_id", era))
     cur_h = None
     for row in read.execute(RUN_SQL):
         r = dict(zip(COLS, row))
@@ -653,7 +661,11 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
         if r["brank"] and fld >= 4 and r["bsp"]:
             fin = r["pos"] if r["pos"] else fld
             r["pve"] = (r["brank"] - fin) / fld
-        if since:
+        if era:
+            want = era[0] <= r["date"] <= era[1] and bool(r["sp"]) and r["race_id"] in over
+            if want:
+                r = dict(r, bsp=r["sp"] * over[r["race_id"]])  # fair price: probabilities sum to 1
+        elif since:
             want = r["in_hist"] or r["date"] >= since
         else:
             want = (not r["in_hist"] and r["date"] >= older) if older else r["in_hist"]
@@ -674,14 +686,14 @@ def _lay_roi(rows, commission: float = 0.02, cap: float = 50.0) -> float:
 
 
 def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "HCB",
-                only_class: str | None = None) -> str:
+                only_class: str | None = None, era: tuple | None = None) -> str:
     """older='2023-07-01': test on the seasons BEFORE the last 12 months instead (an independent check).
     Those races only include horses still racing last year (survivors), so every A/E there is shown
     RELATIVE to the baseline A/E of all runners in that period."""
     groups: dict[tuple, list] = defaultdict(list)
     dates = []
     allrows = []
-    for f, bsp, won, day, c, _rid, r in target_rows(hist, older=older, codes=codes, with_row=True):
+    for f, bsp, won, day, c, _rid, r in target_rows(hist, older=older, codes=codes, with_row=True, era=era):
         if only_class and (not r["hcap"] or _class_band(r["cls"]) != only_class):
             continue
         allrows.append({"bsp": bsp, "won": won})
@@ -698,6 +710,8 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
     out = [f"HARRY FACTORS vs BSP · {only_class + ' handicaps · ' if only_class else ''}"
            f"{'FLAT/AW' if codes == 'F' else 'NH'} runs {min(dates)} → {max(dates)} · split at {mid}",
            "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2"]
+    if era:
+        out.append(f"OLD SEASONS {era[0][:4]}-{era[1][:4]} vs FAIR SP (SP with the margin removed) - no BSP before 2024")
     if older:
         out.append(f"OLDER SEASONS CHECK · baseline A/E of all runners {base:.2f} (survivor bias) - "
                    "figures below are divided by it")

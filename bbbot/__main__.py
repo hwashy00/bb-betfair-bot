@@ -966,6 +966,20 @@ def cmd_oldprobe(cfg: Config) -> None:
               rn[0].get("bsp") if rn else None, rn[0].get("sp_dec") if rn else None)
 
 
+def cmd_olddl(cfg: Config) -> None:
+    """Every UK/IRE race 2016-2023 via trainer results (Racing API Pro). Resumable; run overnight."""
+    from . import oldraces
+    from .history import History
+    from .pace import RacingApi
+
+    base = Path(cfg.db_path).resolve().parent
+    h = History(str(base / "history.sqlite"))
+    t = time.time()
+    n = oldraces.download(h, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"))
+    print(f"stored {n} new old races in {time.time() - t:.0f}s;",
+          h.db.execute("SELECT COUNT(*) FROM oldraces").fetchone()[0], "in total")
+
+
 def cmd_card(cfg: Config) -> None:
     """Today's NH races priced: our odds vs Betfair."""
     from .history import History
@@ -998,9 +1012,10 @@ def cmd_histreport(cfg: Config) -> None:
         from .factors import factor_test
 
         cls = next((f"Class {a.split('=')[1]}" for a in sys.argv if a.startswith("--class=")), None)
+        era = ("2016-01-01", "2023-12-31") if "--old" in sys.argv else None
         text = factor_test(h, older="2023-07-01" if "--older" in sys.argv else None,
                            codes="F" if "--flat" in sys.argv else "HCB", only_class=cls,
-                           min_n=60 if cls else 150)
+                           min_n=60 if cls else 150, era=era)
     elif "--tissue" in sys.argv:
         from .tissue import fit
 
@@ -1048,6 +1063,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--factors", action="store_true", help="histreport: Harry's rules vs BSP (run factorindex first)")
     ap.add_argument("--class", dest="class_", default=None, help="with --factors: only this class of handicap, e.g. 3")
     ap.add_argument("--flat", action="store_true", help="with --factors: Flat/AW instead of jumps")
+    ap.add_argument("--old", action="store_true", help="with --factors: 2016-2023 vs fair SP")
     ap.add_argument("--older", action="store_true", help="with --factors: test on seasons before the last 12 months")
     ap.add_argument("--tissue", action="store_true", help="histreport: fit + check own-odds weights (tissue.json)")
     ap.add_argument("--model", action="store_true", help="histreport: market + factors own prices, walk-forward")
@@ -1063,7 +1079,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1072,7 +1088,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl}[
         args.command
     ](cfg)
 
