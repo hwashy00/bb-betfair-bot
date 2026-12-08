@@ -689,18 +689,41 @@ def _lay_roi(rows, commission: float = 0.02, cap: float = 50.0) -> float:
     return pl / risk if risk else 0.0
 
 
+def _acc_add(a: list, bsp: float, won: bool, commission: float = 0.02, cap: float = 50.0) -> None:
+    """Running totals (no per-runner lists - the 2016-23 seasons don't fit in 1GB otherwise):
+    n, wins, expected, variance, capped n, capped back P/L, lay P/L, lay risk."""
+    p = 1 / bsp
+    a[0] += 1
+    a[1] += won
+    a[2] += p
+    a[3] += p * (1 - p)
+    if bsp <= cap:
+        a[4] += 1
+        a[5] += (bsp - 1) * (1 - commission) if won else -1.0
+        a[6] += -(bsp - 1) if won else (1 - commission)
+        a[7] += bsp - 1
+
+
+def _acc_stats(a: list) -> dict:
+    n, w, e, var, cn, pl, lpl, lrisk = a
+    return {"n": int(n), "w": int(w), "ae": (w / e) if e else 0.0, "z": ((w - e) / var ** 0.5) if var else 0.0,
+            "roi": (pl / cn) if cn else 0.0, "lay": (lpl / lrisk) if lrisk else 0.0}
+
+
 def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "HCB",
                 only_class: str | None = None, era: tuple | None = None) -> str:
     """older='2023-07-01': test on the seasons BEFORE the last 12 months instead (an independent check).
     Those races only include horses still racing last year (survivors), so every A/E there is shown
-    RELATIVE to the baseline A/E of all runners in that period."""
-    groups: dict[tuple, list] = defaultdict(list)
-    dates = []
-    allrows = []
+    RELATIVE to the baseline A/E of all runners in that period.
+    Totals are kept per (factor, month) so memory stays small; the two halves split at the median month."""
+    groups: dict[tuple, dict[str, list]] = defaultdict(dict)
+    months: dict[str, int] = defaultdict(int)
+    base_acc = [0.0] * 8
+    first_day, last_day = "9999", "0000"
     for f, bsp, won, day, c, _rid, r in target_rows(hist, older=older, codes=codes, with_row=True, era=era):
         if only_class and (not r["hcap"] or _class_band(r["cls"]) != only_class):
             continue
-        allrows.append({"bsp": bsp, "won": won})
+        _acc_add(base_acc, bsp, won)
         # year-by-year view of the two live angles
         if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
             f["YEAR core angle"] = day[:4]
@@ -708,18 +731,28 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
                 f["YEAR core ⭐ Class 4 / Ireland"] = day[:4]
         if r["hcap"] and _class_band(r["cls"]) == "Class 3" and f.get("LTO race hot × close") == "cold, beaten far":
             f["YEAR Class 3 angle"] = day[:4]
-        dates.append(day)
         if f.get("going record") == "fails":
             f["DRILL going fails × price"] = "BSP <5" if bsp < 5 else "BSP 5-15" if bsp < 15 else "BSP 15+"
+        m = day[:7]
+        months[m] += 1
+        first_day, last_day = min(first_day, day), max(last_day, day)
         for k, v in f.items():
             if v is not None:
-                groups[(k, v)].append({"bsp": bsp, "won": won, "day": day})
-    if not dates:
+                a = groups[(k, v)].get(m)
+                if a is None:
+                    a = groups[(k, v)][m] = [0.0] * 8
+                _acc_add(a, bsp, won)
+    if not months:
         return "No targets - run factorindex first."
-    mid = sorted(dates)[len(dates) // 2]
-    base = stats(allrows)["ae"] if older else 1.0
+    total, run, mid = sum(months.values()), 0, None
+    for m in sorted(months):
+        run += months[m]
+        if run >= total / 2:
+            mid = m
+            break
+    base = _acc_stats(base_acc)["ae"] if older else 1.0
     out = [f"HARRY FACTORS vs BSP · {only_class + ' handicaps · ' if only_class else ''}"
-           f"{'FLAT/AW' if codes == 'F' else 'NH'} runs {min(dates)} → {max(dates)} · split at {mid}",
+           f"{'FLAT/AW' if codes == 'F' else 'NH'} runs {first_day} → {last_day} · split after {mid}",
            "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2"]
     if era:
         out.append(f"OLD SEASONS {era[0][:4]}-{era[1][:4]} vs FAIR SP (SP with the margin removed) - no BSP before 2024")
@@ -728,12 +761,20 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
                    "figures below are divided by it")
     out.append("")
     last_k = None
-    for (k, v), rows in sorted(groups.items()):
-        if len(rows) < min_n:
+
+    def merged(by_month, keep):
+        t = [0.0] * 8
+        for mm, a in by_month.items():
+            if keep(mm):
+                t = [x + y for x, y in zip(t, a)]
+        return t
+    for (k, v), by_month in sorted(groups.items()):
+        tot = merged(by_month, lambda mm: True)
+        if tot[0] < min_n:
             continue
-        s = stats(rows)
-        a = stats([r for r in rows if r["day"] < mid])
-        b = stats([r for r in rows if r["day"] >= mid])
+        s = _acc_stats(tot)
+        a = _acc_stats(merged(by_month, lambda mm: mm <= mid))
+        b = _acc_stats(merged(by_month, lambda mm: mm > mid))
         if older:
             for d in (s, a, b):
                 d["ae"] /= base
@@ -743,9 +784,8 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
             out.append(f"\n{k}")
             last_k = k
         out.append(f"{tag} {str(v)[:22]:22} n{s['n']:<6} A/E {s['ae']:.2f} ({a['ae']:.2f}/{b['ae']:.2f})"
-                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%}" + (f" · LAY {_lay_roi(rows):+.0%}" if s["ae"] < 0.97 else ""))
+                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%}" + (f" · LAY {s['lay']:+.0%}" if s["ae"] < 0.97 else ""))
     return "\n".join(out)
-
 
 
 def diag(hist) -> str:
