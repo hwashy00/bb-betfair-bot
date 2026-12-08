@@ -63,7 +63,8 @@ SCHEMA = [
     " hcap INTEGER, going TEXT, dist REAL, cls TEXT, region TEXT, field INTEGER, wmax REAL, wmin REAL, in_hist INTEGER)",
     "CREATE TABLE IF NOT EXISTS runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, btn REAL,"
     " ovr REAL, rating REAL, rpr REAL, bsp REAL, wt REAL, age INTEGER, style TEXT, easy INTEGER, err INTEGER,"
-    " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, PRIMARY KEY (race_id, horse_id))",
+    " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, sp REAL,"
+    " PRIMARY KEY (race_id, horse_id))",
 ]
 
 
@@ -84,12 +85,12 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
     for r in runners:
         c = r.get("comment") or ""
         p = _pos(r.get("position"))
-        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             rid, r.get("horse_id"), r.get("horse"), p, int(p is None), _num(r.get("btn")), _num(r.get("ovr_btn")),
             _num(r.get("or")), _num(r.get("rpr")), _f(r.get("bsp")), _num(r.get("weight_lbs")), _num(r.get("age")),
             style_of_comment(c), int(bool(EASY.search(c))), int(bool(JUMP_ERR.search(c))),
             int(bool(TRAVEL.search(c))), int(bool(STAYED.search(c))), r.get("trainer_id"), r.get("jockey_id"),
-            r.get("headgear") or ""))
+            r.get("headgear") or "", _f(r.get("sp_dec"))))
 
 
 def build_index(hist) -> dict:
