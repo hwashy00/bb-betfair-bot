@@ -68,6 +68,10 @@ class BetAlert:
             + {"before": "🕐 Before line-ups – team news could move this\n",
                "after": "✅ After line-ups\n"}.get(self.phase, "") +
             f"Betfair Exchange › {sport_label(self.ref.sport).split(' › ')[0]} › {self.ref.market_label()}"
+            + (f"\n⚠️ Big edge ({self.ev * 100:.0f}%) on a main line is unusual – CHECK Pinnacle's price "
+               f"for {self.selection} first; if it's near {self.price:.2f}, skip (data/line error)"
+               if self.ev > 0.08 else "")
+            + f"\nPinnacle shown in feed: {self.ref.ref_odds.get(self.outcome, 0):.2f}"
         )
 
 

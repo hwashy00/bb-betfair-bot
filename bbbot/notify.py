@@ -53,8 +53,9 @@ class Notifier:
             log.warning("telegram failed: %s", e)
 
     def once(self, key: str, price: float, text: str) -> None:
-        """Alert once per key, or again only if the price has improved."""
-        if key in self.sent and price <= self.sent[key]:
+        """Alert once per key, or again only if the price has improved by 3%+ (not every tick)."""
+        old = self.sent.get(key)
+        if old is not None and price < old * 1.03:
             return
         self.sent[key] = price
-        self.send(text)
+        self.send(text if old is None else f"🔁 Better price now (was {old:.2f})\n" + text)
