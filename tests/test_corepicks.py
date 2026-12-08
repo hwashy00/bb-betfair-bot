@@ -1,0 +1,41 @@
+import json
+import pathlib
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from bbbot import corepicks
+from bbbot.factors import build_index
+from bbbot.history import History
+
+
+def _rc(rid, day, runners, course="Newbury"):
+    return {"race_id": rid, "date": day, "off_dt": day + "T14:00:00+00:00", "course": course, "type": "Hurdle",
+            "race_name": "Handicap Hurdle", "going": "Soft", "dist_f": "16f", "region": "GB", "class": "Class 4",
+            "runners": runners}
+
+
+def test_core_pick_found_logged_and_settled():
+    h = History(str(pathlib.Path(tempfile.mkdtemp()) / "h.sqlite"))
+    d = lambda n: (date.today() - timedelta(days=n)).isoformat()  # noqa: E731
+    hist = [
+        _rc("r1", d(200), [{"horse_id": "x", "horse": "Xavi", "position": "1", "ovr_btn": "0", "or": "110", "bsp": "5"}]),
+        _rc("r2", d(60), [{"horse_id": "x", "horse": "Xavi", "position": "9", "ovr_btn": "30", "or": "108", "bsp": "9"}]),
+        _rc("r3", d(30), [{"horse_id": "x", "horse": "Xavi", "position": "8", "ovr_btn": "25", "or": "106", "bsp": "12"}]),
+    ]
+    for rc in hist:
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], rc["date"], json.dumps(rc)))
+    h.db.commit()
+    build_index(h)
+    today = {"race_id": "r9", "region": "GB", "course": "Newbury", "type": "Hurdle", "race_name": "Handicap Hurdle",
+             "going": "Soft", "distance_f": "16", "race_class": "Class 4",
+             "off_dt": datetime.now(timezone.utc).isoformat(),
+             "runners": [{"horse_id": "x", "horse": "Xavi", "ofr": "106", "lbs": "150"}]}
+    picks = corepicks.todays(h, SimpleNamespace(racecards=lambda: [today]))
+    assert [p["horse"] for p in picks] == ["Xavi"] and picks[0]["band"] == "Class 4"
+    corepicks.log(h, picks)
+    assert "Xavi" in corepicks.text(picks)
+    res = _rc("r9", date.today().isoformat(), [{"horse_id": "x", "position": "1", "bsp": "8"}])
+    h.db.execute("INSERT INTO races VALUES (?,?,?)", ("r9", res["date"], json.dumps(res)))
+    h.db.commit()
+    assert "1 settled · 1 won" in corepicks.report(h)

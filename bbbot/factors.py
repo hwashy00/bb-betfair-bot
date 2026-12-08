@@ -474,6 +474,8 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
 
     # class band (whole market efficiency by class) and the main core angle split by class
     band = _class_band(t["cls"])
+    if band == "?" and t["region"] == "IRE":
+        band = "Ireland"
     if band != "?":
         f["race class (all runners)"] = band
         if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":

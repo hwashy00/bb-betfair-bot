@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 # survivors of both tests (see histreport --factors and --factors --older)
 ROBUST = [
     ("CORE: on win mark, poor lately, conditions ok", "yes", "core angle"),
+    ("CORE yes × class", "Class 4", "core angle, Class 4"),
+    ("CORE yes × class", "Ireland", "core angle, Ireland"),
     ("won LTO × hot", "cold", "won LTO in a weak race"),
     ("LTO race hot × close", "cold, close", "ran close in a weak race"),
     ("top weight", "big field", "top weight, big field"),
