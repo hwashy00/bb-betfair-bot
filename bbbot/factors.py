@@ -557,6 +557,19 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         if t.get("claim"):
             f["CORE × claimer taking weight off"] = f"{int(t['claim'])}lb claimer"
 
+    # LTO winner raised in the weights (Harry: only if unexposed AND the form is hot;
+    # no if it has already won a high-grade handicap)
+    if t["hcap"] and last and last["pos"] == 1 and t["rating"] and last["rating"]:
+        rise = t["rating"] - last["rating"]
+        if rise >= 3:
+            hc_runs = sum(1 for p in same if p["hcap"])
+            won_big = any(p["pos"] == 1 and p["hcap"] and _cls(p["cls"]) and _cls(p["cls"]) <= 2 for p in prev)
+            hot = f.get("won LTO × hot")
+            prof = ("already won a Class 1-2 handicap" if won_big else
+                    f"unexposed (≤4 hcaps), {hot or 'form unknown'}" if hc_runs <= 4 else
+                    f"exposed (5+ hcaps), {hot or 'form unknown'}")
+            f["won LTO, raised 3lb+ × profile"] = prof
+
     # claimer on a horse near its winning mark (Harry: can be a sign)
     if t.get("claim") and f.get("mark vs last win") in ("7+ below", "1-6 below", "-0/+3"):
         f["claimer × near winning mark"] = "yes"
