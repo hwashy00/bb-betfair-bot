@@ -37,7 +37,7 @@ def _ctx(r: dict, price: float, c: str) -> dict:
         "race: class": f"{cls} {'handicap' if r.get('hcap') else 'non-handicap'}",
         "race: type": r.get("rtype") or c,
         "race: field": "≤7" if fld <= 7 else "8-11" if fld <= 11 else "12-15" if fld <= 15 else "16+",
-        "price": "<3" if price < 3 else "3-5" if price < 5 else "5-10" if price < 10 else "10-20/1",
+        "price": "<3" if price < 3 else "3-5" if price < 5 else "5-10" if price < 10 else "10-20" if price < 20 else "20+",
     }
 
 
@@ -77,17 +77,12 @@ class Data:
                 np.frombuffer(self.won, dtype=np.int8).astype(np.float64), np.frombuffer(self.race, dtype=np.uint32))
 
 
-MAX_PRICE = 21.0  # Harry never backs bigger than 20/1, so angles are mined only on runners at 20/1 or shorter
-
-
-def collect(hist, max_price: float = MAX_PRICE) -> Data:
+def collect(hist) -> Data:
     from .factors import target_rows
 
     d = Data()
     for f, price, won, day, c, rid, r in target_rows(hist, with_row=True, era=("2016-01-01", "2023-12-31"),
                                                      bsp_from="2024-01-01"):
-        if price > max_price:
-            continue
         f = dict(f)
         f.update(_ctx(r, price, c))
         d.add(f, price, won, day, rid)
@@ -239,7 +234,7 @@ def report(res: dict, top: int = 25, neg_top: int = 12, rules: dict = RULES) -> 
         verdict = "❌ no more than luck gives - nothing here to trust yet"
     out = [f"⛏️ ANGLE MINER · {date.today().isoformat()}",
            f"Runners {' / '.join(f'{p} {n:,}' for p, n in zip(PERIODS, res['runners']))}",
-           f"Runners at 20/1 or shorter only · {res['tokens']} factor values · {res['tests']:,} single + paired angles tested",
+           f"{res['tokens']} factor values · {res['tests']:,} single + paired angles tested",
            f"Rule: beats same-price horses in ALL 3 periods (≥{rules['period_ae']}), overall ≥{rules['ae']}, "
            f"z≥{rules['z']}, n≥{rules['min_period_n']} each period",
            f"Found {real_n} · luck alone finds ~{chance:.0f} (shuffled results, {len(luck)} runs)",
