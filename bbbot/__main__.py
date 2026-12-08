@@ -897,6 +897,37 @@ def cmd_nightly(cfg: Config) -> None:
         note.send(f"⚠️ nightly racing job failed: {e}")
 
 
+def cmd_picks(cfg: Config) -> None:
+    """Light version of the nightly job (no downloads, no index rebuild): today's or tomorrow's core picks
+    and miner-angle matches, printed and logged. Safe to run while a download is going."""
+    from datetime import date as _d, timedelta as _td
+
+    from . import corepicks, probation
+    from .history import History
+    from .pace import RacingApi
+
+    base = Path(cfg.db_path).resolve().parent
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    h = History(str(base / "history.sqlite"))
+    tomorrow = "--tomorrow" in sys.argv
+    day = (_d.today() + _td(days=1)).isoformat() if tomorrow else _d.today().isoformat()
+    when = f"tomorrow ({day})" if tomorrow else "today"
+    picks = corepicks.todays(h, api, day)
+    corepicks.log(h, picks, day)
+    print(corepicks.text(picks, when))
+    angles, why = probation.load_angles(base)
+    mp = probation.todays(h, api, angles, day)
+    probation.log(h, mp, day)
+    print("\n" + probation.text(mp, when, why))
+    horses: dict = {}
+    for p in mp:
+        horses.setdefault((p["race"], p["horse"]), []).append(p["angle"])
+    for (race, horse), angs in sorted(horses.items()):
+        print(f"\n{race} · {horse}")
+        for a in angs:
+            print(f"   - {a}")
+
+
 def cmd_morning(cfg: Config) -> None:
     """~10am: record best bookie + Betfair price for today's core picks (to compare with BSP later)."""
     from . import corepicks
@@ -1158,7 +1189,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
     ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "mine"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "mine", "picks"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1167,7 +1198,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "mine": cmd_mine}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "mine": cmd_mine, "picks": cmd_picks}[
         args.command
     ](cfg)
 
