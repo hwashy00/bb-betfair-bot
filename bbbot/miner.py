@@ -79,7 +79,7 @@ class Data:
 
     def add(self, tokens: dict, price: float, won: bool, day: str, race_id) -> None:
         for k, v in tokens.items():
-            if v is None:
+            if v is None or v == "?":  # "unknown" (missing class/going data) is a data gap, not an angle
                 continue
             key = f"{k} = {v}"
             i = self._ids.get(key)
