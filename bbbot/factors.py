@@ -85,7 +85,7 @@ SCHEMA = [
     "CREATE TABLE IF NOT EXISTS runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, btn REAL,"
     " ovr REAL, rating REAL, rpr REAL, bsp REAL, wt REAL, age INTEGER, style TEXT, easy INTEGER, err INTEGER,"
     " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, sp REAL,"
-    " PRIMARY KEY (race_id, horse_id))",
+    " claim REAL, PRIMARY KEY (race_id, horse_id))",
 ]
 
 
@@ -107,12 +107,12 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
     for r in runners:
         c = r.get("comment") or ""
         p = _pos(r.get("position"))
-        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             rid, r.get("horse_id"), r.get("horse"), p, int(p is None), _num(r.get("btn")), _num(r.get("ovr_btn")),
             _num(r.get("or")), _num(r.get("rpr")), _f(r.get("bsp")), _num(r.get("weight_lbs")), _num(r.get("age")),
             style_of_comment(c), int(bool(EASY.search(c))), int(bool(JUMP_ERR.search(c))),
             int(bool(TRAVEL.search(c))), int(bool(STAYED.search(c))), r.get("trainer_id"), r.get("jockey_id"),
-            r.get("headgear") or "", _f(r.get("sp_dec"))))
+            r.get("headgear") or "", _f(r.get("sp_dec")), _num(r.get("jockey_claim_lbs"))))
 
 
 def build_index(hist) -> dict:
@@ -551,6 +551,15 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             f["CORE × price"] = "BSP <5" if b < 5 else "BSP 5-10" if b < 10 else "BSP 10-20" if b < 20 else "BSP 20+"
         if last and t.get("jockey_id"):
             f["CORE × jockey vs last run"] = "same jockey" if t["jockey_id"] == last.get("jockey_id") else "new jockey"
+            jc = f.get("jockey change (12m SR)")
+            if jc:
+                f["CORE × jockey change (12m SR)"] = jc
+        if t.get("claim"):
+            f["CORE × claimer taking weight off"] = f"{int(t['claim'])}lb claimer"
+
+    # claimer on a horse near its winning mark (Harry: can be a sign)
+    if t.get("claim") and f.get("mark vs last win") in ("7+ below", "1-6 below", "-0/+3"):
+        f["claimer × near winning mark"] = "yes"
 
     # stacked negatives (proven in both periods)
     neg = sum([f.get("won LTO × hot") == "cold", f.get("LTO race hot × close") == "cold, close",
@@ -605,13 +614,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
 
 
 RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,
-       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
+       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, r.claim, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
        ra.in_hist, x.brank, ra.rtype,
        (SELECT w.easy FROM runs w WHERE w.race_id = r.race_id AND w.pos = 1 LIMIT 1) AS easy_winner
 FROM runs r JOIN races2 ra USING(race_id) LEFT JOIN rx x ON x.race_id = r.race_id AND x.horse_id = r.horse_id
 WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"""
 COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bsp", "wt", "age", "style", "err",
-        "trav", "trainer_id", "jockey_id", "headgear", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
+        "trav", "trainer_id", "jockey_id", "headgear", "claim", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
         "brank", "rtype", "easy_winner"]
 
 

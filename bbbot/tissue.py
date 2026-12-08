@@ -143,7 +143,8 @@ def _target(rc: dict, rn: dict, field: int, wts: list[float], day: str | None = 
             "age": _num(rn.get("age")), "headgear": rn.get("headgear") or "",
             "trainer_id": rn.get("trainer_id"), "jockey_id": rn.get("jockey_id"),
             "wmax": max(wts) if wts else None, "wmin": min(wts) if wts else None, "cls": rc.get("race_class"),
-            "rtype": race_type(name, "handicap" in name or "h'cap" in name)}
+            "rtype": race_type(name, "handicap" in name or "h'cap" in name),
+            "claim": _num(rn.get("jockey_claim_lbs") or rn.get("claim"))}
 
 
 def betfair_win_books(bf, countries) -> list[dict]:
