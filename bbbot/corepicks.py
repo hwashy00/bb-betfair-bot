@@ -130,6 +130,11 @@ def report(hist) -> str:
         roi_bsp = sum((r["bsp"] - 1) * 0.98 if r["won"] else -1 for r, _bk, _ in mrows) / len(mrows)
         out.append(f"  10am best bookie vs BSP ({len(mrows)}): BSP shorter for {shorter} · avg BSP/morning {ratio:.2f}"
                    f" · ROI at 10am bookie {roi_bk:+.1%} vs at BSP {roi_bsp:+.1%}")
+    for lab, g in (("20/1 or shorter (your range)", [r for r in rows if r["bsp"] <= 21]),
+                   ("bigger than 20/1", [r for r in rows if r["bsp"] > 21])):
+        if g:
+            st = stats(g)
+            out.append(f"  {lab}: n{st['n']} A/E {st['ae']:.2f} ROI {st['roi']:+.1%}")
     for band in ("Class 4", "Ireland", "Class 1-3", "Class 5-7"):
         g = [r for r in rows if r["band"] == band]
         if g:
