@@ -29,6 +29,26 @@ TRAVEL = re.compile(r"travell?(?:ed|ing) (?:well|strongly|best|easily|powerfully
 STAYED = re.compile(r"stayed on|kept on|ran on", re.I)
 
 
+def race_type(name: str, hcap: bool) -> str:
+    """Rough race type from the race name."""
+    n = (name or "").lower()
+    for key, label in (("hunter", "hunters'"), ("conditional", "conditional jockeys'"), ("amateur", "amateur riders'"),
+                       ("veteran", "veterans'"), ("mares", "mares'"), ("juvenile", "juvenile")):
+        if key in n:
+            return label
+    if hcap:
+        return "novices' handicap" if "novice" in n else "open handicap"
+    if "beginner" in n:
+        return "beginners'"
+    if "novice" in n:
+        return "novices'"
+    if "maiden" in n:
+        return "maiden"
+    if "flat race" in n or "bumper" in n or "nh flat" in n:
+        return "bumper"
+    return "other non-handicap"
+
+
 def code(rtype: str) -> str:
     t = (rtype or "").lower()
     if "chase" in t:
@@ -60,7 +80,8 @@ def _dist(rc):
 # ---------------------------------------------------------------- step 1: index
 SCHEMA = [
     "CREATE TABLE IF NOT EXISTS races2 (race_id TEXT PRIMARY KEY, date TEXT, off TEXT, course TEXT, type TEXT,"
-    " hcap INTEGER, going TEXT, dist REAL, cls TEXT, region TEXT, field INTEGER, wmax REAL, wmin REAL, in_hist INTEGER)",
+    " hcap INTEGER, going TEXT, dist REAL, cls TEXT, region TEXT, field INTEGER, wmax REAL, wmin REAL, in_hist INTEGER,"
+    " rtype TEXT)",
     "CREATE TABLE IF NOT EXISTS runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, btn REAL,"
     " ovr REAL, rating REAL, rpr REAL, bsp REAL, wt REAL, age INTEGER, style TEXT, easy INTEGER, err INTEGER,"
     " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, sp REAL,"
@@ -75,11 +96,12 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
         return
     wts = [w for w in (_num(r.get("weight_lbs")) for r in runners) if w]
     name = str(rc.get("race_name") or "").lower()
-    db.execute("INSERT OR IGNORE INTO races2 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)", (
+    db.execute("INSERT OR IGNORE INTO races2 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)", (
         rid, rc.get("date") or str(rc.get("off_dt") or "")[:10], str(rc.get("off_dt") or rc.get("off") or ""),
         rc.get("course"), rc.get("type"), int("handicap" in name or "h'cap" in name), rc.get("going"), _dist(rc),
         str(rc.get("class") or ""), str(rc.get("region") or "").upper(), len(runners),
-        max(wts) if wts else None, min(wts) if wts else None))
+        max(wts) if wts else None, min(wts) if wts else None,
+        race_type(name, "handicap" in name or "h'cap" in name)))
     if in_hist:
         db.execute("UPDATE races2 SET in_hist=1 WHERE race_id=?", (rid,))
     for r in runners:
@@ -474,6 +496,19 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         f["big weight (11st4+): own record"] = ("ran well with it" if any(_good(p) for p in heavy) else
                                                 "poor with it (2+)" if len(heavy) >= 2 else "never carried it")
 
+    # race type and trip (whole market, and the core angle by type)
+    rt = t.get("rtype")
+    trip = None
+    if t["dist"]:
+        trip = "2m-2m3" if t["dist"] < 19.5 else "2m4-2m7" if t["dist"] < 23.5 else "3m+"
+    if rt and c in "HC":
+        f["race type (all runners)"] = f"{rt} {'chase' if c == 'C' else 'hurdle'}"
+    if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
+        if rt:
+            f["CORE × race type"] = rt
+        if trip:
+            f["CORE × code × trip"] = f"{'chase' if c == 'C' else 'hurdle'} {trip}"
+
     # core angle drill-down (only horses that fit the main core angle)
     if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
         poor = [p for p in nh[-3:] if _poor(p)]
@@ -551,13 +586,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
 
 RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,
        r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
-       ra.in_hist, x.brank,
+       ra.in_hist, x.brank, ra.rtype,
        (SELECT w.easy FROM runs w WHERE w.race_id = r.race_id AND w.pos = 1 LIMIT 1) AS easy_winner
 FROM runs r JOIN races2 ra USING(race_id) LEFT JOIN rx x ON x.race_id = r.race_id AND x.horse_id = r.horse_id
 WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"""
 COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bsp", "wt", "age", "style", "err",
         "trav", "trainer_id", "jockey_id", "headgear", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
-        "brank", "easy_winner"]
+        "brank", "rtype", "easy_winner"]
 
 
 def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None,

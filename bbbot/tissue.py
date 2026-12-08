@@ -13,7 +13,7 @@ import re
 from datetime import date, datetime, timezone
 
 from .courses import _clean
-from .factors import COLS, RUN_SQL, factors_for
+from .factors import COLS, RUN_SQL, factors_for, race_type
 from .history import stats
 
 log = logging.getLogger(__name__)
@@ -142,7 +142,8 @@ def _target(rc: dict, rn: dict, field: int, wts: list[float], day: str | None = 
             "rating": _num(rn.get("ofr") or rn.get("or")), "wt": _num(rn.get("lbs") or rn.get("weight_lbs")),
             "age": _num(rn.get("age")), "headgear": rn.get("headgear") or "",
             "trainer_id": rn.get("trainer_id"), "jockey_id": rn.get("jockey_id"),
-            "wmax": max(wts) if wts else None, "wmin": min(wts) if wts else None, "cls": rc.get("race_class")}
+            "wmax": max(wts) if wts else None, "wmin": min(wts) if wts else None, "cls": rc.get("race_class"),
+            "rtype": race_type(name, "handicap" in name or "h'cap" in name)}
 
 
 def betfair_win_books(bf, countries) -> list[dict]:
