@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
-from .factors import factors_for
+from .factors import _class_band, factors_for
 from .history import _f, stats
 from .tissue import _prev_runs, _target
 
@@ -69,7 +69,10 @@ def todays(hist, api, day: str | None = None) -> list[dict]:
             t = _target(rc, rn, len(runners), wts, target_day)
             t["race_id"] = rc.get("race_id")
             f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))
-            if f.get(CORE) == "yes":
+            core = f.get(CORE) == "yes" and f.get("CORE yes × class") != "Class 3"  # core doesn't work in Class 3
+            c3 = bool(t["hcap"]) and _class_band(t["cls"]) == "Class 3" \
+                and f.get("LTO race hot × close") == "cold, beaten far"
+            if core or c3:
                 try:
                     from zoneinfo import ZoneInfo
                     off = datetime.fromisoformat(str(rc.get("off_dt"))).astimezone(ZoneInfo("Europe/London"))
@@ -78,8 +81,11 @@ def todays(hist, api, day: str | None = None) -> list[dict]:
                     when = str(rc.get("off_time") or "")
                 prices = [(_f(o.get("decimal")), o.get("bookmaker")) for o in rn.get("odds") or []]
                 best = max(((p, b) for p, b in prices if p and p > 1), default=(None, None))
+                staying_hurdle = "hurdle" in str(rc.get("type", "")).lower() and (t["dist"] or 0) >= 23.5
+                band = "C3 angle" if c3 and not core else f.get("CORE yes × class", "?")
                 picks.append({"race_id": rc.get("race_id"), "horse_id": t["horse_id"], "horse": rn.get("horse"),
-                              "race": f"{rc.get('course')} {when}", "band": f.get("CORE yes × class", "?"),
+                              "race": f"{rc.get('course')} {when}", "band": band,
+                              "star": band in ("Class 4", "Ireland") and not staying_hurdle,
                               "mark": f.get("mark vs last win", ""), "price": best[0], "bookie": best[1]})
     picks.sort(key=lambda p: p["race"])
     return picks
@@ -100,14 +106,20 @@ def log(hist, picks, day: str | None = None) -> None:
 
 def text(picks, when: str = "today") -> str:
     if not picks:
-        return f"🎯 Core angle: no qualifiers {when}"
-    star = {"Class 4": "⭐", "Ireland": "⭐"}
-    lines = [f"🎯 Core angle {when} ({len(picks)}) – back near its winning mark after poor runs. "
-             "⭐ = Class 4 / Ireland. Best early price shown (first show is where the edge was biggest; "
-             "BOG helps). TEST: tracked vs BSP, not a bet."]
-    for p in picks:
+        return f"🎯 Core angle / Class 3 angle: no qualifiers {when}"
+    core = [p for p in picks if p["band"] != "C3 angle"]
+    c3 = [p for p in picks if p["band"] == "C3 angle"]
+
+    def line(p, mark):
         price = f" · {p['price']:.2f} {p['bookie']}" if p.get("price") else " · not priced yet"
-        lines.append(f"{star.get(p['band'], '•')} {p['race']} · {p['horse']} ({p['band']}){price}")
+        return f"{mark} {p['race']} · {p['horse']} ({p['band']}){price}"
+    lines = [f"🎯 Core angle {when} ({len(core)}) – back near its winning mark after poor runs. "
+             "⭐ = Class 4 / Ireland, not a 3m+ hurdle (the proven version). Best early price shown "
+             "(first show had the biggest edge; BOG helps). TEST: tracked, not a bet."]
+    lines += [line(p, "⭐" if p.get("star") else "•") for p in core] or ["  none"]
+    lines.append(f"\n🔄 Class 3 angle ({len(c3)}) – beaten far last time in a race that has since worked out weak "
+                 "(promising, not proven)")
+    lines += [line(p, "•") for p in c3] or ["  none"]
     return "\n".join(lines)
 
 
@@ -148,7 +160,7 @@ def report(hist) -> str:
         if g:
             st = stats(g)
             out.append(f"  {lab}: n{st['n']} A/E {st['ae']:.2f} ROI {st['roi']:+.1%}")
-    for band in ("Class 4", "Ireland", "Class 3", "Class 1-2", "Class 5-7"):
+    for band in ("Class 4", "Ireland", "C3 angle", "Class 1-2", "Class 5-7"):
         g = [r for r in rows if r["band"] == band]
         if g:
             st = stats(g)
