@@ -972,8 +972,10 @@ def cmd_histreport(cfg: Config) -> None:
     elif "--factors" in sys.argv:
         from .factors import factor_test
 
+        cls = next((f"Class {a.split('=')[1]}" for a in sys.argv if a.startswith("--class=")), None)
         text = factor_test(h, older="2023-07-01" if "--older" in sys.argv else None,
-                           codes="F" if "--flat" in sys.argv else "HCB")
+                           codes="F" if "--flat" in sys.argv else "HCB", only_class=cls,
+                           min_n=60 if cls else 150)
     elif "--tissue" in sys.argv:
         from .tissue import fit
 
@@ -1019,6 +1021,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bumpers", action="store_true", help="histreport: sires/damsires in ~2m bumpers")
     ap.add_argument("--pedmodel", action="store_true", help="histreport: pedigree model walk-forward test")
     ap.add_argument("--factors", action="store_true", help="histreport: Harry's rules vs BSP (run factorindex first)")
+    ap.add_argument("--class", dest="class_", default=None, help="with --factors: only this class of handicap, e.g. 3")
     ap.add_argument("--flat", action="store_true", help="with --factors: Flat/AW instead of jumps")
     ap.add_argument("--older", action="store_true", help="with --factors: test on seasons before the last 12 months")
     ap.add_argument("--tissue", action="store_true", help="histreport: fit + check own-odds weights (tissue.json)")

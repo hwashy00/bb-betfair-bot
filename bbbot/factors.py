@@ -660,14 +660,17 @@ def _lay_roi(rows, commission: float = 0.02, cap: float = 50.0) -> float:
     return pl / risk if risk else 0.0
 
 
-def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "HCB") -> str:
+def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "HCB",
+                only_class: str | None = None) -> str:
     """older='2023-07-01': test on the seasons BEFORE the last 12 months instead (an independent check).
     Those races only include horses still racing last year (survivors), so every A/E there is shown
     RELATIVE to the baseline A/E of all runners in that period."""
     groups: dict[tuple, list] = defaultdict(list)
     dates = []
     allrows = []
-    for f, bsp, won, day, c, _rid in target_rows(hist, older=older, codes=codes):
+    for f, bsp, won, day, c, _rid, r in target_rows(hist, older=older, codes=codes, with_row=True):
+        if only_class and (not r["hcap"] or _class_band(r["cls"]) != only_class):
+            continue
         allrows.append({"bsp": bsp, "won": won})
         dates.append(day)
         if f.get("going record") == "fails":
@@ -679,7 +682,8 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
         return "No targets - run factorindex first."
     mid = sorted(dates)[len(dates) // 2]
     base = stats(allrows)["ae"] if older else 1.0
-    out = [f"HARRY FACTORS vs BSP · {'FLAT/AW' if codes == 'F' else 'NH'} runs {min(dates)} → {max(dates)} · split at {mid}",
+    out = [f"HARRY FACTORS vs BSP · {only_class + ' handicaps · ' if only_class else ''}"
+           f"{'FLAT/AW' if codes == 'F' else 'NH'} runs {min(dates)} → {max(dates)} · split at {mid}",
            "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2"]
     if older:
         out.append(f"OLDER SEASONS CHECK · baseline A/E of all runners {base:.2f} (survivor bias) - "
