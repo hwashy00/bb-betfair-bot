@@ -18,6 +18,20 @@ def _ensure(db) -> None:
     db.commit()
 
 
+def _retry(fn, *a):
+    """Wait (up to ~30 min) if another job, e.g. the 17:30 rebuild, holds the database."""
+    import sqlite3
+    for _ in range(60):
+        try:
+            return fn(*a)
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            log.info("database busy (another job) - waiting 30s")
+            time.sleep(30)
+    return fn(*a)
+
+
 def download(hist, api, first: int = 2016, last: int = 2023) -> int:
     db = hist.db
     _ensure(db)
@@ -32,6 +46,7 @@ def download(hist, api, first: int = 2016, last: int = 2023) -> int:
             tid = queue.pop()
             i += 1
             skip, n = 0, 0
+            batch: list = []
             while True:
                 try:
                     data = api._get(f"/v1/trainers/{tid}/results", start_date=f"{year}-01-01",
@@ -52,19 +67,21 @@ def download(hist, api, first: int = 2016, last: int = 2023) -> int:
                             queue.append(t2)
                     if rid and rid not in have:
                         have.add(rid)
-                        db.execute("INSERT OR IGNORE INTO oldraces VALUES (?,?,?)",
-                                   (rid, rc.get("date"), zlib.compress(json.dumps(rc, separators=(",", ":")).encode(), 6)))
+                        batch.append((rid, rc.get("date"),
+                                      zlib.compress(json.dumps(rc, separators=(",", ":")).encode(), 6)))
                         got += 1
                         n += 1
                 skip += len(res)
                 if not res or skip >= int(data.get("total") or 0):
                     break
-            db.execute("INSERT OR REPLACE INTO oldtrainers VALUES (?,?,?)", (tid, year, n))
+            def save(batch=batch, tid=tid, n=n):
+                db.executemany("INSERT OR IGNORE INTO oldraces VALUES (?,?,?)", batch)
+                db.execute("INSERT OR REPLACE INTO oldtrainers VALUES (?,?,?)", (tid, year, n))
+                db.commit()  # short write each trainer, so other jobs can get in
+            _retry(save)
             if i % 100 == 0:
-                db.commit()
                 log.info("old %d: %d trainers done, %d queued, %d new races so far (%.0f min)",
                          year, i, len(queue), got, (time.time() - t0) / 60)
-        db.commit()
         log.info("old %d finished: %d races stored in total", year,
                  db.execute("SELECT COUNT(*) FROM oldraces").fetchone()[0])
     return got
