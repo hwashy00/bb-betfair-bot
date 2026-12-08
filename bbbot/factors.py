@@ -177,15 +177,19 @@ def build_index(hist) -> dict:
     score = {"F": 1, "P": 2, "M": 3, "H": 4}
     cur_h, past = None, []
     batch = []
-    for rid, hid, st in db.execute("SELECT r.race_id, r.horse_id, r.style FROM runs r JOIN races2 ra USING(race_id)"
-                                   " WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off").fetchall():
+    read = db.cursor()  # stream (a 1GB server can't hold every run in memory at once)
+    for rid, hid, st in read.execute("SELECT r.race_id, r.horse_id, r.style FROM runs r JOIN races2 ra USING(race_id)"
+                                     " WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"):
         if hid != cur_h:
             cur_h, past = hid, []
         if len(past) >= 2:
             avg = sum(score[x] for x in past[-6:]) / len(past[-6:])
             batch.append((rid, hid, "F" if avg < 1.6 else "P" if avg < 2.5 else "M" if avg < 3.3 else "H"))
         if st in score:
-            past.append(st)
+            past = (past + [st])[-6:]
+        if len(batch) >= 50000:
+            db.executemany("INSERT INTO pstyle VALUES (?,?,?)", batch)
+            batch = []
     db.executemany("INSERT INTO pstyle VALUES (?,?,?)", batch)
     db.execute("CREATE INDEX pstyle_i ON pstyle(race_id)")
     for who in ("trainer", "jockey"):
