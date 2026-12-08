@@ -299,6 +299,18 @@ def _run_alerts(cfg: Config) -> None:
                                          str(base / "tissue.json"), cfg.race_countries, only_next=3))
                 except Exception as e:  # noqa: BLE001
                     note.send(f"card failed: {e}")
+            elif cmd == "/picks":
+                try:
+                    from . import corepicks
+                    from .history import History
+                    from .pace import RacingApi
+
+                    base = Path(cfg.db_path).resolve().parent
+                    note.send(corepicks.live_text(History(str(base / "history.sqlite")),
+                                                  RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"),
+                                                  rs.bf if rs else None))
+                except Exception as e:  # noqa: BLE001
+                    note.send(f"picks failed: {e}")
             elif cmd == "/sports":
                 note.send(sports_text(cfg))
             elif cmd == "/leagues":
@@ -310,7 +322,7 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
-                          "/card – our odds vs Betfair, next 3 NH races\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
+                          "/picks – today's core-angle horses with live prices\n/card – our odds vs Betfair, next 3 NH races\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")

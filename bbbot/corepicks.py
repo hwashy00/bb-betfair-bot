@@ -136,3 +136,44 @@ def report(hist) -> str:
             st = stats(g)
             out.append(f"  {band}: n{st['n']} A/E {st['ae']:.2f} ROI {st['roi']:+.1%}")
     return "\n".join(out)
+
+
+def live_text(hist, api, bf=None) -> str:
+    """Today's core picks with the best bookie price and Betfair back price right now."""
+    from .tissue import _match, _name, betfair_win_books
+    _ensure(hist.db)
+    day = date.today().isoformat()
+    picks = {hid: (horse, race, band) for hid, horse, race, band in hist.db.execute(
+        "SELECT horse_id, horse, race, band FROM corepicks WHERE day=?", (day,))}
+    if not picks:
+        return "🎯 No core picks logged today (they're made by the 06:05 job)"
+    books = []
+    if bf is not None:
+        try:
+            books = betfair_win_books(bf, ["GB", "IE"])
+        except Exception:  # noqa: BLE001
+            books = []
+    rows = []
+    for rc in api.racecards():
+        b = _match(books, rc) if books else None
+        for rn in rc.get("runners") or []:
+            hid = rn.get("horse_id")
+            if hid not in picks:
+                continue
+            prices = [(_f(o.get("decimal")), o.get("bookmaker")) for o in rn.get("odds") or []]
+            prices = [(p, bk) for p, bk in prices if p and p > 1]
+            best = max(prices, default=(None, None))
+            bfp = None
+            if b:
+                pr = b["runners"].get(_name(rn.get("horse")))
+                bfp = pr[0] if pr else None
+            horse, race, band = picks[hid]
+            rows.append((race, horse, band, best, bfp))
+    rows.sort()
+    star = {"Class 4": "⭐", "Ireland": "⭐"}
+    out = ["🎯 Core picks now – best bookie price · Betfair back (TEST, not a bet)"]
+    for race, horse, band, (bp, bk), bfp in rows:
+        bk_txt = f"{bp:.2f} ({bk})" if bp else "no price yet"
+        bf_txt = f"{bfp:.2f}" if bfp else "-"
+        out.append(f"{star.get(band, '•')} {race} · {horse}: {bk_txt} · BF {bf_txt}")
+    return "\n".join(out)
