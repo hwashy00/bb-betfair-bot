@@ -1011,7 +1011,7 @@ def cmd_mine(cfg: Config) -> None:
     from .notify import Notifier
 
     base = Path(cfg.db_path).resolve().parent
-    shuffles = 2
+    shuffles = 6  # a run takes ~10 min, so a firmer luck estimate is cheap
     for a in sys.argv:
         if a.startswith("--shuffles="):
             shuffles = int(a.split("=", 1)[1])
