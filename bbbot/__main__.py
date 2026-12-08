@@ -988,6 +988,16 @@ def cmd_olddl(cfg: Config) -> None:
           h.db.execute("SELECT COUNT(*) FROM oldraces").fetchone()[0], "in total")
 
 
+def cmd_unders(cfg: Config) -> None:
+    """Do unders beat the market? Free football-data.co.uk history, ~20 leagues, 2015/16 on."""
+    from . import unders
+
+    t = time.time()
+    rows = unders.load()
+    print(unders.report(rows))
+    print(f"({time.time() - t:.0f}s)")
+
+
 def cmd_card(cfg: Config) -> None:
     """Today's NH races priced: our odds vs Betfair."""
     from .history import History
@@ -1087,7 +1097,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1096,7 +1106,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders}[
         args.command
     ](cfg)
 
