@@ -114,16 +114,20 @@ def test(hist, commission: float = 0.02) -> str:
     db = hist.db
     _ensure(db)
     meta = {}
-    for rid, hid, off, bsp, pos, sp in db.execute(
-            "SELECT r.race_id, r.horse_id, ra.off, r.bsp, r.pos, r.sp FROM runs r JOIN races2 ra USING(race_id)"
-            " WHERE ra.date >= ?", (START,)):
-        meta[(rid, hid)] = (off, bsp, pos == 1, sp)
+    from .factors import _class_band
+    for rid, hid, off, bsp, pos, sp, cls, region in db.execute(
+            "SELECT r.race_id, r.horse_id, ra.off, r.bsp, r.pos, r.sp, ra.cls, ra.region FROM runs r"
+            " JOIN races2 ra USING(race_id) WHERE ra.date >= ?", (START,)):
+        band = _class_band(cls)
+        if band == "?" and region == "IRE":
+            band = "Ireland"
+        meta[(rid, hid)] = (off, bsp, pos == 1, sp, band)
     groups: dict[str, dict[str, list]] = {}
     for rid, hid, grp, raw in db.execute("SELECT race_id, horse_id, grp, raw FROM odds_raw"):
         m = meta.get((rid, hid))
         if not m or not m[1]:
             continue
-        off_s, bsp, won, sp = m
+        off_s, bsp, won, sp, band = m
         try:
             off = datetime.fromisoformat(off_s)
         except (TypeError, ValueError):
@@ -137,6 +141,8 @@ def test(hist, commission: float = 0.02) -> str:
                  "10 min before": price_at(odds, off - timedelta(minutes=10))}
         labels = {"core": ["CORE angle"], "core*": ["CORE angle", "CORE ⭐ Class 4 / Ireland"],
                   "sample": ["baseline sample (other runners)"]}[grp]
+        if grp != "sample":
+            labels.append(f"CORE × {band}")
         for lab in labels:
             g = groups.setdefault(lab, {})
             g.setdefault("BSP", []).append({"bsp": bsp, "won": won})
@@ -147,7 +153,9 @@ def test(hist, commission: float = 0.02) -> str:
         return "No odds history yet - run oddsdl first."
     out = ["EARLY BOOKIE PRICE vs BSP (best price across bookies; BOG = paid the bigger of that price and SP)",
            "ROI per £1, prices over 50 ignored. 'drifted' = SP ended bigger than the price taken.", ""]
-    for lab in ("CORE ⭐ Class 4 / Ireland", "CORE angle", "baseline sample (other runners)"):
+    order = ["CORE ⭐ Class 4 / Ireland", "CORE angle"] + [f"CORE × {b}" for b in
+                                                          ("Class 1-2", "Class 3", "Class 4", "Class 5-7", "Ireland")]
+    for lab in order + ["baseline sample (other runners)"]:
         g = groups.get(lab)
         if not g:
             continue

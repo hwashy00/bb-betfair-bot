@@ -148,7 +148,7 @@ def report(hist) -> str:
         if g:
             st = stats(g)
             out.append(f"  {lab}: n{st['n']} A/E {st['ae']:.2f} ROI {st['roi']:+.1%}")
-    for band in ("Class 4", "Ireland", "Class 1-3", "Class 5-7"):
+    for band in ("Class 4", "Ireland", "Class 3", "Class 1-2", "Class 5-7"):
         g = [r for r in rows if r["band"] == band]
         if g:
             st = stats(g)

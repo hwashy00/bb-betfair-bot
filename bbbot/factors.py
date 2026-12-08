@@ -213,7 +213,7 @@ def _class_band(c) -> str:
     n = _cls(c)
     if n is None:
         return "?"
-    return "Class 1-3" if n <= 3 else "Class 4" if n == 4 else "Class 5-7"
+    return "Class 1-2" if n <= 2 else "Class 3" if n == 3 else "Class 4" if n == 4 else "Class 5-7"
 
 
 def _cls(c):
