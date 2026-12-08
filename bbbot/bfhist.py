@@ -100,16 +100,23 @@ def download(hist, bf, start: date, end: date) -> int:
             except Exception as e:  # noqa: BLE001
                 log.warning("bfhist %s: %s", path[-40:], str(e)[:120])
                 continue
-            db.executemany("INSERT OR REPLACE INTO bfhist VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-            db.execute("INSERT OR IGNORE INTO bfhist_files VALUES (?)", (path,))
+            def write(rows=rows, path=path):
+                db.executemany("INSERT OR REPLACE INTO bfhist VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("INSERT OR IGNORE INTO bfhist_files VALUES (?)", (path,))
+            _retry(write)
             n += 1
             if i % 200 == 0:
-                db.commit()
+                _retry(db.commit)
                 log.info("bfhist %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
                 bf.keep_alive()
-        db.commit()
+        _retry(db.commit)
         m = nxt
     return n
+
+
+def _retry(fn, *a):
+    from .oldraces import _retry as r
+    return r(fn, *a)
 
 
 def _norm(s: str) -> str:
