@@ -11,8 +11,10 @@ def _synthetic(seed=3, races=6000, planted=1.6):
     for r in range(races):
         p = rng.dirichlet(np.ones(8) * 2)
         toks = [{"a": int(rng.random() < .3), "b": int(rng.random() < .3), "c": int(rng.integers(3)),
-                 "d": int(rng.integers(4))} for _ in range(8)]
-        boost = np.array([planted if t["a"] and t["b"] else 1.0 for t in toks])
+                 "d": int(rng.integers(4)), "e": int(rng.random() < .5), "f": int(rng.random() < .5),
+                 "g": int(rng.random() < .5)} for _ in range(8)]
+        boost = np.array([(planted if t["a"] and t["b"] else 1.0) * (2.2 if t["e"] and t["f"] and t["g"] else 1.0)
+                          for t in toks])
         q = p * boost / (p * boost).sum()
         win = rng.choice(8, p=q)
         for h in range(8):
@@ -25,11 +27,13 @@ def test_miner_finds_planted_pair_and_luck_is_low():
     rules = {"min_period_n": 80, "min_n": 300, "period_ae": 1.03, "ae": 1.10, "z": 3.0,
              "neg_period_ae": 0.97, "neg_ae": 0.88, "neg_z": -3.0}
     res = mine(d, rules=rules, shuffles=2)
-    labels = [{res["names"][r["i"]], res["names"][r["j"]]} for r in res["found"]["pos"]]
+    labels = [{res["names"][t] for t in r["toks"]} for r in res["found"]["pos"]]
     assert {"a = 1", "b = 1"} in labels
-    assert max(res["luck"]) <= 2
+    tri = [{res["names"][t] for t in r["toks"]} for r in res["found"]["tri"]]
+    assert {"e = 1", "f = 1", "g = 1"} in tri
+    assert max(res["luck"]) <= 3 and max(res["luck3"]) <= 3
     txt = report(res, rules=rules)
-    assert "TOP ANGLES" in txt and "a = 1  +  b = 1" in txt
+    assert "TOP PAIRS" in txt and "a = 1  +  b = 1" in txt and "TOP TRIPLES" in txt
 
 
 def test_simulated_winner_one_per_race():
@@ -60,6 +64,7 @@ def test_collect_and_run_on_small_history(tmp_path):
     d = collect(h)
     assert len(d.per) == 24 * 5 and set(d.per) == {2}
     assert any(n.startswith("race: class = Class 4") for n in d.names)
+    assert "race: course = Newbury" in d.names and "race: trip = ≤2m1" in d.names
     txt = run(h, tmp_path, shuffles=1)
     assert "ANGLE MINER" in txt and (tmp_path / "miner_angles.json").exists()
 

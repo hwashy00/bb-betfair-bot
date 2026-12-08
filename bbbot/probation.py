@@ -28,11 +28,18 @@ def load_angles(base: Path) -> tuple[list[list[str]], str]:
     if not f.exists():
         return [], "no miner run yet"
     d = json.loads(f.read_text())
-    luck = d.get("luck") or []
-    chance = sum(luck) / len(luck) if luck else 0.0
-    if d.get("found", 0) <= chance + 2 * math.sqrt(max(chance, 1.0)):
-        return [], f"miner {d.get('date')}: {d.get('found', 0)} found vs ~{chance:.0f} by luck - nothing to test"
-    return [a["tokens"] for a in d.get("angles", [])[:40]], f"miner {d.get('date')}"
+    out, notes = [], []
+    for key, found, luck, label in (("angles", "found", "luck", "pairs"), ("triples", "found3", "luck3", "triples")):
+        lk = d.get(luck) or []
+        chance = sum(lk) / len(lk) if lk else 0.0
+        if lk and d.get(found, 0) > chance + 2 * math.sqrt(max(chance, 1.0)):
+            out += [a["tokens"] for a in d.get(key, [])[:40]]
+            notes.append(f"{label} {d.get(found, 0)} vs ~{chance:.0f} luck")
+        else:
+            notes.append(f"{label}: no better than luck")
+    if not out:
+        return [], f"miner {d.get('date')}: nothing beat luck - nothing to test"
+    return out, f"miner {d.get('date')} · " + " · ".join(notes)
 
 
 def _tokens(f: dict) -> set[str]:

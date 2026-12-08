@@ -27,18 +27,40 @@ def _period(day: str) -> int:
     return 0 if day < "2020-01-01" else 1 if day < "2024-01-01" else 2
 
 
+def _going_fine(g) -> str:
+    g = str(g or "").lower()
+    if "heavy" in g:
+        return "heavy"
+    if "soft" in g:
+        return "good to soft" if "good" in g else "soft"
+    if "firm" in g:
+        return "good to firm" if "good" in g else "firm"
+    return "good" if "good" in g else "?"
+
+
 def _ctx(r: dict, price: float, c: str) -> dict:
-    """Race-context 'factors' so the miner can find angles WITHIN a type of race or price range."""
+    """Race-context 'factors' so the miner can find angles WITHIN a type of race, track, ground, trip,
+    age, month or price range."""
     from .factors import _class_band
 
     cls = "Ireland" if r.get("region") == "IRE" else _class_band(r.get("cls"))
     fld = r.get("field") or 0
-    return {
+    dist = r.get("dist") or 0
+    age = r.get("age")
+    day = str(r.get("date") or "")
+    out = {
         "race: class": f"{cls} {'handicap' if r.get('hcap') else 'non-handicap'}",
         "race: type": r.get("rtype") or c,
         "race: field": "≤7" if fld <= 7 else "8-11" if fld <= 11 else "12-15" if fld <= 15 else "16+",
+        "race: course": r.get("course") or None,
+        "race: going": _going_fine(r.get("going")),
+        "race: trip": None if not dist else "≤2m1" if dist <= 17.5 else "2m2-2m5" if dist <= 21.5
+        else "2m6-3m1" if dist <= 25.5 else "3m2+",
+        "age": None if not age else ("10+" if age >= 10 else str(int(age))),
+        "month": day[5:7] or None,
         "price": "<3" if price < 3 else "3-5" if price < 5 else "5-10" if price < 10 else "10-20" if price < 20 else "20+",
     }
+    return {k: v for k, v in out.items() if v is not None}
 
 
 class Data:
@@ -127,13 +149,54 @@ def _tables(cols: np.ndarray, rows: np.ndarray, nrun: int, T: int, weights: dict
     return out
 
 
-def mine(d: Data, rules: dict = RULES, shuffles: int = 2, seed: int = 7, max_tokens: int = 1500) -> dict:
+def _tables3(cols: np.ndarray, rows: np.ndarray, nrun: int, T: int, I: np.ndarray, J: np.ndarray,
+             weights: dict, chunk: int = 20000) -> dict:
+    """For every seed pair q = (I[q], J[q]) and every token k: sum of each weight over runners having all three."""
+    K = len(I)
+    out = {k: np.zeros((T, K)) for k in weights}
+    if K == 0:
+        return out
+    for s in range(0, nrun, chunk):
+        e = min(nrun, s + chunk)
+        lo, hi = np.searchsorted(rows, s), np.searchsorted(rows, e)
+        X = np.zeros((e - s, T), dtype=np.float32)
+        X[rows[lo:hi] - s, cols[lo:hi]] = 1.0
+        P = X[:, I] * X[:, J]
+        for k, w in weights.items():
+            out[k] += ((X * w[s:e, None].astype(np.float32)).T @ P).astype(np.float64)
+    return out
+
+
+def _pooled(tab: list[dict]):
+    n = np.stack([t["n"] for t in tab])
+    w = np.stack([t["w"] for t in tab])
+    e = np.stack([t["e"] for t in tab])
+    v = np.stack([t["v"] for t in tab])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ae = np.where(e > 0, w / e, 0.0)
+        N, W, E, V = n.sum(0), w.sum(0), e.sum(0), v.sum(0)
+        AE = np.where(E > 0, W / E, 0.0)
+        Z = np.where(V > 0, (W - E) / np.sqrt(V), 0.0)
+    return n, ae, N, AE, Z
+
+
+def _passes(n, ae, N, AE, Z, rules: dict, extra_mask):
+    enough = (n >= rules["min_period_n"]).all(0) & (N >= rules["min_n"]) & extra_mask
+    pos = enough & (ae >= rules["period_ae"]).all(0) & (AE >= rules["ae"]) & (Z >= rules["z"])
+    neg = enough & (ae <= rules["neg_period_ae"]).all(0) & (AE <= rules["neg_ae"]) & (Z <= rules["neg_z"])
+    return pos, neg
+
+
+def mine(d: Data, rules: dict = RULES, shuffles: int = 2, seed: int = 7, max_tokens: int = 1500,
+         seeds: int = 400) -> dict:
+    """Singles + pairs of every factor value, then triples grown from the `seeds` most promising pairs.
+    The WHOLE search (including choosing the seed pairs) is repeated on shuffled results for the luck count."""
     flat, offs, per, price, won, race = d.arrays()
     nrun = len(per)
     p = 1.0 / price
     band = _band(price)
     run_of = np.repeat(np.arange(nrun), np.diff(offs))
-    # keep tokens with enough runners in EVERY period
+    # a token with < min_period_n runners in any period can't be part of a survivor, so this cut loses nothing
     cnt = np.stack([np.bincount(flat[per[run_of] == k], minlength=len(d.names)) for k in range(3)])
     keep = np.where((cnt >= rules["min_period_n"]).all(0))[0]
     if len(keep) > max_tokens:
@@ -144,130 +207,145 @@ def mine(d: Data, rules: dict = RULES, shuffles: int = 2, seed: int = 7, max_tok
     names = [d.names[i] for i in keep]
     sel = remap[flat] >= 0
     t_cols, t_rows = remap[flat][sel], run_of[sel]
-
     capped = price <= 50
     pl = np.where(capped, np.where(won > 0, (price - 1) * 0.98, -1.0), 0.0)
+    groups = []
+    for k in range(3):
+        idx = np.where(per == k)[0]
+        pos = np.full(nrun, -1)
+        pos[idx] = np.arange(len(idx))
+        rm = per[t_rows] == k
+        groups.append((idx, pos[t_rows[rm]], t_cols[rm]))
 
-    def period_tables(wins: np.ndarray, extra: bool) -> list[dict]:
-        res = []
-        for k in range(3):
-            m = per == k
-            idx = np.where(m)[0]
-            if len(idx) == 0:
-                res.append({key: np.zeros((T, T)) for key in ("n", "w", "e", "v", "pl", "cn")})
-                continue
-            pos = np.full(nrun, -1)
-            pos[idx] = np.arange(len(idx))
-            rm = m[t_rows]
-            rows_k, cols_k = pos[t_rows[rm]], t_cols[rm]
+    def search(wins: np.ndarray, real: bool) -> dict:
+        wts_all, pair_tab = [], []
+        for idx, rows_k, cols_k in groups:
             ea = _adj_expected(p[idx], band[idx], wins[idx])
-            wts = {"w": wins[idx], "e": ea, "v": ea * (1 - np.clip(ea, 0, 0.99))}
-            if extra:
-                wts.update({"n": np.ones(len(idx)), "pl": pl[idx], "cn": capped[idx].astype(np.float64)})
-            res.append(_tables(cols_k, rows_k, len(idx), T, wts))
-        return res
+            wts = {"n": np.ones(len(idx)), "w": wins[idx], "e": ea, "v": ea * (1 - np.clip(ea, 0, 0.99))}
+            if real:
+                wts.update({"pl": pl[idx], "cn": capped[idx].astype(np.float64)})
+            wts_all.append(wts)
+            pair_tab.append(_tables(cols_k, rows_k, len(idx), T, wts))
+        n, ae, N, AE, Z = _pooled(pair_tab)
+        single = np.diag(N)
+        upper = np.triu(np.ones((T, T), dtype=bool))
+        newinfo = np.eye(T, dtype=bool) | (N < 0.85 * np.minimum(single[:, None], single[None, :]))
+        ppos, pneg = _passes(n, ae, N, AE, Z, rules, upper & newinfo)
+        # seed pairs for triples: big enough to split again, already leaning the right way in every period
+        cand = np.triu(np.ones((T, T), dtype=bool), 1) & (n >= 2 * rules["min_period_n"]).all(0) \
+            & (ae >= 1.0).all(0) & (AE >= 1.05)
+        ci, cj = np.where(cand)
+        order = np.argsort(-Z[ci, cj])[:seeds]
+        I, J = ci[order], cj[order]
+        trip_tab = [_tables3(cols_k, rows_k, len(idx), T, I, J, wts_all[k])
+                    for k, (idx, rows_k, cols_k) in enumerate(groups)]
+        n3, ae3, N3, AE3, Z3 = _pooled(trip_tab)
+        kk = np.arange(T)[:, None]
+        if len(I):
+            base3 = np.minimum(np.minimum(N[I, J][None, :], N[kk, I[None, :]]), N[kk, J[None, :]])
+            new3 = (N3 < 0.85 * base3) & (kk != I[None, :]) & (kk != J[None, :])
+        else:
+            new3 = np.zeros((T, 0), dtype=bool)
+        tpos, _ = _passes(n3, ae3, N3, AE3, Z3, rules, new3)
+        uniq: dict = {}  # the same triple can grow from any of its three pairs: count it once
+        for k, q in zip(*np.where(tpos)):
+            key = tuple(sorted((int(I[q]), int(J[q]), int(k))))
+            if key not in uniq or Z3[k, q] > uniq[key][1]:
+                uniq[key] = (int(k), float(Z3[k, q]), int(q))
+        out = {"pairs": int(ppos.sum()), "triples": len(uniq),
+               "tests": int(((n >= rules["min_period_n"]).all(0) & upper & newinfo).sum()),
+               "tests3": int(((n3 >= rules["min_period_n"]).all(0) & new3).sum())}
+        if not real:
+            return out
 
-    real = period_tables(won, extra=True)
-    found = _survivors(real, real, rules)
+        def row(per_n, per_ae, tot_n, tot_ae, z, plv, cnv, toks, sign):
+            return {"toks": [int(t) for t in toks], "n": int(tot_n), "ae": float(tot_ae), "z": float(z),
+                    "periods": [float(x) for x in per_ae], "pn": [int(x) for x in per_n],
+                    "roi": float(plv / cnv) if cnv else 0.0,
+                    "worst": float(min(per_ae) if sign > 0 else max(per_ae))}
+        PL, CN = sum(t["pl"] for t in pair_tab), sum(t["cn"] for t in pair_tab)
+        PL3, CN3 = sum(t["pl"] for t in trip_tab), sum(t["cn"] for t in trip_tab)
+
+        def pair_rows(mask, sign):
+            rs = [row(n[:, i, j], ae[:, i, j], N[i, j], AE[i, j], Z[i, j], PL[i, j], CN[i, j],
+                      [i] if i == j else [i, j], sign) for i, j in zip(*np.where(mask))]
+            rs.sort(key=lambda r: (-r["worst"], -r["z"]) if sign > 0 else (r["worst"], r["z"]))
+            return rs
+        trips = [row(n3[:, k, q], ae3[:, k, q], N3[k, q], AE3[k, q], Z3[k, q], PL3[k, q], CN3[k, q], key, 1)
+                 for key, (k, _z, q) in uniq.items()]
+        trips.sort(key=lambda r: (-r["worst"], -r["z"]))
+        out.update({"pos": pair_rows(ppos, 1), "neg": pair_rows(pneg, -1), "tri": trips})
+        return out
+
+    found = search(won, True)
     luck = []
     rng = np.random.default_rng(seed)
     for _ in range(shuffles):
-        fake = period_tables(simulate_wins(p, race.astype(np.int64), rng), extra=False)
-        for k in range(3):
-            fake[k]["n"] = real[k]["n"]
-        luck.append(len(_survivors(fake, real, rules)["pos"]))
-    n_tests = int(np.triu((np.stack([real[k]["n"] for k in range(3)]) >= rules["min_period_n"]).all(0)).sum())
-    return {"names": names, "found": found, "luck": luck, "tests": n_tests, "tokens": T,
-            "runners": [int((per == k).sum()) for k in range(3)]}
-
-
-def _survivors(tab: list[dict], real: list[dict], rules: dict) -> dict:
-    n = np.stack([t["n"] for t in tab])
-    w = np.stack([t["w"] for t in tab])
-    e = np.stack([t["e"] for t in tab])
-    v = np.stack([t["v"] for t in tab])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ae = np.where(e > 0, w / e, 0.0)
-        N, W, E, V = n.sum(0), w.sum(0), e.sum(0), v.sum(0)
-        AE = np.where(E > 0, W / E, 0.0)
-        Z = np.where(V > 0, (W - E) / np.sqrt(V), 0.0)
-    T = N.shape[0]
-    single = np.diag(N)
-    upper = np.triu(np.ones((T, T), dtype=bool))
-    # a pair that is (almost) the same horses as one of its parts adds nothing new
-    newinfo = np.eye(T, dtype=bool) | (N < 0.85 * np.minimum(single[:, None], single[None, :]))
-    enough = (n >= rules["min_period_n"]).all(0) & (N >= rules["min_n"]) & upper & newinfo
-    pos = enough & (ae >= rules["period_ae"]).all(0) & (AE >= rules["ae"]) & (Z >= rules["z"])
-    neg = enough & (ae <= rules["neg_period_ae"]).all(0) & (AE <= rules["neg_ae"]) & (Z <= rules["neg_z"])
-
-    def rows(mask, sign):
-        ii, jj = np.where(mask)
-        out = []
-        for i, j in zip(ii.tolist(), jj.tolist()):
-            pl = sum(real[k]["pl"][i, j] for k in range(3))
-            cn = sum(real[k]["cn"][i, j] for k in range(3))
-            out.append({"i": i, "j": j, "n": int(N[i, j]), "ae": float(AE[i, j]), "z": float(Z[i, j]),
-                        "periods": [float(x) for x in ae[:, i, j]], "pn": [int(x) for x in n[:, i, j]],
-                        "roi": float(pl / cn) if cn else 0.0,
-                        "worst": float(ae[:, i, j].min() if sign > 0 else ae[:, i, j].max())})
-        out.sort(key=lambda r: (-r["worst"], -r["z"]) if sign > 0 else (r["worst"], r["z"]))
-        return out
-    return {"pos": rows(pos, 1), "neg": rows(neg, -1)}
+        fake = search(simulate_wins(p, race.astype(np.int64), rng), False)
+        luck.append((fake["pairs"], fake["triples"]))
+    return {"names": names, "found": found, "luck": [a for a, _ in luck], "luck3": [b for _, b in luck],
+            "tokens": T, "runners": [int((per == k).sum()) for k in range(3)]}
 
 
 def _label(names: list[str], r: dict) -> str:
-    a, b = names[r["i"]], names[r["j"]]
-    return a if r["i"] == r["j"] else f"{a}  +  {b}"
+    return "  +  ".join(names[t] for t in r["toks"])
 
 
-def report(res: dict, top: int = 25, neg_top: int = 12, rules: dict = RULES) -> str:
-    names, found, luck = res["names"], res["found"], res["luck"]
-    real_n = len(found["pos"])
+def _verdict(real_n: int, luck: list) -> tuple[float, str]:
     chance = sum(luck) / len(luck) if luck else float("nan")
     if not luck:
-        verdict = "(no shuffle check run)"
-    elif real_n >= 3 * max(chance, 1):
-        verdict = "✅ far more than luck gives - real angles are likely in here"
-    elif real_n > chance + 2 * math.sqrt(max(chance, 1)):
-        verdict = "🟡 a bit more than luck - treat the top ones as candidates only"
-    else:
-        verdict = "❌ no more than luck gives - nothing here to trust yet"
+        return chance, "(no shuffle check run)"
+    if real_n >= 3 * max(chance, 1):
+        return chance, "✅ far more than luck gives - real angles are likely in here"
+    if real_n > chance + 2 * math.sqrt(max(chance, 1)):
+        return chance, "🟡 a bit more than luck - treat the top ones as candidates only"
+    return chance, "❌ no more than luck gives - nothing here to trust yet"
+
+
+def report(res: dict, top: int = 25, neg_top: int = 12, top3: int = 15, rules: dict = RULES) -> str:
+    names, found = res["names"], res["found"]
+    ch2, v2 = _verdict(len(found["pos"]), res["luck"])
+    ch3, v3 = _verdict(len(found["tri"]), res.get("luck3") or [])
     out = [f"⛏️ ANGLE MINER · {date.today().isoformat()}",
            f"Runners {' / '.join(f'{p} {n:,}' for p, n in zip(PERIODS, res['runners']))}",
-           f"{res['tokens']} factor values · {res['tests']:,} single + paired angles tested",
+           f"{res['tokens']} factor values · {found['tests']:,} singles+pairs and {found['tests3']:,} triples tested",
            f"Rule: beats same-price horses in ALL 3 periods (≥{rules['period_ae']}), overall ≥{rules['ae']}, "
            f"z≥{rules['z']}, n≥{rules['min_period_n']} each period",
-           f"Found {real_n} · luck alone finds ~{chance:.0f} (shuffled results, {len(luck)} runs)",
-           verdict, "",
-           "TOP ANGLES · vs same price 16-19 / 20-23 / 24-26 · overall · runners · ROI (pre-2024 at fair SP)"]
-    seen = set()
-    k = 0
-    for r in found["pos"]:
-        if (r["n"], round(r["ae"], 4)) in seen:
-            continue
-        seen.add((r["n"], round(r["ae"], 4)))
-        k += 1
-        if k > top:
-            break
-        pp = " / ".join(f"{x:.2f}" for x in r["periods"])
-        out.append(f"{k}. {_label(names, r)}\n   {pp} · {r['ae']:.2f} z{r['z']:+.1f} · n{r['n']} · ROI {r['roi']:+.0%}")
-    if found["neg"]:
-        out += ["", "WORST (avoid / lay candidates)"]
-        for r in found["neg"][:neg_top]:
+           f"PAIRS: found {len(found['pos'])} · luck alone ~{ch2:.0f} ({len(res['luck'])} shuffled runs) · {v2}",
+           f"TRIPLES: found {len(found['tri'])} · luck alone ~{ch3:.0f} · {v3}", "",
+           "TOP PAIRS · vs same price 16-19 / 20-23 / 24-26 · overall · runners · ROI (pre-2024 at fair SP)"]
+
+    def block(rows, limit, numbered=True):
+        seen, k, lines = set(), 0, []
+        for r in rows:
+            if (r["n"], round(r["ae"], 4)) in seen:
+                continue
+            seen.add((r["n"], round(r["ae"], 4)))
+            k += 1
+            if k > limit:
+                break
             pp = " / ".join(f"{x:.2f}" for x in r["periods"])
-            out.append(f"• {_label(names, r)}\n   {pp} · {r['ae']:.2f} z{r['z']:+.1f} · n{r['n']}")
+            lines.append(f"{k if numbered else '•'}{'.' if numbered else ''} {_label(names, r)}\n"
+                         f"   {pp} · {r['ae']:.2f} z{r['z']:+.1f} · n{r['n']} · ROI {r['roi']:+.0%}")
+        return lines
+    out += block(found["pos"], top)
+    if found["tri"]:
+        out += ["", "TOP TRIPLES"] + block(found["tri"], top3)
+    if found["neg"]:
+        out += ["", "WORST (avoid / lay candidates)"] + block(found["neg"], neg_top, numbered=False)
     return "\n".join(out)
 
 
 def save(res: dict, base: Path) -> None:
-    names = res["names"]
-    keep = [{"tokens": sorted({names[r["i"]], names[r["j"]]}), **{k: r[k] for k in ("n", "ae", "z", "periods", "pn", "roi")}}
-            for r in res["found"]["pos"][:100]]
-    neg = [{"tokens": sorted({names[r["i"]], names[r["j"]]}), **{k: r[k] for k in ("n", "ae", "z", "periods")}}
-           for r in res["found"]["neg"][:50]]
-    (base / "miner_angles.json").write_text(json.dumps({"date": date.today().isoformat(), "luck": res["luck"],
-                                                         "found": len(res["found"]["pos"]), "angles": keep,
-                                                         "negatives": neg}, indent=1))
+    names, f = res["names"], res["found"]
+
+    def pack(rows, limit):
+        return [{"tokens": sorted({names[t] for t in r["toks"]}), **{k: r[k] for k in ("n", "ae", "z", "periods", "pn", "roi")}}
+                for r in rows[:limit]]
+    (base / "miner_angles.json").write_text(json.dumps(
+        {"date": date.today().isoformat(), "luck": res["luck"], "found": len(f["pos"]), "angles": pack(f["pos"], 100),
+         "luck3": res.get("luck3"), "found3": len(f["tri"]), "triples": pack(f["tri"], 60),
+         "negatives": pack(f["neg"], 50)}, indent=1))
 
 
 def run(hist, base: Path, shuffles: int = 2) -> str:
