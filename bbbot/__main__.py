@@ -1073,6 +1073,28 @@ def cmd_bumpers(cfg: Config) -> None:
     print(bumpers_text(b, min_score=0))
 
 
+def cmd_fbdl(cfg: Config) -> None:
+    """football-data.co.uk history (2012/13 on, ~22 leagues) into football.sqlite. Re-run any time:
+    finished seasons are skipped, the last two refresh. --refresh = re-download everything."""
+    from . import football
+
+    base = Path(cfg.db_path).resolve().parent
+    t = time.time()
+    print(football.download(str(base / "football.sqlite"), refresh="--refresh" in sys.argv))
+    print(f"({time.time() - t:.0f}s)")
+
+
+def cmd_fbedge(cfg: Config) -> None:
+    """Test football angles by CLV vs Pinnacle close. --only=luck,rest,... to run some sections."""
+    from . import football
+
+    base = Path(cfg.db_path).resolve().parent
+    only = next((set(a.split("=")[1].split(",")) for a in sys.argv if a.startswith("--only=")), None)
+    t = time.time()
+    print(football.analyse(str(base / "football.sqlite"), only))
+    print(f"({time.time() - t:.0f}s)")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
     ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
@@ -1097,7 +1119,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders"])
+    ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
+    ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1106,7 +1130,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge}[
         args.command
     ](cfg)
 

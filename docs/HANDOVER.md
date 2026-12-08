@@ -20,6 +20,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   site 2.23) – CLV measured on the same feed may flatter. Alerts now show "Pinnacle shown in feed", warn on
   8%+ edges, re-alert only on 3%+ better price. TODO: cross-check closing prices across both feeds.
 - `unders` command: Under/Over 2.5 ROI from football-data.co.uk (free CSVs, ~20 leagues, 2015/16+).
+- `fbdl` → `/opt/bbbot/football.sqlite` (football-data.co.uk 2012/13+, ~22 leagues: stats, referee, open +
+  close Pinnacle/max/avg/B365/BFE for 1X2, O/U 2.5, AH). `fbedge [--only=market,luck,promoted,rest,ref]`
+  tests angles by CLV (open Pinnacle vs de-margined close), split 2012-19 / 2019+.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
