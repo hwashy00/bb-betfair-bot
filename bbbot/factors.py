@@ -701,6 +701,13 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
         if only_class and (not r["hcap"] or _class_band(r["cls"]) != only_class):
             continue
         allrows.append({"bsp": bsp, "won": won})
+        # year-by-year view of the two live angles
+        if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
+            f["YEAR core angle"] = day[:4]
+            if f.get("CORE yes × class") in ("Class 4", "Ireland"):
+                f["YEAR core ⭐ Class 4 / Ireland"] = day[:4]
+        if r["hcap"] and _class_band(r["cls"]) == "Class 3" and f.get("LTO race hot × close") == "cold, beaten far":
+            f["YEAR Class 3 angle"] = day[:4]
         dates.append(day)
         if f.get("going record") == "fails":
             f["DRILL going fails × price"] = "BSP <5" if bsp < 5 else "BSP 5-15" if bsp < 15 else "BSP 15+"
