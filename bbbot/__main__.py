@@ -244,7 +244,11 @@ def _run_alerts(cfg: Config) -> None:
     if rs:
         log.info("racing on: %s, place value in the last %g min", ",".join(cfg.race_countries), cfg.race_window_min)
     last_race_close = 0.0
-    ped_day = ""
+    _ped_file = Path(cfg.db_path).resolve().parent / "last_daily_racing.txt"
+    try:  # remember across restarts, so updates don't resend the daily racing message
+        ped_day = _ped_file.read_text().strip()
+    except OSError:
+        ped_day = ""
     pace = None
     if rs and cfg.racingapi_user and cfg.racingapi_pass:
         from .pace import RacingApi
@@ -361,6 +365,10 @@ def _run_alerts(cfg: Config) -> None:
                 today_s = time.strftime("%Y-%m-%d", time.gmtime())
                 if pace and ped_day != today_s:
                     ped_day = today_s
+                    try:
+                        _ped_file.write_text(today_s)
+                    except OSError:
+                        pass
                     try:  # keep 12 months of results fresh, then rate today's bumpers on pedigree
                         from .history import History, bumpers_text, log_picks, todays_bumpers
 
