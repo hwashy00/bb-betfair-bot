@@ -503,6 +503,9 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         trip = "2m-2m3" if t["dist"] < 19.5 else "2m4-2m7" if t["dist"] < 23.5 else "3m+"
     if rt and c in "HC":
         f["race type (all runners)"] = f"{rt} {'chase' if c == 'C' else 'hurdle'}"
+    # Harry: in novices' handicaps marks are less reliable - lean on hot form instead
+    if rt in ("novices' handicap", "open handicap") and f.get("LTO race hot × close"):
+        f["hot form × handicap type"] = f"{rt}: {f['LTO race hot × close']}"
     if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
         if rt:
             f["CORE × race type"] = rt
