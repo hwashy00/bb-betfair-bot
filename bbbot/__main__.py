@@ -873,6 +873,25 @@ def cmd_morning(cfg: Config) -> None:
     print(f"morning prices recorded for {n} core picks")
 
 
+def cmd_bfhistdl(cfg: Config) -> None:
+    """Betfair BASIC historic data (free, 1-min last traded price) for GB/IE WIN markets. Resumable."""
+    from datetime import date as _d, timedelta as _td
+
+    from . import bfhist
+    from .history import History
+
+    base = Path(cfg.db_path).resolve().parent
+    h = History(str(base / "history.sqlite"))
+    if "--test" in sys.argv:
+        print(bfhist.early_test(h))
+        return
+    start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2024-01-01"))
+    t = time.time()
+    n = bfhist.download(h, _bf(cfg), start, _d.today() - _td(days=1))
+    print(f"processed {n} market files in {time.time() - t:.0f}s;",
+          h.db.execute("SELECT COUNT(*) FROM bfhist").fetchone()[0], "runners stored")
+
+
 def cmd_card(cfg: Config) -> None:
     """Today's NH races priced: our odds vs Betfair."""
     from .history import History
@@ -959,12 +978,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
     ap.add_argument("--index", action="store_true", help="cardsdl: build racecard facts (cardx) + travel distances")
+    ap.add_argument("--test", action="store_true", help="bfhistdl: run the early-price vs BSP test")
+    ap.add_argument("--from", dest="from_", default=None, help="bfhistdl: start date YYYY-MM-DD")
     ap.add_argument("--coverage", action="store_true", help="cardsdl: just report what the stored cards contain")
     ap.add_argument("--date", default=None, help="cardprobe: YYYY-MM-DD")
     ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -973,7 +994,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl}[
         args.command
     ](cfg)
 

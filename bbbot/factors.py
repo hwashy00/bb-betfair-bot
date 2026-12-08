@@ -560,7 +560,7 @@ COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bs
 
 
 def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None,
-                codes: str = "HCB"):
+                codes: str = "HCB", with_row: bool = False):
     """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
     db = hist.db
     read = hist.db.cursor()
@@ -580,7 +580,8 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
         else:
             want = (not r["in_hist"] and r["date"] >= older) if older else r["in_hist"]
         if want and r["bsp"] and r["region"] in regions and code(r["type"]) in codes:
-            yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"]
+            out = (factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"])
+            yield (*out, r) if with_row else out
         prev.append(r)
 
 
