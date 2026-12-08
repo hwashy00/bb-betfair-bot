@@ -719,11 +719,25 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
     groups: dict[tuple, dict[str, list]] = defaultdict(dict)
     months: dict[str, int] = defaultdict(int)
     base_acc = [0.0] * 8
+    # price-band adjustment: per factor, expected wins split by price band, plus the same for ALL runners,
+    # so a factor is compared with other horses at the same price (removes favourite-longshot bias)
+    bands = (3.0, 5.0, 10.0, 20.0, 50.0)
+    band_all = [[0.0, 0.0] for _ in range(len(bands) + 1)]   # [wins, expected]
+    band_grp: dict[tuple, list] = defaultdict(lambda: [0.0] * (len(bands) + 1))
+
+    def band_of(price):
+        for i, b in enumerate(bands):
+            if price < b:
+                return i
+        return len(bands)
     first_day, last_day = "9999", "0000"
     for f, bsp, won, day, c, _rid, r in target_rows(hist, older=older, codes=codes, with_row=True, era=era):
         if only_class and (not r["hcap"] or _class_band(r["cls"]) != only_class):
             continue
         _acc_add(base_acc, bsp, won)
+        bi = band_of(bsp)
+        band_all[bi][0] += won
+        band_all[bi][1] += 1 / bsp
         # year-by-year view of the two live angles
         if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
             f["YEAR core angle"] = day[:4]
@@ -742,6 +756,7 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
                 if a is None:
                     a = groups[(k, v)][m] = [0.0] * 8
                 _acc_add(a, bsp, won)
+                band_grp[(k, v)][bi] += 1 / bsp
     if not months:
         return "No targets - run factorindex first."
     total, run, mid = sum(months.values()), 0, None
@@ -778,13 +793,23 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
         if older:
             for d in (s, a, b):
                 d["ae"] /= base
+        # A/E vs horses at the same price: expected = sum over bands of (expected × that band's overall A/E)
+        e_adj = sum(e * (band_all[i][0] / band_all[i][1] if band_all[i][1] else 1.0)
+                    for i, e in enumerate(band_grp[(k, v)]))
+        adj = (tot[1] / e_adj) if e_adj else 0.0
         tag = ("✅" if a["ae"] > 1.05 and b["ae"] > 1.05 and s["z"] > 2 else
                "❌" if a["ae"] < 0.95 and b["ae"] < 0.95 and s["z"] < -2 else "  ")
         if k != last_k:
             out.append(f"\n{k}")
             last_k = k
         out.append(f"{tag} {str(v)[:22]:22} n{s['n']:<6} A/E {s['ae']:.2f} ({a['ae']:.2f}/{b['ae']:.2f})"
-                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%}" + (f" · LAY {s['lay']:+.0%}" if s["ae"] < 0.97 else ""))
+                   f" z{s['z']:+.1f} ROI {s['roi']:+.0%} · vs same price {adj:.2f}"
+                   + (f" · LAY {s['lay']:+.0%}" if s["ae"] < 0.97 else ""))
+    out.append("\nALL RUNNERS by price (shows the favourite-longshot bias of the benchmark):")
+    names = ["<3.0", "3-5", "5-10", "10-20", "20-50", "50+"]
+    for i, (w, e) in enumerate(band_all):
+        if e:
+            out.append(f"  {names[i]:6} A/E {w / e:.2f} (wins {int(w)}, expected {e:.0f})")
     return "\n".join(out)
 
 
