@@ -646,8 +646,10 @@ COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bs
 
 
 def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None,
-                codes: str = "HCB", with_row: bool = False, era: tuple | None = None):
-    """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
+                codes: str = "HCB", with_row: bool = False, era: tuple | None = None,
+                bsp_from: str | None = None):
+    """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse.
+    era + bsp_from: old seasons at fair SP AND runs from bsp_from on at real BSP, in one pass (miner)."""
     db = hist.db
     read = hist.db.cursor()
     prev: list[dict] = []
@@ -665,7 +667,9 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
         if r["brank"] and fld >= 4 and r["bsp"]:
             fin = r["pos"] if r["pos"] else fld
             r["pve"] = (r["brank"] - fin) / fld
-        if era:
+        if era and bsp_from and r["date"] >= bsp_from:
+            want = bool(r["bsp"])
+        elif era:
             want = era[0] <= r["date"] <= era[1] and bool(r["sp"]) and r["race_id"] in over
             if want:
                 r = dict(r, bsp=r["sp"] * over[r["race_id"]])  # fair price: probabilities sum to 1

@@ -315,6 +315,11 @@ def _run_alerts(cfg: Config) -> None:
                                                   rs.bf if rs else None))
                 except Exception as e:  # noqa: BLE001
                     note.send(f"picks failed: {e}")
+            elif cmd == "/miner":
+                f = Path(cfg.db_path).resolve().parent / "miner_report.txt"
+                txt = f.read_text() if f.exists() else "No miner run yet."
+                for i in range(0, len(txt), 3900):
+                    note.send(txt[i:i + 3900])
             elif cmd == "/sports":
                 note.send(sports_text(cfg))
             elif cmd == "/leagues":
@@ -326,7 +331,7 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
-                          "/picks – today's core-angle horses with live prices\n/card – our odds vs Betfair, next 3 NH races\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
+                          "/picks – today's core-angle horses with live prices\n/card – our odds vs Betfair, next 3 NH races\n/miner – latest angle-miner results\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -988,6 +993,27 @@ def cmd_olddl(cfg: Config) -> None:
           h.db.execute("SELECT COUNT(*) FROM oldraces").fetchone()[0], "in total")
 
 
+def cmd_mine(cfg: Config) -> None:
+    """Weekly angle miner: every factor + every pair, 3 periods, vs same-price horses, with a luck check."""
+    from . import miner
+    from .history import History
+    from .notify import Notifier
+
+    base = Path(cfg.db_path).resolve().parent
+    shuffles = 2
+    for a in sys.argv:
+        if a.startswith("--shuffles="):
+            shuffles = int(a.split("=", 1)[1])
+    note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    try:
+        text = miner.run(History(str(base / "history.sqlite")), base, shuffles=shuffles)
+        print(text)
+        note.send(text[:3900] + ("\n… (full list: /miner)" if len(text) > 3900 else ""))
+    except Exception as e:  # noqa: BLE001
+        log.exception("mine")
+        note.send(f"⚠️ angle miner failed: {e}")
+
+
 def cmd_unders(cfg: Config) -> None:
     """Do unders beat the market? Free football-data.co.uk history, ~20 leagues, 2015/16 on."""
     from . import unders
@@ -1121,7 +1147,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
     ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "mine"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1130,7 +1156,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "mine": cmd_mine}[
         args.command
     ](cfg)
 

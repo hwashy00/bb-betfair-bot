@@ -1,0 +1,64 @@
+import numpy as np
+
+from bbbot.miner import Data, mine, report, simulate_wins
+
+
+def _synthetic(seed=3, races=6000, planted=1.6):
+    """Races of 8 at fair prices; factor tokens are random, except horses with BOTH 'a=1' and 'b=1' win more."""
+    rng = np.random.default_rng(seed)
+    d = Data()
+    days = ["2017-05-01", "2021-05-01", "2025-05-01"]
+    for r in range(races):
+        p = rng.dirichlet(np.ones(8) * 2)
+        toks = [{"a": int(rng.random() < .3), "b": int(rng.random() < .3), "c": int(rng.integers(3)),
+                 "d": int(rng.integers(4))} for _ in range(8)]
+        boost = np.array([planted if t["a"] and t["b"] else 1.0 for t in toks])
+        q = p * boost / (p * boost).sum()
+        win = rng.choice(8, p=q)
+        for h in range(8):
+            d.add(toks[h], 1 / p[h], h == win, days[r % 3], r)
+    return d
+
+
+def test_miner_finds_planted_pair_and_luck_is_low():
+    d = _synthetic()
+    rules = {"min_period_n": 80, "min_n": 300, "period_ae": 1.03, "ae": 1.10, "z": 3.0,
+             "neg_period_ae": 0.97, "neg_ae": 0.88, "neg_z": -3.0}
+    res = mine(d, rules=rules, shuffles=2)
+    labels = [{res["names"][r["i"]], res["names"][r["j"]]} for r in res["found"]["pos"]]
+    assert {"a = 1", "b = 1"} in labels
+    assert max(res["luck"]) <= 2
+    txt = report(res, rules=rules)
+    assert "TOP ANGLES" in txt and "a = 1  +  b = 1" in txt
+
+
+def test_simulated_winner_one_per_race():
+    rng = np.random.default_rng(1)
+    race = np.repeat(np.arange(50), 6)
+    p = np.tile(np.array([.4, .2, .15, .1, .1, .05]), 50)
+    w = simulate_wins(p, race, rng)
+    assert w.reshape(50, 6).sum(1).tolist() == [1.0] * 50
+
+
+def test_collect_and_run_on_small_history(tmp_path):
+    import json
+    import random
+
+    from bbbot.factors import build_index
+    from bbbot.history import History
+    from bbbot.miner import collect, run
+    from tests.test_factors import _race
+
+    rng = random.Random(1)
+    h = History(str(tmp_path / "h.sqlite"))
+    horses = [f"h{i}" for i in range(8)]
+    for i, day in enumerate([f"2026-{m:02d}-{d:02d}" for m in range(1, 13) for d in (3, 17)]):
+        rc = _race(i, day, horses, rng)
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], day, json.dumps(rc)))
+    h.db.commit()
+    build_index(h)
+    d = collect(h)
+    assert len(d.per) == 24 * 5 and set(d.per) == {2}
+    assert any(n.startswith("race: class = Class 4") for n in d.names)
+    txt = run(h, tmp_path, shuffles=1)
+    assert "ANGLE MINER" in txt and (tmp_path / "miner_angles.json").exists()

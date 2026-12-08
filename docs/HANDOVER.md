@@ -39,3 +39,13 @@ Negatives (fade/filter): won or ran close LTO in a weak ("cold") race, top weigh
 race last year, headgear 2nd-4th time, 3+ bumpers before hurdling.
 Class 3 angle (promising, not proven): beaten far LTO in a weak race (1.08 / 1.39).
 In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair SP (incl. YEAR lines).
+
+## Angle miner (bbbot/miner.py) – added 2026-12-08
+- `python -m bbbot mine` (cron Sunday 03:00 UTC, Telegram summary; `/miner` shows the full latest list).
+- Racing: every factor token + every pair, three periods (2016-19 / 2020-23 at fair SP, 2024-26 at BSP),
+  A/E vs same-price horses per period, survivors must beat 1.03 in all 3 and 1.10 overall with z≥3.
+  Luck check = same search on results simulated from market prices (`simulate_wins`).
+- Engine is sport-agnostic: build a `miner.Data`, call `d.add(tokens: dict, price, won, day, event_id)` per
+  selection (price = fair closing price, e.g. Pinnacle de-vigged), then `mine(d)` / `report(res)`.
+  Periods come from `_period(day)` – for football, pass days mapped into the 3 periods you want.
+  Football chat: plug in here rather than writing a second miner.
