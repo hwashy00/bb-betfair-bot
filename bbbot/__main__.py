@@ -941,6 +941,31 @@ def cmd_oddsdl(cfg: Config) -> None:
     print(oddshist.test(h))
 
 
+def cmd_oldprobe(cfg: Config) -> None:
+    """How far back our data goes (by year, with BSP / SP), and what a trainer-results call returns for 2021."""
+    from .history import History
+    from .pace import RacingApi
+
+    base = Path(cfg.db_path).resolve().parent
+    h = History(str(base / "history.sqlite"))
+    print("year · races · runs · with BSP · with SP")
+    for row in h.db.execute("SELECT substr(ra.date,1,4) y, COUNT(DISTINCT ra.race_id), COUNT(*), COUNT(r.bsp),"
+                            " COUNT(r.sp) FROM runs r JOIN races2 ra USING(race_id) GROUP BY y ORDER BY y"):
+        print("  ", row)
+    tid = h.db.execute("SELECT trainer_id FROM runs WHERE trainer_id IS NOT NULL GROUP BY trainer_id"
+                       " ORDER BY COUNT(*) DESC LIMIT 1").fetchone()[0]
+    api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    data = api._get(f"/v1/trainers/{tid}/results", start_date="2021-01-01", end_date="2021-12-31", limit=5)
+    res = data.get("results") or []
+    print("trainer results 2021: total", data.get("total"), "· keys", sorted(data))
+    if res:
+        r0 = res[0]
+        print("race keys:", sorted(r0))
+        rn = r0.get("runners") or []
+        print("runners in first race:", len(rn), "· first runner bsp/sp:",
+              rn[0].get("bsp") if rn else None, rn[0].get("sp_dec") if rn else None)
+
+
 def cmd_card(cfg: Config) -> None:
     """Today's NH races priced: our odds vs Betfair."""
     from .history import History
@@ -1038,7 +1063,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--next", default=None, help="card: only the next N races")
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1047,7 +1072,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe}[
         args.command
     ](cfg)
 
