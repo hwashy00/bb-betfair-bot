@@ -62,3 +62,25 @@ def test_collect_and_run_on_small_history(tmp_path):
     assert any(n.startswith("race: class = Class 4") for n in d.names)
     txt = run(h, tmp_path, shuffles=1)
     assert "ANGLE MINER" in txt and (tmp_path / "miner_angles.json").exists()
+
+
+def test_probation_angles_gate_and_report(tmp_path):
+    import json
+
+    from bbbot.history import History
+    from bbbot import probation
+
+    (tmp_path / "miner_angles.json").write_text(json.dumps(
+        {"date": "2026-12-08", "luck": [10, 12], "found": 12, "angles": [{"tokens": ["a = 1"]}]}))
+    angles, why = probation.load_angles(tmp_path)
+    assert angles == [] and "nothing to test" in why
+    (tmp_path / "miner_angles.json").write_text(json.dumps(
+        {"date": "2026-12-08", "luck": [3, 5], "found": 60, "angles": [{"tokens": ["a = 1", "price = 3-5"]}]}))
+    angles, _ = probation.load_angles(tmp_path)
+    assert angles == [["a = 1", "price = 3-5"]]
+    h = History(str(tmp_path / "h.sqlite"))
+    assert "nothing logged" in probation.report(h)
+    probation.log(h, [{"race_id": "r1", "horse_id": "h1", "horse": "X", "race": "Ascot 14:00",
+                       "angle": "a = 1 + price = 3-5", "price": 4.5}], "2026-12-09")
+    assert "none settled" in probation.report(h)
+    assert "1 horses match" in probation.text([{"race": "Ascot", "horse": "X", "price": 4.5, "angle": "a"}], "tomorrow", "m")

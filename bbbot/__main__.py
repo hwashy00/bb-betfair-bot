@@ -881,6 +881,17 @@ def cmd_nightly(cfg: Config) -> None:
         print(msg)
         print(info, f"{time.time() - t:.0f}s")
         note.send(msg)
+        try:  # miner angles on probation: log tomorrow's matches, report the settled ones
+            from . import probation
+            angles, why = probation.load_angles(base)
+            mp = probation.todays(h, api, angles, day)
+            probation.log(h, mp, day)
+            pmsg = probation.text(mp, when, why) + "\n\n" + probation.report(h)
+            print(pmsg)
+            note.send(pmsg[:3900])
+        except Exception as e:  # noqa: BLE001
+            log.exception("probation")
+            note.send(f"⚠️ miner probation failed: {e}")
     except Exception as e:  # noqa: BLE001
         log.exception("nightly")
         note.send(f"⚠️ nightly racing job failed: {e}")
