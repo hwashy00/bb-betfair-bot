@@ -225,7 +225,8 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     f: dict = {}
     c = code(t["type"])
     same = [p for p in prev if code(p["type"]) == c]
-    nh = [p for p in prev if code(p["type"]) in "HCB"]
+    # "nh" = runs in the same sphere as today (jumps for a jumps race, Flat/AW for a Flat race)
+    nh = [p for p in prev if (code(p["type"]) in "HCB") == (c in "HCB")]
     last = prev[-1] if prev else None
     tday = date.fromisoformat(t["date"])
     g_now = _going(t["going"])
@@ -472,6 +473,36 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         f["big weight (11st4+): own record"] = ("ran well with it" if any(_good(p) for p in heavy) else
                                                 "poor with it (2+)" if len(heavy) >= 2 else "never carried it")
 
+    # core angle drill-down (only horses that fit the main core angle)
+    if f.get("CORE: on win mark, poor lately, conditions ok") == "yes":
+        poor = [p for p in nh[-3:] if _poor(p)]
+        rated = [p["rating"] for p in poor if p["rating"]]
+        if rated and t["rating"]:
+            drop = max(rated) - t["rating"]
+            f["CORE × mark dropped since poor runs"] = ("dropped 5lb+" if drop >= 5 else "dropped 1-4lb" if drop >= 1
+                                                       else "not dropped")
+        worst = [p for p in poor]
+        if worst:
+            pu = any(p["nf"] for p in worst)
+            far = max((p["ovr"] or 0) for p in worst)
+            f["CORE × how poor"] = "PU/fell/UR" if pu else "beaten 30L+" if far >= 30 else "beaten 10-30L"
+        if last:
+            d = (tday - date.fromisoformat(last["date"])).days
+            f["CORE × days since run"] = "≤21" if d <= 21 else "22-60" if d <= 60 else "61+"
+        f["CORE × field size"] = "≤8" if t["field"] <= 8 else "9-13" if t["field"] <= 13 else "14+"
+        if t.get("bsp"):
+            b = t["bsp"]
+            f["CORE × price"] = "BSP <5" if b < 5 else "BSP 5-10" if b < 10 else "BSP 10-20" if b < 20 else "BSP 20+"
+        if last and t.get("jockey_id"):
+            f["CORE × jockey vs last run"] = "same jockey" if t["jockey_id"] == last.get("jockey_id") else "new jockey"
+
+    # stacked negatives (proven in both periods)
+    neg = sum([f.get("won LTO × hot") == "cold", f.get("LTO race hot × close") == "cold, close",
+               f.get("top weight") == "big field", f.get("won this race last year") == "yes",
+               f.get("headgear") == "2nd-4th time", f.get("hurdle debut, bumper runs") == "3+"])
+    if neg:
+        f["NEGATIVES stacked"] = "2+" if neg >= 2 else "1"
+
     # class band (whole market efficiency by class) and the main core angle split by class
     band = _class_band(t["cls"])
     if band == "?" and t["region"] == "IRE":
@@ -528,7 +559,8 @@ COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bs
         "brank", "easy_winner"]
 
 
-def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None):
+def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None,
+                codes: str = "HCB"):
     """Yield (factors, bsp, won, date) for every NH run in the history window, horse by horse."""
     db = hist.db
     read = hist.db.cursor()
@@ -547,7 +579,7 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
             want = r["in_hist"] or r["date"] >= since
         else:
             want = (not r["in_hist"] and r["date"] >= older) if older else r["in_hist"]
-        if want and r["bsp"] and r["region"] in regions and code(r["type"]) in "HCB":
+        if want and r["bsp"] and r["region"] in regions and code(r["type"]) in codes:
             yield factors_for(db, r, prev), r["bsp"], r["pos"] == 1, r["date"], code(r["type"]), r["race_id"]
         prev.append(r)
 
@@ -562,14 +594,14 @@ def _lay_roi(rows, commission: float = 0.02, cap: float = 50.0) -> float:
     return pl / risk if risk else 0.0
 
 
-def factor_test(hist, min_n: int = 150, older: str | None = None) -> str:
+def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "HCB") -> str:
     """older='2023-07-01': test on the seasons BEFORE the last 12 months instead (an independent check).
     Those races only include horses still racing last year (survivors), so every A/E there is shown
     RELATIVE to the baseline A/E of all runners in that period."""
     groups: dict[tuple, list] = defaultdict(list)
     dates = []
     allrows = []
-    for f, bsp, won, day, c, _rid in target_rows(hist, older=older):
+    for f, bsp, won, day, c, _rid in target_rows(hist, older=older, codes=codes):
         allrows.append({"bsp": bsp, "won": won})
         dates.append(day)
         if f.get("going record") == "fails":
@@ -581,7 +613,7 @@ def factor_test(hist, min_n: int = 150, older: str | None = None) -> str:
         return "No targets - run factorindex first."
     mid = sorted(dates)[len(dates) // 2]
     base = stats(allrows)["ae"] if older else 1.0
-    out = [f"HARRY FACTORS vs BSP · NH runs {min(dates)} → {max(dates)} · split at {mid}",
+    out = [f"HARRY FACTORS vs BSP · {'FLAT/AW' if codes == 'F' else 'NH'} runs {min(dates)} → {max(dates)} · split at {mid}",
            "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2"]
     if older:
         out.append(f"OLDER SEASONS CHECK · baseline A/E of all runners {base:.2f} (survivor bias) - "
