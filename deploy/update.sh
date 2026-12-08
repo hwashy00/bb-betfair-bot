@@ -11,8 +11,8 @@ rsync -a --delete \
   "$SRC"/ /opt/bbbot/
 /opt/bbbot/.venv/bin/pip install -q -r /opt/bbbot/requirements.txt
 chown -R bbbot:bbbot /opt/bbbot
-# nightly racing job: fresh results, rebuild index, today's core-angle horses (06:05 UTC)
-echo '5 6 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot nightly >> /tmp/nightly.log 2>&1' > /etc/cron.d/bbbot-nightly
+# evening racing job 17:30 UTC: fresh results, rebuild index, TOMORROW's core-angle horses + first-show prices
+echo '30 17 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot nightly --tomorrow >> /tmp/nightly.log 2>&1' > /etc/cron.d/bbbot-nightly
 echo '5 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot morning >> /tmp/morning.log 2>&1' >> /etc/cron.d/bbbot-nightly
 systemctl restart bbbot
 sleep 5

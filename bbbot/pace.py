@@ -106,11 +106,14 @@ class RacingApi:
         raise RuntimeError("rate limited")
 
     def racecards(self, day: str = "today") -> list[dict]:
-        """Today's racecards, richest plan endpoint first."""
+        """Today's (or tomorrow's) racecards, richest plan endpoint first."""
         last_err = None
+        when = datetime.now(timezone.utc).date()
+        if day == "tomorrow":
+            when = when.fromordinal(when.toordinal() + 1)
         for path in ("/v1/racecards/pro", "/v1/racecards/standard", "/v1/racecards/basic", "/v1/racecards/free"):
             try:
-                kw = {"day": day} if path != "/v1/racecards/pro" else {"date": datetime.now(timezone.utc).date().isoformat()}
+                kw = {"day": day} if path != "/v1/racecards/pro" else {"date": when.isoformat(), "limit": 100}
                 data = self._get(path, **kw)
                 return data.get("racecards") or []
             except Exception as e:

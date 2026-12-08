@@ -31,14 +31,14 @@ def test_core_pick_found_logged_and_settled():
              "going": "Soft", "distance_f": "16", "race_class": "Class 4",
              "off_dt": datetime.now(timezone.utc).isoformat(),
              "runners": [{"horse_id": "x", "horse": "Xavi", "ofr": "106", "lbs": "150"}]}
-    picks = corepicks.todays(h, SimpleNamespace(racecards=lambda: [today]))
+    picks = corepicks.todays(h, SimpleNamespace(racecards=lambda *a: [today]))
     assert [p["horse"] for p in picks] == ["Xavi"] and picks[0]["band"] == "Class 4"
     corepicks.log(h, picks)
     assert "Xavi" in corepicks.text(picks)
     today["runners"][0]["odds"] = [{"decimal": "7"}, {"decimal": "6.5"}]
-    assert corepicks.snapshot(h, SimpleNamespace(racecards=lambda: [today])) == 1
+    assert corepicks.snapshot(h, SimpleNamespace(racecards=lambda *a: [today])) == 1
     res = _rc("r9", date.today().isoformat(), [{"horse_id": "x", "position": "1", "bsp": "8"}])
     h.db.execute("INSERT INTO races VALUES (?,?,?)", ("r9", res["date"], json.dumps(res)))
     h.db.commit()
     rep = corepicks.report(h)
-    assert "1 settled · 1 won" in rep and "10am best bookie vs BSP (1)" in rep and "+600.0%" in rep
+    assert "1 settled · 1 won" in rep and "10am best bookie (1)" in rep and "+600.0%" in rep

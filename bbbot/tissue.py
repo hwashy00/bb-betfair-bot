@@ -131,12 +131,12 @@ def _prev_runs(db, horse_id: str, before: str) -> list[dict]:
     return prev
 
 
-def _target(rc: dict, rn: dict, field: int, wts: list[float]) -> dict:
+def _target(rc: dict, rn: dict, field: int, wts: list[float], day: str | None = None) -> dict:
     name = str(rc.get("race_name") or "").lower()
     y = _num(rc.get("distance_y") or rc.get("dist_y"))
     dist = y / 220 if y else _num(rc.get("distance_f") or rc.get("dist_f"))
     return {"race_id": None, "horse_id": rn.get("horse_id"), "horse": rn.get("horse"),
-            "date": date.today().isoformat(), "course": rc.get("course"), "type": rc.get("type"),
+            "date": day or date.today().isoformat(), "course": rc.get("course"), "type": rc.get("type"),
             "hcap": int("handicap" in name or "h'cap" in name), "going": rc.get("going"), "dist": dist,
             "region": str(rc.get("region") or "").upper(), "field": field,
             "rating": _num(rn.get("ofr") or rn.get("or")), "wt": _num(rn.get("lbs") or rn.get("weight_lbs")),

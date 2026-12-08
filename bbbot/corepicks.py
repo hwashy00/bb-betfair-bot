@@ -51,9 +51,12 @@ def snapshot(hist, api, bf=None, label: str = "morning") -> int:
     return n
 
 
-def todays(hist, api) -> list[dict]:
+def todays(hist, api, day: str | None = None) -> list[dict]:
+    """Core-angle horses on `day`'s cards (default today; 'tomorrow' for the evening run)."""
     picks = []
-    for rc in api.racecards():
+    target_day = day or date.today().isoformat()
+    cards = api.racecards("tomorrow") if day and day > date.today().isoformat() else api.racecards()
+    for rc in cards:
         if str(rc.get("region", "")).upper() not in ("GB", "IRE"):
             continue
         if not any(x in str(rc.get("type", "")).lower() for x in ("hurdle", "chase")):
@@ -63,7 +66,7 @@ def todays(hist, api) -> list[dict]:
         for rn in runners:
             if not rn.get("horse_id"):
                 continue
-            t = _target(rc, rn, len(runners), wts)
+            t = _target(rc, rn, len(runners), wts, target_day)
             t["race_id"] = rc.get("race_id")
             f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))
             if f.get(CORE) == "yes":
@@ -73,30 +76,38 @@ def todays(hist, api) -> list[dict]:
                     when = off.strftime("%H:%M")
                 except (TypeError, ValueError):
                     when = str(rc.get("off_time") or "")
+                prices = [(_f(o.get("decimal")), o.get("bookmaker")) for o in rn.get("odds") or []]
+                best = max(((p, b) for p, b in prices if p and p > 1), default=(None, None))
                 picks.append({"race_id": rc.get("race_id"), "horse_id": t["horse_id"], "horse": rn.get("horse"),
                               "race": f"{rc.get('course')} {when}", "band": f.get("CORE yes × class", "?"),
-                              "mark": f.get("mark vs last win", "")})
+                              "mark": f.get("mark vs last win", ""), "price": best[0], "bookie": best[1]})
     picks.sort(key=lambda p: p["race"])
     return picks
 
 
-def log(hist, picks) -> None:
+def log(hist, picks, day: str | None = None) -> None:
+    """Log picks for `day`, and their first-show best bookie price."""
     _ensure(hist.db)
-    day = date.today().isoformat()
+    day = day or date.today().isoformat()
     for p in picks:
         hist.db.execute("INSERT OR REPLACE INTO corepicks VALUES (?,?,?,?,?,?)",
                         (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["band"]))
+        if p.get("price"):
+            hist.db.execute("INSERT OR REPLACE INTO corepx VALUES (?,?,?,?,?)",
+                            (day, p["horse_id"], "first show", p["price"], None))
     hist.db.commit()
 
 
-def text(picks) -> str:
+def text(picks, when: str = "today") -> str:
     if not picks:
-        return "🎯 Core angle: no qualifiers today"
+        return f"🎯 Core angle: no qualifiers {when}"
     star = {"Class 4": "⭐", "Ireland": "⭐"}
-    lines = [f"🎯 Core angle today ({len(picks)}) – back near its winning mark after poor runs. "
-             "⭐ = Class 4 / Ireland (strongest). TEST: tracked vs BSP, not a bet."]
+    lines = [f"🎯 Core angle {when} ({len(picks)}) – back near its winning mark after poor runs. "
+             "⭐ = Class 4 / Ireland. Best early price shown (first show is where the edge was biggest; "
+             "BOG helps). TEST: tracked vs BSP, not a bet."]
     for p in picks:
-        lines.append(f"{star.get(p['band'], '•')} {p['race']} · {p['horse']} ({p['band']}, {p['mark']})")
+        price = f" · {p['price']:.2f} {p['bookie']}" if p.get("price") else " · not priced yet"
+        lines.append(f"{star.get(p['band'], '•')} {p['race']} · {p['horse']} ({p['band']}){price}")
     return "\n".join(lines)
 
 
@@ -114,22 +125,24 @@ def report(hist) -> str:
             rows.append({"bsp": bsp, "won": won, "band": band, "day": day, "hid": hid})
     if not rows:
         return "🎯 Core forward test: nothing settled yet"
-    px = {(d, h): (bk, bfp) for d, h, bk, bfp in hist.db.execute(
-        "SELECT day, horse_id, bookie, betfair FROM corepx WHERE at='morning'")}
+    px_all = {}
+    for d, h, at, bk, bfp in hist.db.execute("SELECT day, horse_id, at, bookie, betfair FROM corepx"):
+        px_all.setdefault(at, {})[(d, h)] = (bk, bfp)
     s = stats(rows)
     out = [f"🎯 Core forward test: {s['n']} settled · {s['w']} won · A/E {s['ae']:.2f} · BSP ROI {s['roi']:+.1%}"]
-    mrows = []
-    for r in rows:
-        bk, bfp = px.get((r["day"], r["hid"]), (None, None))
-        if bk:
-            mrows.append((r, bk, bfp))
-    if mrows:
-        shorter = sum(1 for r, bk, _ in mrows if r["bsp"] < bk)
-        ratio = sum(r["bsp"] / bk for r, bk, _ in mrows) / len(mrows)
-        roi_bk = sum((bk - 1) if r["won"] else -1 for r, bk, _ in mrows) / len(mrows)
-        roi_bsp = sum((r["bsp"] - 1) * 0.98 if r["won"] else -1 for r, _bk, _ in mrows) / len(mrows)
-        out.append(f"  10am best bookie vs BSP ({len(mrows)}): BSP shorter for {shorter} · avg BSP/morning {ratio:.2f}"
-                   f" · ROI at 10am bookie {roi_bk:+.1%} vs at BSP {roi_bsp:+.1%}")
+    for at, label in (("first show", "first-show"), ("morning", "10am")):
+        px = px_all.get(at, {})
+        mrows = []
+        for r in rows:
+            bk, bfp = px.get((r["day"], r["hid"]), (None, None))
+            if bk:
+                mrows.append((r, bk, bfp))
+        if mrows:
+            shorter = sum(1 for r, bk, _ in mrows if r["bsp"] < bk)
+            roi_bk = sum((bk - 1) if r["won"] else -1 for r, bk, _ in mrows) / len(mrows)
+            roi_bsp = sum((r["bsp"] - 1) * 0.98 if r["won"] else -1 for r, _bk, _ in mrows) / len(mrows)
+            out.append(f"  {label} best bookie ({len(mrows)}): BSP shorter for {shorter} · ROI at {label} price "
+                       f"{roi_bk:+.1%} vs at BSP {roi_bsp:+.1%}")
     for lab, g in (("20/1 or shorter (your range)", [r for r in rows if r["bsp"] <= 21]),
                    ("bigger than 20/1", [r for r in rows if r["bsp"] > 21])):
         if g:

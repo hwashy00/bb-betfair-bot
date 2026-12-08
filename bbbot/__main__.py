@@ -858,9 +858,13 @@ def cmd_nightly(cfg: Config) -> None:
         h.download(api, days=4)
         careers.download(h, api)
         info = build_index(h)
-        picks = corepicks.todays(h, api)
-        corepicks.log(h, picks)
-        msg = corepicks.text(picks) + "\n\n" + corepicks.report(h)
+        from datetime import date as _d, timedelta as _td
+        tomorrow = "--tomorrow" in sys.argv
+        day = (_d.today() + _td(days=1)).isoformat() if tomorrow else _d.today().isoformat()
+        picks = corepicks.todays(h, api, day)
+        corepicks.log(h, picks, day)
+        when = f"tomorrow ({day})" if tomorrow else "today"
+        msg = corepicks.text(picks, when) + "\n\n" + corepicks.report(h)
         print(msg)
         print(info, f"{time.time() - t:.0f}s")
         note.send(msg)
@@ -1023,6 +1027,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--fences", action="store_true", help="histreport: which courses' fences are hardest")
     ap.add_argument("--hurdles", action="store_true", help="with --fences: hurdles instead of chases")
     ap.add_argument("--index", action="store_true", help="cardsdl: build racecard facts (cardx) + travel distances")
+    ap.add_argument("--tomorrow", action="store_true", help="nightly: pick tomorrow's horses (evening run)")
     ap.add_argument("--test", action="store_true", help="bfhistdl: run the early-price vs BSP test")
     ap.add_argument("--from", dest="from_", default=None, help="bfhistdl: start date YYYY-MM-DD")
     ap.add_argument("--coverage", action="store_true", help="cardsdl: just report what the stored cards contain")
