@@ -503,6 +503,23 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         trip = "2m-2m3" if t["dist"] < 19.5 else "2m4-2m7" if t["dist"] < 23.5 else "3m+"
     if rt and c in "HC":
         f["race type (all runners)"] = f"{rt} {'chase' if c == 'C' else 'hurdle'}"
+    # Harry: form only really counts at a similar track type AND trip
+    if grp != "?" and t["dist"] and nh:
+        rel = [p for p in nh[-6:] if p["dist"] and abs(p["dist"] - t["dist"]) <= 2.5
+               and track_group(p["course"], p["type"]) == grp]
+        good_rel = any(_good(p) for p in rel)
+        f["form at same track type + trip (last 6)"] = ("ran well there" if good_rel else
+                                                         "poor there (2+)" if len(rel) >= 2 else
+                                                         "1 poor run there" if rel else "not tried")
+        recent_poor = sum(_poor(p) for p in nh[-2:]) >= 1 and not any(_good(p) for p in nh[-2:])
+        recent_good = any(_good(p) for p in nh[-2:])
+        if recent_poor and good_rel:
+            f["recent × relevant form"] = "poor lately, good at this track+trip"
+        elif recent_good and rel and not good_rel:
+            f["recent × relevant form"] = "good lately, poor at this track+trip"
+        elif recent_good and good_rel:
+            f["recent × relevant form"] = "good lately and here"
+
     # Harry: in novices' handicaps marks are less reliable - lean on hot form instead
     if rt in ("novices' handicap", "open handicap") and f.get("LTO race hot × close"):
         f["hot form × handicap type"] = f"{rt}: {f['LTO race hot × close']}"
