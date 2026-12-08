@@ -1,0 +1,38 @@
+# bb-betfair-bot – handover (Dec 2026)
+
+Owner: Harry (hwashy00). Works on mobile; runs commands on the DigitalOcean server in a phone terminal.
+Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not short-run profit.
+
+## Server & running things
+- Code: `~/bb-betfair-bot` (git) → deployed to `/opt/bbbot` by `bash deploy/update.sh` (restarts the bot).
+  Update is safe while background jobs run (sqlite side files are excluded from rsync).
+- Run jobs as the bot user, in the background, one heavy DB job at a time:
+  `cd /opt/bbbot && (sudo -u bbbot .venv/bin/python -m bbbot <cmd> > /tmp/x.log 2>&1 &)`
+- Secrets only in `/opt/bbbot/.env` (never in chat). Never print `client-2048.key`. Server is 1GB RAM:
+  avoid holding big lists in memory.
+- Cron (`/etc/cron.d/bbbot-nightly`): 17:30 UTC `nightly --tomorrow` (results → careers → rebuild index →
+  tomorrow's racing picks to Telegram), 10:05 UTC `morning` (10am price snapshot of picks).
+
+## Sports (football etc.)
+- Pinnacle (OddsPapi `pinnacle+30` + The Odds API) vs Betfair Exchange → Telegram alerts.
+  `/sports` = CLV vs Pinnacle close (+2.96% over 36 alerts on 8 Dec), `/report`, `/alerts`, `/leagues`.
+- Known issue: the feed's Pinnacle price sometimes differs from pinnacle.com (Villarreal U3.5: feed 2.04 vs
+  site 2.23) – CLV measured on the same feed may flatter. Alerts now show "Pinnacle shown in feed", warn on
+  8%+ edges, re-alert only on 3%+ better price. TODO: cross-check closing prices across both feeds.
+- `unders` command: Under/Over 2.5 ROI from football-data.co.uk (free CSVs, ~20 leagues, 2015/16+).
+- Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
+  early season, referees & cards/corners, player props (needs paid player data).
+
+## Racing (main project)
+Data in `/opt/bbbot/history.sqlite`: results 12m, careers, Pro racecards since 2023-01, bookie odds history
+(core horses + sample, since 2025-03), old races 2016-2023 (trainer results; SP only – no BSP before 2024).
+Key commands: `factorindex` (rebuild ~13 min), `histreport --factors [--older|--old|--flat|--class=3]`,
+`histreport --tissue`, `oddsdl --test`, `card`, Telegram `/picks` `/card`.
+
+Proven (both test periods): Harry's CORE angle – NH handicap, back near last winning mark, poor lately,
+mark has dropped (A/E ~1.06-1.09; best Class 4 and Ireland ~1.11-1.22; not Class 3; not 3m+ hurdles;
+not on the Flat). Early price (first show, best bookie) ≈ +17% (⭐ +22%) vs ~+1-12% at BSP.
+Negatives (fade/filter): won or ran close LTO in a weak ("cold") race, top weight in big field, won this
+race last year, headgear 2nd-4th time, 3+ bumpers before hurdling.
+Class 3 angle (promising, not proven): beaten far LTO in a weak race (1.08 / 1.39).
+In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair SP (incl. YEAR lines).
