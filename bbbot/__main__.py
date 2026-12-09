@@ -1095,7 +1095,14 @@ def cmd_valuetest(cfg: Config) -> None:
         when = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--at=")), "first")
         text = valuetest.run(History(str(base / "history.sqlite")), when=when)
         print(text)
-        note.send(text[:3900])
+        chunk = ""
+        for line in text.split("\n"):  # long reports go out as several messages, never cut off
+            if len(chunk) + len(line) > 3800:
+                note.send(chunk)
+                chunk = ""
+            chunk += line + "\n"
+        if chunk.strip():
+            note.send(chunk)
     except Exception as e:  # noqa: BLE001
         log.exception("valuetest")
         note.send(f"⚠️ value test failed: {e}")
