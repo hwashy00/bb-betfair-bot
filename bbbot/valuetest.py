@@ -24,7 +24,8 @@ from .miner import Data, _ctx
 
 FIT_END = "2025-03-01"  # form model: races before this
 BLEND_END = "2026-01-01"  # blend: Mar-Dec 2025 · exam: from this date
-MARKET_KEYS = ("price", "BSP")  # factors that use today's price are left out: form odds must not peek
+MARKET_KEYS = ("price", "BSP")
+BANDS_ALL = range(6)  # factors that use today's price are left out: form odds must not peek
 
 
 def _market(key: str) -> bool:
@@ -245,19 +246,38 @@ def run(hist, min_count: int = 200) -> str:
                f" · blend weight on form odds {wb[2]:.2f} (0 = adds nothing)")
     out += ["", "VALUE BETS on the exam: back when the first-show bookie price is X% bigger than our price",
             "(ROI per £1 at that price, prices >50 ignored; BOG = paid the bigger of that price and SP)"]
+    bsp_ii, sp_ii = price[ii], sp[ii]
+    bands = np.searchsorted(np.array([3.0, 5.0, 10.0, 20.0, 50.0]), bsp_ii, side="right")
+
+    def line(pick, mask):
+        """ROI at first show / BOG, A/E vs BSP, and A/E vs horses at the SAME BSP (kills the fav-longshot effect)."""
+        ret = np.where(y[pick] > 0, fs[pick] - 1, -1.0)
+        bog = np.where(y[pick] > 0, np.maximum(fs[pick], sp_ii[pick]) - 1, -1.0)
+        e = 1 / bsp_ii
+        rate = np.ones(len(BANDS_ALL))
+        for b in range(len(BANDS_ALL)):
+            m = mask & (bands == b)
+            if m.sum() and e[m].sum():
+                rate[b] = y[m].sum() / e[m].sum()
+        adj = (e[pick] * rate[bands[pick]]).sum()
+        return (f"n{int(pick.sum()):<5} won {int(y[pick].sum()):<4} ROI {ret.mean():+.1%} · BOG {bog.mean():+.1%}"
+                f" · A/E vs BSP {y[pick].sum() / max(e[pick].sum(), 1e-9):.2f} · vs same price {y[pick].sum() / max(adj, 1e-9):.2f}")
+    out.append("BASELINE - back every runner at its first-show price (what 'free' early-price value looks like):")
+    for slab, mask in (("random", exam & samp), ("all", exam)):
+        out.append(f"  {slab:6} " + line(mask & (fs <= 50), mask))
     for lab, p_ours in (("OUR ODDS (blend)", pb), ("form odds only", p_form[ii])):
         out.append(lab)
         for gap in (0.0, 0.05, 0.10, 0.20, 0.30):
             for slab, mask in (("random", exam & samp), ("all", exam)):
                 pick = mask & (p_ours * fs >= 1 + gap) & (fs <= 50)
-                k = int(pick.sum())
-                if k < 20:
+                if int(pick.sum()) < 20:
                     continue
-                ret = np.where(y[pick] > 0, fs[pick] - 1, -1.0)
-                bog = np.where(y[pick] > 0, np.maximum(fs[pick], sp[ii][pick]) - 1, -1.0)
-                exp_w = float((1 / price[ii][pick]).sum())
-                out.append(f"  gap ≥{gap:.0%} {slab:6} n{k:<5} won {int(y[pick].sum()):<4} ROI {ret.mean():+.1%}"
-                           f" · BOG {bog.mean():+.1%} · A/E vs BSP {y[pick].sum() / max(exp_w, 1e-9):.2f}")
+                out.append(f"  gap ≥{gap:.0%} {slab:6} " + line(pick, mask))
+    out += ["", "OUR ODDS gap ≥10% (random sample) by first-show price:"]
+    for lo, hi in ((1, 3), (3, 5), (5, 10), (10, 20), (20, 50)):
+        pick = exam & samp & (pb * fs >= 1.10) & (fs > lo) & (fs <= hi)
+        if pick.sum() >= 10:
+            out.append(f"  {lo}-{hi:<3} " + line(pick, exam & samp))
     out.append("")
     out.append("Biggest factor weights in the form odds (×odds of winning):")
     top = np.argsort(-np.abs(w))[:12]
