@@ -114,13 +114,13 @@ def text(picks, when: str = "today") -> str:
         if p["band"] == "Ireland":
             how = "→ back at BSP on Betfair (Irish bookies open tight: BSP did better)"
         elif p.get("price"):
-            how = f"→ bet NOW: {p['price']:.2f} {p['bookie']} (BOG bookie)"
+            how = f"→ bet NOW: {p['price']:.2f} {p['bookie']}"
         else:
             how = "→ not priced yet - check again later this evening"
         return f"{mark} {p['race']} · {p['horse']} ({p['band']}) {how}"
     lines = [f"🎯 Core angle {when} ({len(core)}) – back near its winning mark after poor runs. ⭐ = Class 4 / Ireland. "
              "GB: take the first-show price tonight - by 10am the edge has mostly gone (first show ⭐ +22.5%, "
-             "+28% with BOG). Ireland: BSP. Class 1-3 left out (no edge). TEST: tracked, not a bet."]
+             "no BOG needed - that was the no-BOG figure). Ireland: BSP. Class 1-3 left out (no edge). TEST: tracked, not a bet."]
     lines += [line(p, "⭐" if p.get("star") else "•") for p in core] or ["  none"]
     lines.append(f"\n🔄 Class 3 angle ({len(c3)}) – WATCH ONLY (no edge proven over 2016-26)")
     lines += [line(p, "•") for p in c3] or ["  none"]
