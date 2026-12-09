@@ -34,3 +34,17 @@ def test_schedules_use_all_competitions(tmp_path):
     s = bffb.schedules(db, "E0")
     assert s["Man United"] == ["2023-01-07", "2023-01-10", "2023-01-14"]
     assert al._rest(s["Man United"], "2023-01-14") == (4, 2)  # the cup game counts
+
+
+def test_spain_is_not_scotland(tmp_path):
+    from bbbot.football import COUNTRY
+    assert COUNTRY["SP1"] == "ES" and COUNTRY["SP2"] == "ES" and COUNTRY["SC0"] == "GB"
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    bffb._ensure(db)
+    db.execute("INSERT INTO bf_mo VALUES (" + ",".join("?" * 17) + ")",
+               ("9", "2023-02-05", "x", "Barcelona v Sevilla", "Barcelona", "Sevilla", "ES", 0, *([2.0] * 9)))
+    row = dict.fromkeys(fb.FIELDS)
+    row.update(season="2223", div="SP1", date="2023-02-05", home="Barcelona", away="Sevilla", fthg=3, ftag=0)
+    db.execute(f"INSERT INTO fb VALUES ({','.join('?' * len(fb.FIELDS))})", tuple(row[f] for f in fb.FIELDS))
+    db.commit()
+    assert "La Liga         linked 1/1" in bffb.link(db)

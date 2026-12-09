@@ -29,6 +29,10 @@ LEAGUES = {"E0": "Premier League", "E1": "Championship", "E2": "League One", "E3
            "SC3": "Scot L2", "D1": "Bundesliga", "D2": "Bundesliga 2", "I1": "Serie A", "I2": "Serie B",
            "SP1": "La Liga", "SP2": "Segunda", "F1": "Ligue 1", "F2": "Ligue 2", "N1": "Eredivisie",
            "B1": "Belgium", "P1": "Portugal", "T1": "Turkey", "G1": "Greece"}
+# division -> country (Betfair country code). Explicit: SC* (Scotland) and SP* (Spain) both start with S.
+COUNTRY = {"E0": "GB", "E1": "GB", "E2": "GB", "E3": "GB", "EC": "GB", "SC0": "GB", "SC1": "GB", "SC2": "GB",
+           "SC3": "GB", "D1": "DE", "D2": "DE", "I1": "IT", "I2": "IT", "SP1": "ES", "SP2": "ES", "F1": "FR",
+           "F2": "FR", "N1": "NL", "B1": "BE", "P1": "PT", "T1": "TR", "G1": "GR"}
 # division -> the division below it (for promoted / relegated teams)
 BELOW = {"E0": "E1", "E1": "E2", "E2": "E3", "E3": "EC", "SC0": "SC1", "SC1": "SC2", "SC2": "SC3",
          "D1": "D2", "I1": "I2", "SP1": "SP2", "F1": "F2"}

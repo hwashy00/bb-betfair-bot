@@ -14,10 +14,10 @@ from collections import Counter, defaultdict, deque
 import numpy as np
 
 from .devig import power
-from .football import LEAGUES, connect
+from .football import COUNTRY, LEAGUES, connect
 from .formscan import Roi
 from .motivation import LATE, LINES, status
-from .venues import DIV_CC, coords, km
+from .venues import coords, km
 
 COLS = ["season", "date", "home", "away", "fthg", "ftag", "hst", "ast", "ph", "pd", "pa", "pch", "pcd", "pca",
         "b365h", "b365d", "b365a", "avh", "avd", "ava", "mxh", "mxd", "mxa", "b365o", "b365u", "avo", "avu",
@@ -133,7 +133,7 @@ def run(path: str, seed: int = 5) -> str:
     for div, (good, releg) in LINES.items():
         sched = schedules(db, div)
         league_dates = defaultdict(list)
-        cc = DIV_CC.get(div[0])
+        cc = COUNTRY.get(div)
         rows = [dict(zip(COLS, r)) for r in db.execute(
             "SELECT " + ", ".join(f'"{c}"' for c in COLS) + " FROM fb WHERE div=? ORDER BY date, home", (div,))]
         by_season = defaultdict(list)

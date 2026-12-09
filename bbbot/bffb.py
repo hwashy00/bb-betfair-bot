@@ -20,13 +20,13 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
+from .football import COUNTRY
+
 log = logging.getLogger(__name__)
 UK = ZoneInfo("Europe/London")
 SLEEP = 1.0
 WORKERS = 4  # parallel file downloads (1 at a time ≈ 1.5 days for 2016-2026; 6 caused failed downloads)
 COUNTRIES = ["GB", "DE", "IT", "ES", "FR", "NL", "BE", "PT", "TR", "GR"]
-DIV_COUNTRY = {"E": "GB", "S": "GB", "D": "DE", "I": "IT", "F": "FR", "N": "NL", "B": "BE", "P": "PT", "T": "TR",
-               "G": "GR"}
 
 
 def _ensure(db) -> None:
@@ -195,7 +195,7 @@ def link(db) -> str:
     from .football import LEAGUES
     out, total_rows = [], 0
     for div in LEAGUES:
-        cc = DIV_COUNTRY.get(div[0])
+        cc = COUNTRY.get(div)
         fbm = db.execute("SELECT date, home, away FROM fb WHERE div=? AND date>='2016-01-01'", (div,)).fetchall()
         votes = defaultdict(Counter)
         cands = []
@@ -227,7 +227,7 @@ def schedules(db, div: str) -> dict:
     """football-data team -> sorted kick-off dates of EVERY Betfair-listed match it played (league, cups, Europe at
     venues in our countries). Names come from the league matches already linked (bf_link). {} if nothing downloaded."""
     _ensure(db)
-    cc = DIV_COUNTRY.get(div[0])
+    cc = COUNTRY.get(div)
     votes = defaultdict(Counter)
     for home, away, bh, ba in db.execute(
             "SELECT l.home, l.away, m.home, m.away FROM bf_link l JOIN bf_mo m ON m.market_id=l.market_id "

@@ -9,11 +9,11 @@ from __future__ import annotations
 import math
 import time
 
+from .football import COUNTRY
 from .xg import sim
 
 COUNTRY_QID = {"GB": "Q145", "DE": "Q183", "IT": "Q38", "ES": "Q29", "FR": "Q142", "NL": "Q55", "BE": "Q31",
                "PT": "Q45", "TR": "Q43", "GR": "Q41"}
-DIV_CC = {"E": "GB", "S": "GB", "D": "DE", "I": "IT", "F": "FR", "N": "NL", "B": "BE", "P": "PT", "T": "TR", "G": "GR"}
 # hand fixes: (country, football-data name) -> (lat, lon)
 OVERRIDE: dict[tuple[str, str], tuple[float, float]] = {}
 
@@ -69,10 +69,11 @@ def download(db) -> str:
     s = requests.Session()
     out, bad = [], []
     for cc in COUNTRY_QID:
-        prefixes = [p for p, c in DIV_CC.items() if c == cc]
+        divs = [d for d, c in COUNTRY.items() if c == cc]
+        if not divs:
+            continue
         teams = sorted({t for (t,) in db.execute(
-            "SELECT DISTINCT home FROM fb WHERE " + " OR ".join("div LIKE ?" for _ in prefixes),
-            [p + "%" for p in prefixes])})
+            f"SELECT DISTINCT home FROM fb WHERE div IN ({','.join('?' * len(divs))})", divs)})
         if not teams:
             continue
         try:
