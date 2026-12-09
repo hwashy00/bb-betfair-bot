@@ -35,7 +35,7 @@ BOOKS = (("B365 open", ("b365h", "b365d", "b365a")), ("avg open", ("avh", "avd",
          # Betfair Exchange (bffbdl, 2016 on), after commission on winnings
          ("BF 9am", ("bf_hm", "bf_dm", "bf_am")), ("BF -5min", ("bf_h5", "bf_d5", "bf_a5")))
 BF_COLS = ["hm", "dm", "am", "h5", "d5", "a5"]
-COMM = 0.05
+COMM = 0.02  # Harry pays 2% on Betfair; override with --comm=
 SHUFFLES = 500
 BANDS = (1.5, 2.0, 3.0, 5.0, 10.0)
 ANGLES = ["lost 3", "lost 3, SOT ok", "short 3+ pts (5)", "short 3+ pts, SOT ok", "tough run, now easier",
