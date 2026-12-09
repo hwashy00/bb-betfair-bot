@@ -33,6 +33,10 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   goals-only DC worse than Pinnacle in every league; value bets lose 6-9%. ownmodel (9 Dec): SOT ratings
   help (OU gap vs open +0.012 -> +0.008) but still worse than the opener everywhere, no CLV anywhere.
   Then added `blend` = Benter p ∝ p_open^a · p_own^b by season: b>0 (±SE) = our model adds to Pinnacle.
+- ownmodel blend result (9 Dec): b<0 in every season (1X2 -0.114±0.030) -> own ratings add nothing to the Pinnacle
+  opener. `cornerprobe`: Betfair has O/U 8.5-11.5 corner markets mainly on UEFA games, tiny liquidity (~5% of
+  matches in historic files). `gapmodel` = Wheatcroft (2020) GAP ratings O/U 2.5 replication: 6 inputs, value
+  bets vs best/avg/B365/Pinnacle open+close, shuffle p-value, CLV. Paper's profit was at max odds only.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
