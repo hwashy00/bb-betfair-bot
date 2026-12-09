@@ -60,6 +60,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   unders ≈ breakeven at B365 but beat random. Six-pointer draws + backing the dead side: no.
 - Travel + fatigue: `venuesdl` = Wikidata club coordinates -> team_geo (straight-line km); anglelab rest days use
   ALL competitions from Betfair markets (bffb.schedules) once bffbdl is done, else league games only.
+- bffbdl now also keeps the IN-PLAY path: bf_ip = LTP every minute from kick-off (zlib JSON [[h,d,a],...]),
+  read with bffb.inplay(db, market_id). Files done before in-play existed are re-fetched once automatically.
+  9 Dec: Harry's free Soccer BASIC only covered 2016 -> add 2017-2026 on historicdata.betfair.com, rerun.
+  Travel angles (anglelab): priced in, drop. Short rest: backing the RESTED side -13.6% at B365 - market may
+  overrate fatigue; recheck with full all-competition schedules.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

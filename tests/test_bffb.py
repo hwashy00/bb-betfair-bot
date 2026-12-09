@@ -19,7 +19,10 @@ def _stream():
                                          "rc": [{"id": 1, "ltp": 2.2}, {"id": 2, "ltp": 3.4}, {"id": 3, "ltp": 3.5}]}]},
             {"pt": t9 + 5 * 3600000 + 30 * 60000, "mc": [{"id": "1.5", "rc": [{"id": 1, "ltp": 2.1}]}]},  # 14:30
             {"pt": t9 + 5 * 3600000 + 57 * 60000, "mc": [{"id": "1.5", "rc": [{"id": 1, "ltp": 2.0}]}]},  # 14:57
-            {"pt": t9 + 7 * 3600000, "mc": [{"id": "1.5", "marketDefinition": final, "rc": [{"id": 1, "ltp": 1.01}]}]}]
+            {"pt": t9 + 6 * 3600000, "mc": [{"id": "1.5", "marketDefinition": dict(d, inPlay=True)}]},     # 15:00 KO
+            {"pt": t9 + 6 * 3600000 + 20 * 60000, "mc": [{"id": "1.5", "rc": [{"id": 1, "ltp": 1.4}]}]},    # goal 20'
+            {"pt": t9 + 7 * 3600000 + 55 * 60000, "mc": [{"id": "1.5", "marketDefinition": dict(final, status="CLOSED"),
+                                                          "rc": [{"id": 1, "ltp": 1.01}]}]}]
     return [json.dumps(m) for m in msgs]
 
 
@@ -106,3 +109,44 @@ def test_month_refused_falls_back_to_days(tmp_path):
     files = bffb._file_list(bf, date(2023, 3, 1), date(2023, 3, 31), errs)
     assert files == ["/x/3.bz2", "/x/4.bz2"]
     assert errs and next(iter(errs)).startswith("month list: Status code error: 400")
+
+
+def test_inplay_path_kept(tmp_path):
+    row = bffb.parse(_stream())
+    ip = bffb.parse.last_ip
+    assert row and ip and ip[0] == "1.5" and ip[2] > 100
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    bffb._ensure(db)
+    bffb._flush(db, [row], [("/x/1.5.bz2",)], [ip])
+    path = bffb.inplay(db, "1.5")
+    assert path[0] == [2.0, 3.5, 3.4]      # at kick-off: last pre-match prices (home 2.0 at 14:57)
+    assert path[19][0] == 2.0 and path[20][0] == 1.4   # the 20th-minute goal shows as a price jump
+    assert path[-1][0] == 1.01
+
+
+def test_2016_files_get_refetched_once_for_inplay(tmp_path):
+    from datetime import date
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    bffb._ensure(db)
+    row = bffb.parse(_stream())
+    bffb._flush(db, [row], [("/x/1.5.bz2",)])          # stored before in-play existed: no bf_ip row
+    got = []
+
+    class H:
+        def get_file_list(self, *a, **k):
+            return ["/x/1.5.bz2"]
+
+        def download_file(self, path, store_directory):
+            import bz2 as _b
+            got.append(path)
+            p = f"{store_directory}/1.5.bz2"
+            with _b.open(p, "wt") as fh:
+                fh.write("\n".join(_stream()))
+            return p
+
+    bf = type("B", (), {"client": type("C", (), {"historic": H()})(), "keep_alive": lambda self: None})()
+    bffb.download(db, bf, date(2023, 3, 1), date(2023, 3, 31))
+    assert got == ["/x/1.5.bz2"] and bffb.inplay(db, "1.5")
+    got.clear()
+    bffb.download(db, bf, date(2023, 3, 1), date(2023, 3, 31))
+    assert got == []                                       # now complete - not fetched again

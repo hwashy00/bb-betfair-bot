@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import tempfile
+import zlib
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,14 +36,24 @@ def _ensure(db) -> None:
                   a60 REAL, h5 REAL, d5 REAL, a5 REAL)""")
     db.execute("CREATE INDEX IF NOT EXISTS bf_mo_day ON bf_mo (day, country)")
     db.execute("CREATE TABLE IF NOT EXISTS bf_mo_files (path TEXT PRIMARY KEY)")
+    # in-play: last traded price each minute from the moment the market went in-play (zlib-compressed JSON
+    # [[home, draw, away], ...], minute 0 = kick-off; half-time is inside the path). No score in BASIC files -
+    # goals / red cards show up as price jumps.
+    db.execute("""CREATE TABLE IF NOT EXISTS bf_ip (market_id TEXT PRIMARY KEY, inplay_at TEXT, minutes INTEGER,
+                  path BLOB)""")
     db.execute("""CREATE TABLE IF NOT EXISTS bf_link (div TEXT, date TEXT, home TEXT, away TEXT, market_id TEXT,
                   PRIMARY KEY (div, date, home, away))""")
     db.commit()
 
 
+IP_MINUTES = 135  # kick-off to the end incl. half-time and stoppage
+
+
 def parse(lines) -> tuple | None:
-    """One MATCH_ODDS stream file -> one row, or None."""
+    """One MATCH_ODDS stream file -> one bf_mo row, or None. The in-play path is left in parse.last_ip."""
+    parse.last_ip = None
     defn, mid, ticks = {}, None, {}
+    inplay_at = closed_at = None
     for line in lines:
         msg = json.loads(line)
         pt = msg.get("pt")
@@ -50,6 +61,10 @@ def parse(lines) -> tuple | None:
             mid = mc.get("id", mid)
             if mc.get("marketDefinition"):
                 d = mc["marketDefinition"]
+                if d.get("inPlay") and inplay_at is None and pt:
+                    inplay_at = pt
+                if d.get("status") == "CLOSED" and closed_at is None and pt:
+                    closed_at = pt
                 # the last definition has the final runner statuses (WINNER)
                 defn = d
             for rc in mc.get("rc") or []:
@@ -94,6 +109,25 @@ def parse(lines) -> tuple | None:
     vals = []
     for t in (morning, ko - timedelta(minutes=60), ko - timedelta(minutes=5)):
         vals += [snap(t, 0), snap(t, 1), snap(t, 2)]
+    if inplay_at:
+        end = min(closed_at or inplay_at + IP_MINUTES * 60000, inplay_at + IP_MINUTES * 60000)
+        series = [ticks.get(order[i].get("id"), []) for i in (0, 1, 2)]
+        idx, last, path = [0, 0, 0], [None, None, None], []
+        minute = 0
+        while inplay_at + minute * 60000 <= end:
+            t = inplay_at + minute * 60000
+            for k in range(3):
+                s_ = series[k]
+                while idx[k] < len(s_) and s_[idx[k]][0] <= t:
+                    last[k] = s_[idx[k]][1]
+                    idx[k] += 1
+            path.append(list(last))
+            minute += 1
+        if any(any(x is not None for x in p) for p in path):
+            parse.last_ip = (mid, datetime.fromtimestamp(inplay_at / 1000, UK).isoformat(), len(path),
+                             zlib.compress(json.dumps(path, separators=(",", ":")).encode()))
+    if parse.last_ip is None:
+        parse.last_ip = (mid, None, 0, None)  # never traded in-play: remember, so it isn't refetched
     return (mid, local.date().isoformat(), ko.isoformat(), event, home, away, defn.get("countryCode") or "",
             winner, *vals)
 
@@ -124,7 +158,10 @@ def _file_list(bf, a: date, b: date, errors: Counter):
 def download(db, bf, start: date, end: date, errors: Counter | None = None) -> int:
     _ensure(db)
     errors = Counter() if errors is None else errors
-    done = {p for (p,) in db.execute("SELECT path FROM bf_mo_files")}
+    have_ip = {m for (m,) in db.execute("SELECT market_id FROM bf_ip")}
+    mo_ids = {m for (m,) in db.execute("SELECT market_id FROM bf_mo")}
+    # done = processed before AND (in-play already kept, or nothing to keep: not a match-odds row we store)
+    done = {p for (p,) in db.execute("SELECT path FROM bf_mo_files") if _mid(p) in have_ip or _mid(p) not in mo_ids}
     tmp = tempfile.mkdtemp(prefix="bffb")
     n = 0
     m = date(start.year, start.month, 1)
@@ -134,7 +171,7 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
         files = _file_list(bf, m, last, errors)
         todo = [f for f in files if f not in done]
         log.info("bffb %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
-        batch, paths = [], []
+        batch, paths, ips = [], [], []
 
         def fetch(path):
             for attempt in range(3):
@@ -147,7 +184,8 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
                     time.sleep(1 + 2 * attempt)
             try:
                 with bz2.open(local, "rt") as fh:
-                    return parse(fh)
+                    row = parse(fh)
+                    return row, parse.last_ip
             finally:
                 os.remove(local)
 
@@ -156,28 +194,42 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
             for i, fut in enumerate(as_completed(futs), 1):
                 path = futs[fut]
                 try:
-                    row = fut.result()
+                    row, ip = fut.result()
                 except Exception as e:  # noqa: BLE001
                     errors["download: " + str(e)[:120]] += 1
                     continue
                 if row:
                     batch.append(row)
+                if ip:
+                    ips.append(ip)
                 paths.append((path,))
                 n += 1
                 if i % 500 == 0:
-                    _flush(db, batch, paths)
-                    batch, paths = [], []
+                    _flush(db, batch, paths, ips)
+                    batch, paths, ips = [], [], []
                     log.info("bffb %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
                     bf.keep_alive()
-        _flush(db, batch, paths)
+        _flush(db, batch, paths, ips)
         m = nxt
     return n
 
 
-def _flush(db, batch, paths):
+def _flush(db, batch, paths, ips=()):
     db.executemany("INSERT OR REPLACE INTO bf_mo VALUES (" + ",".join("?" * 17) + ")", batch)
+    db.executemany("INSERT OR REPLACE INTO bf_ip VALUES (?,?,?,?)", ips)
     db.executemany("INSERT OR IGNORE INTO bf_mo_files VALUES (?)", paths)
     db.commit()
+
+
+def _mid(path: str) -> str:
+    """Market id from a historic file path ('.../1.123456789.bz2')."""
+    return path.rsplit("/", 1)[-1].replace(".bz2", "")
+
+
+def inplay(db, market_id: str):
+    """[[home, draw, away], ...] per minute from kick-off, or None."""
+    r = db.execute("SELECT path FROM bf_ip WHERE market_id=?", (market_id,)).fetchone()
+    return json.loads(zlib.decompress(r[0])) if r and r[0] else None
 
 
 @lru_cache(maxsize=200000)
