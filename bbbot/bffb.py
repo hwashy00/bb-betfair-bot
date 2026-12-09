@@ -1,0 +1,186 @@
+"""Betfair historic (BASIC, free) football MATCH_ODDS -> football.sqlite, linked to football-data matches.
+
+Per market we keep the exchange last-traded price for home / draw / away at 09:00 UK on match day, 60 minutes before
+and 5 minutes before kick-off, plus the winner. Countries = those of our 22 leagues (cups and other divisions come
+too; only markets that link to a football-data match are used). Resumable like bfhistdl (done files remembered).
+
+There is no BSP in football - the exchange price near kick-off is the no-limits price to test against, after
+commission (charged on net winnings)."""
+from __future__ import annotations
+
+import bz2
+import json
+import logging
+import os
+import tempfile
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from functools import lru_cache
+from zoneinfo import ZoneInfo
+
+log = logging.getLogger(__name__)
+UK = ZoneInfo("Europe/London")
+COUNTRIES = ["GB", "DE", "IT", "ES", "FR", "NL", "BE", "PT", "TR", "GR"]
+DIV_COUNTRY = {"E": "GB", "S": "GB", "D": "DE", "I": "IT", "F": "FR", "N": "NL", "B": "BE", "P": "PT", "T": "TR",
+               "G": "GR"}
+
+
+def _ensure(db) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS bf_mo (market_id TEXT PRIMARY KEY, day TEXT, ko TEXT, event TEXT,
+                  home TEXT, away TEXT, country TEXT, winner INTEGER, hm REAL, dm REAL, am REAL, h60 REAL, d60 REAL,
+                  a60 REAL, h5 REAL, d5 REAL, a5 REAL)""")
+    db.execute("CREATE INDEX IF NOT EXISTS bf_mo_day ON bf_mo (day, country)")
+    db.execute("CREATE TABLE IF NOT EXISTS bf_mo_files (path TEXT PRIMARY KEY)")
+    db.execute("""CREATE TABLE IF NOT EXISTS bf_link (div TEXT, date TEXT, home TEXT, away TEXT, market_id TEXT,
+                  PRIMARY KEY (div, date, home, away))""")
+    db.commit()
+
+
+def parse(lines) -> tuple | None:
+    """One MATCH_ODDS stream file -> one row, or None."""
+    defn, mid, ticks = {}, None, {}
+    for line in lines:
+        msg = json.loads(line)
+        pt = msg.get("pt")
+        for mc in msg.get("mc") or []:
+            mid = mc.get("id", mid)
+            if mc.get("marketDefinition"):
+                d = mc["marketDefinition"]
+                # the last definition has the final runner statuses (WINNER)
+                defn = d
+            for rc in mc.get("rc") or []:
+                if "ltp" in rc and pt:
+                    ticks.setdefault(rc["id"], []).append((pt, rc["ltp"]))
+    if not defn or defn.get("marketType") != "MATCH_ODDS" or not mid:
+        return None
+    event = defn.get("eventName") or ""
+    if " v " not in event:
+        return None
+    home, away = (x.strip() for x in event.split(" v ", 1))
+    try:
+        ko = datetime.fromisoformat(defn["marketTime"].replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return None
+    local = ko.astimezone(UK)
+    morning = datetime(local.year, local.month, local.day, 9, 0, tzinfo=UK)
+    runners = defn.get("runners") or []
+    order = {}
+    for r in runners:
+        nm = (r.get("name") or "").strip()
+        if nm.lower() in ("the draw", "draw"):
+            order[1] = r
+        elif nm == home and 0 not in order:
+            order[0] = r
+        elif nm == away and 2 not in order:
+            order[2] = r
+    if len(order) < 3:  # names differ from the event name - fall back to runner order (home, away, draw)
+        rs = sorted(runners, key=lambda r: r.get("sortPriority", 9))
+        if len(rs) != 3:
+            return None
+        order = {0: rs[0], 2: rs[1], 1: rs[2]}
+    winner = next((i for i, r in order.items() if r.get("status") == "WINNER"), None)
+
+    def snap(t, i):
+        ms = t.timestamp() * 1000
+        if t >= ko:
+            return None
+        before = [p for (tt, p) in ticks.get(order[i].get("id"), []) if tt <= ms]
+        return before[-1] if before else None
+
+    vals = []
+    for t in (morning, ko - timedelta(minutes=60), ko - timedelta(minutes=5)):
+        vals += [snap(t, 0), snap(t, 1), snap(t, 2)]
+    return (mid, local.date().isoformat(), ko.isoformat(), event, home, away, defn.get("countryCode") or "",
+            winner, *vals)
+
+
+def download(db, bf, start: date, end: date) -> int:
+    _ensure(db)
+    done = {p for (p,) in db.execute("SELECT path FROM bf_mo_files")}
+    tmp = tempfile.mkdtemp(prefix="bffb")
+    n = 0
+    m = date(start.year, start.month, 1)
+    while m <= end:
+        nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+        last = min(end, nxt - timedelta(days=1))
+        try:
+            files = bf.client.historic.get_file_list(
+                "Soccer", "Basic Plan", str(m.day), str(m.month), str(m.year),
+                str(last.day), str(last.month), str(last.year),
+                market_types_collection=["MATCH_ODDS"], countries_collection=COUNTRIES, file_type_collection=["M"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("bffb file list %s: %s", m, str(e)[:200])
+            files = []
+        todo = [f for f in files if f not in done]
+        log.info("bffb %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
+        batch, paths = [], []
+        for i, path in enumerate(todo, 1):
+            try:
+                local = bf.client.historic.download_file(path, store_directory=tmp)
+                with bz2.open(local, "rt") as fh:
+                    row = parse(fh)
+                os.remove(local)
+            except Exception as e:  # noqa: BLE001
+                log.warning("bffb %s: %s", path[-40:], str(e)[:120])
+                continue
+            if row:
+                batch.append(row)
+            paths.append((path,))
+            n += 1
+            if i % 200 == 0:
+                _flush(db, batch, paths)
+                batch, paths = [], []
+                log.info("bffb %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
+                bf.keep_alive()
+        _flush(db, batch, paths)
+        m = nxt
+    return n
+
+
+def _flush(db, batch, paths):
+    db.executemany("INSERT OR REPLACE INTO bf_mo VALUES (" + ",".join("?" * 17) + ")", batch)
+    db.executemany("INSERT OR IGNORE INTO bf_mo_files VALUES (?)", paths)
+    db.commit()
+
+
+@lru_cache(maxsize=200000)
+def _sim(a: str, b: str) -> float:
+    from .xg import sim
+    return sim(a, b)
+
+
+def link(db) -> str:
+    """Pair football-data matches with Betfair markets (same country, date ±1, team-name similarity + learned map)."""
+    _ensure(db)
+    by_day = defaultdict(list)
+    for mid, day, home, away, cc in db.execute("SELECT market_id, day, home, away, country FROM bf_mo"):
+        by_day[(day, cc)].append((mid, home, away))
+    from .football import LEAGUES
+    out, total_rows = [], 0
+    for div in LEAGUES:
+        cc = DIV_COUNTRY.get(div[0])
+        fbm = db.execute("SELECT date, home, away FROM fb WHERE div=? AND date>='2016-01-01'", (div,)).fetchall()
+        votes = defaultdict(Counter)
+        cands = []
+        for d, home, away in fbm:
+            best = None
+            dd = date.fromisoformat(d)
+            for k in (0, -1, 1):
+                for mid, bh, ba in by_day.get(((dd + timedelta(days=k)).isoformat(), cc), []):
+                    sc = _sim(home, bh) + _sim(away, ba)
+                    if best is None or sc > best[0]:
+                        best = (sc, mid, bh, ba)
+            if best and best[0] >= 1.2:
+                cands.append((d, home, away, best))
+                if best[0] >= 1.6:
+                    votes[home][best[2]] += 1
+                    votes[away][best[3]] += 1
+        nmap = {k: c.most_common(1)[0][0] for k, c in votes.items()}
+        rows = [(div, d, h, a, b[1]) for d, h, a, b in cands
+                if b[0] >= 1.6 or (nmap.get(h) == b[2] and nmap.get(a) == b[3])]
+        db.executemany("INSERT OR REPLACE INTO bf_link VALUES (?,?,?,?,?)", rows)
+        db.commit()
+        total_rows += len(rows)
+        if fbm:
+            out.append(f" {LEAGUES[div]:15} linked {len(rows)}/{len(fbm)} ({len(rows) / len(fbm):.0%})")
+    return f"Linked {total_rows} matches to Betfair markets (2016 on):\n" + "\n".join(out)

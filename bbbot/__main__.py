@@ -1351,12 +1351,35 @@ def cmd_formscan(cfg: Config) -> None:
 
     base = Path(cfg.db_path).resolve().parent
     t = time.time()
-    text = formscan.run(str(base / "football.sqlite")) + f"\n({time.time() - t:.0f}s)"
+    comm = next((float(a.split("=")[1]) for a in sys.argv if a.startswith("--comm=")), None)
+    if comm is not None:
+        formscan.COMM = comm
+    fn = formscan.grid if "--grid" in sys.argv else formscan.run
+    text = fn(str(base / "football.sqlite")) + f"\n({time.time() - t:.0f}s)"
     print(text)
     if "--quiet" not in sys.argv:
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
         for part in dixoncoles.chunks(text):
             note.send(part)
+
+
+def cmd_bffbdl(cfg: Config) -> None:
+    """Betfair BASIC historic football MATCH_ODDS (free) for our 22 leagues' countries -> football.sqlite, then link
+    to football-data matches. Resumable. --from=YYYY-MM-DD (default 2016-01-01). --link = only re-run the linking."""
+    from datetime import date as _d, timedelta as _td
+
+    from . import bffb
+    from .football import connect
+
+    base = Path(cfg.db_path).resolve().parent
+    db = connect(str(base / "football.sqlite"))
+    t = time.time()
+    if "--link" not in sys.argv:
+        start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2016-01-01"))
+        n = bffb.download(db, _bf(cfg), start, _d.today() - _td(days=1))
+        print(f"processed {n} market files in {time.time() - t:.0f}s;",
+              db.execute("SELECT COUNT(*) FROM bf_mo").fetchone()[0], "markets stored")
+    print(bffb.link(db))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1384,6 +1407,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
+    ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle")
+    ap.add_argument("--link", action="store_true", help="bffbdl: only re-link")
+    ap.add_argument("--comm", default=None, help="formscan: Betfair commission, e.g. 0.02")
     ap.add_argument("--odds", action="store_true", help="statsprobe: check historical corner / card odds instead")
     ap.add_argument("--top5", action="store_true", help="gapmodel: only the 5 leagues with Understat xG")
     ap.add_argument("--quiet", action="store_true", help="dcmodel/ownmodel: don't send to Telegram")
@@ -1392,7 +1418,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--class3", action="store_true", help="mine: Class 3 handicaps only")
     ap.add_argument("--years", action="store_true", help="valuetest: year-by-year walk-forward on Betfair prices")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "mine", "picks", "valuetest", "valuefit"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "mine", "picks", "valuetest", "valuefit"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1401,7 +1427,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit}[
         args.command
     ](cfg)
 

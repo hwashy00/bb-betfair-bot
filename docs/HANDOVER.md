@@ -49,6 +49,12 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   `statsprobe [--odds]` checks coverage / historical corner + card odds. Not worth paying for xG.
 - `formscan` = Harry's angle: bad results but played fine (lost 3 / points below market expectation / tough fixture
   run, with SOT diff ok) backed next game; excess CLV vs same-price baseline, ROI close + best.
+- formscan result (9 Dec, ROI first): 'points short 3+ over 5 vs Pinnacle-expected + SOT diff >= 0' = 5,732 bets,
+  best open +4.7% ±1.8% (+4.8 | +4.6 by period), B365 open 0.0% but p=0.000 vs random same-odds bets (random ≈ -5%).
+  'tough run now easier' was look-ahead (fixed: picks/bands on OPEN prices) -> nothing. Fade lucky winner away +13% n365.
+- `bffbdl` = Betfair BASIC football MATCH_ODDS (2016+, our 10 countries) -> bf_mo (9am / -60 / -5 min LTP), linked to
+  fb via bf_link. formscan adds 'BF 9am' / 'BF -5min' books after commission (--comm=0.02); `formscan --grid` =
+  robustness of the points-short angle (short 2-4, window 4-6, SOT bar 0/0.5/1.0 per game).
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

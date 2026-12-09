@@ -31,7 +31,11 @@ COLS = ["season", "date", "home", "away", "fthg", "ftag", "hst", "ast", "ph", "p
         "mxch", "mxca", "b365h", "b365d", "b365a", "avh", "avd", "ava", "mxh", "mxd", "mxa"]
 # prices you could have bet the day before (football-data 'pre-match' columns), for ROI
 BOOKS = (("B365 open", ("b365h", "b365d", "b365a")), ("avg open", ("avh", "avd", "ava")),
-         ("best open", ("mxh", "mxd", "mxa")))
+         ("best open", ("mxh", "mxd", "mxa")),
+         # Betfair Exchange (bffbdl, 2016 on), after commission on winnings
+         ("BF 9am", ("bf_hm", "bf_dm", "bf_am")), ("BF -5min", ("bf_h5", "bf_d5", "bf_a5")))
+BF_COLS = ["hm", "dm", "am", "h5", "d5", "a5"]
+COMM = 0.05
 SHUFFLES = 500
 BANDS = (1.5, 2.0, 3.0, 5.0, 10.0)
 ANGLES = ["lost 3", "lost 3, SOT ok", "short 3+ pts (5)", "short 3+ pts, SOT ok", "tough run, now easier",
@@ -122,10 +126,9 @@ def run(path: str) -> str:
     bets = []  # (angle, tier, side, band, clv, pl_close, best_pl, late, {book: pl})
     pools = defaultdict(list)  # (book, side, band, period) -> P/L of every team-match at that price
     for div in LEAGUES:
-        rows = [dict(zip(COLS, r)) for r in db.execute(
-            "SELECT " + ", ".join(f'"{c}"' for c in COLS) + " FROM fb WHERE div=? ORDER BY date, home", (div,))]
+        rows = _rows(db, div)
         tier = "top5" if div in ("E0", "D1", "I1", "SP1", "F1") else "other"
-        hist = defaultdict(lambda: deque(maxlen=5))  # team -> (pts, xpts, sotd, pwin, lost, won)
+        hist = defaultdict(lambda: deque(maxlen=6))  # team -> (pts, xpts, sotd, pwin, lost, won)
         season = None
         for r in rows:
             if r["season"] != season:
@@ -194,6 +197,7 @@ def run(path: str) -> str:
                 sims += pool[rng.integers(0, len(pool), size=(SHUFFLES, len(v)))].sum(axis=1)
         pvals[(ang, bk)] = float(np.mean(sims >= actual))
     out = ["📉 BAD RESULTS, PLAYED FINE? · ROI FIRST · 22 leagues, 2012/13 on",
+           f"Betfair rows: exchange price 9am / 5 min before KO, after {COMM:.0%} commission (2016 on, if bffbdl run).",
            "Back the team next game at prices you could get the day before. ROI ± SE [2012-19|2019+].",
            "p = share of 500 random bet sets (same number, same odds bands, same periods) doing as well - low = not luck.",
            "★ = ROI > 2.5 SE. xsCLV (side check) = CLV vs Pinnacle close minus same-price baseline.", ""]
@@ -211,13 +215,22 @@ def run(path: str) -> str:
     return "\n".join(out)
 
 
+def _rows(db, div):
+    from .bffb import _ensure
+    _ensure(db)
+    sel = ", ".join([f'f."{c}"' for c in COLS] + [f"m.{c}" for c in BF_COLS])
+    q = (f"SELECT {sel} FROM fb f LEFT JOIN bf_link l ON l.div=f.div AND l.date=f.date AND l.home=f.home "
+         "AND l.away=f.away LEFT JOIN bf_mo m ON m.market_id=l.market_id WHERE f.div=? ORDER BY f.date, f.home")
+    return [dict(zip(COLS + ["bf_" + c for c in BF_COLS], r)) for r in db.execute(q, (div,))]
+
+
 def _book_pl(r, i, won):
-    """Level-stakes P/L at each day-before price that exists for outcome i."""
+    """Level-stakes P/L at each price that exists for outcome i (Betfair after commission on winnings)."""
     out = {}
     for bk, cols in BOOKS:
         price = r.get(cols[i])
         if price and price > 1:
-            out[bk] = price - 1 if won else -1.0
+            out[bk] = ((price - 1) * (1 - COMM) if bk.startswith("BF") else price - 1) if won else -1.0
     return out
 
 
@@ -236,11 +249,12 @@ def _angles(h, pwin_now):
             out.append("tough run, now easier")
             if sum(x[2] for x in l3) >= 0:
                 out.append("tough run, now easier, SOT ok")
-    if len(g) == 5:
-        short = sum(x[1] for x in g) - sum(x[0] for x in g)
+    if len(g) >= 5:
+        g5 = g[-5:]
+        short = sum(x[1] for x in g5) - sum(x[0] for x in g5)
         if short >= 3:
             out.append("short 3+ pts (5)")
-            if sum(x[2] for x in g) >= 0:
+            if sum(x[2] for x in g5) >= 0:
                 out.append("short 3+ pts, SOT ok")
     return out
 
@@ -248,3 +262,77 @@ def _angles(h, pwin_now):
 def _lucky(h):
     g = list(h)
     return len(g) >= 3 and all(x[5] for x in g[-3:]) and sum(x[2] for x in g[-3:]) < 0
+
+
+GRID_SHORT = (2, 3, 4)
+GRID_WIN = (4, 5, 6)
+GRID_SOT = (0.0, 0.5, 1.0)  # average SOT difference per game over the window, at least
+
+
+def grid(path: str) -> str:
+    """Robustness of 'points below market expectation + played fine': every mix of shortfall / window / SOT bar."""
+    db = connect(path)
+    recs = []  # (feats {w: (short, sot_avg)}, side, band, late, bpl)
+    pools = defaultdict(list)
+    for div in LEAGUES:
+        hist = defaultdict(lambda: deque(maxlen=6))
+        season = None
+        for r in _rows(db, div):
+            if r["season"] != season:
+                season = r["season"]
+                hist.clear()
+            pc = (r["pch"], r["pcd"], r["pca"])
+            po = (r["ph"], r["pd"], r["pa"])
+            fair = power(list(pc)) if all(pc) else None
+            if fair and all(po):
+                late = r["season"] >= "1920"
+                for side, team, i in (("home", r["home"], 0), ("away", r["away"], 2)):
+                    won = (r["fthg"] > r["ftag"]) if i == 0 else (r["ftag"] > r["fthg"])
+                    bpl = _book_pl(r, i, won)
+                    band = _band(po[i])
+                    for bk, v in bpl.items():
+                        pools[(bk, side, band, late)].append(v)
+                    g = list(hist[team])
+                    feats = {w: (sum(x[1] for x in g[-w:]) - sum(x[0] for x in g[-w:]), sum(x[2] for x in g[-w:]) / w)
+                             for w in GRID_WIN if len(g) >= w}
+                    if feats:
+                        recs.append((feats, side, band, late, bpl))
+            if fair and r["hst"] is not None and r["ast"] is not None:
+                hg, ag = r["fthg"], r["ftag"]
+                for team, gf, ga, i, sf, sa in ((r["home"], hg, ag, 0, r["hst"], r["ast"]),
+                                                (r["away"], ag, hg, 2, r["ast"], r["hst"])):
+                    pts = 3 if gf > ga else 1 if gf == ga else 0
+                    hist[team].append((pts, 3 * fair[i] + fair[1], sf - sa, fair[i], gf < ga, gf > ga))
+    rng = np.random.default_rng(3)
+    out = ["🔬 ROBUSTNESS · points below market expectation + SOT ok, backed next game",
+           "short = points below Pinnacle-expected over the last w games · sot = avg SOT difference per game",
+           f"ROI ± SE [2012-19|2019+] at B365 open · p vs 300 random same-odds sets · best open · BF -5min ({COMM:.0%} comm)",
+           ""]
+    for w in GRID_WIN:
+        for sh in GRID_SHORT:
+            for so in GRID_SOT:
+                sel = [(side, band, late, bpl) for f, side, band, late, bpl in recs
+                       if w in f and f[w][0] >= sh and f[w][1] >= so]
+                b365, best, bf5 = Roi(), Roi(), Roi()
+                cells = defaultdict(list)
+                for side, band, late, bpl in sel:
+                    if "B365 open" in bpl:
+                        b365.add(bpl["B365 open"], late)
+                        cells[(side, band, late)].append(bpl["B365 open"])
+                    if "best open" in bpl:
+                        best.add(bpl["best open"], late)
+                    if "BF -5min" in bpl:
+                        bf5.add(bpl["BF -5min"], late)
+                actual = sum(sum(v) for v in cells.values())
+                sims = np.zeros(300)
+                for (side, band, late), v in cells.items():
+                    pool = np.asarray(pools.get(("B365 open", side, band, late), []), dtype=np.float32)
+                    if len(pool):
+                        sims += pool[rng.integers(0, len(pool), size=(300, len(v)))].sum(axis=1)
+                p = float(np.mean(sims >= actual)) if cells else None
+                bfr = f"{bf5.pl / bf5.n:+.1%} n{bf5.n}" if bf5.n >= 50 else "-"
+                out.append(f"w{w} short≥{sh} sot≥{so:.1f}: n{b365.n:<5} B365 {b365.text(p)} · best "
+                           f"{best.pl / best.n:+.1%}" + f" · BF {bfr}" if best.n else
+                           f"w{w} short≥{sh} sot≥{so:.1f}: n{b365.n} -")
+        out.append("")
+    return "\n".join(out)
