@@ -102,8 +102,9 @@ def _frac(p: float) -> str:
 def text(picks: list[dict], when: str, model: dict | None) -> str:
     if not model:
         return "💷 Value list: no model yet - run valuefit"
-    head = (f"💷 Value list {when} ({len(picks)}) – our odds vs best bookie price, 10%+ bigger, 4/1-19/1. "
-            f"TEST: logged, not a bet. (model {model.get('fitted')})")
+    head = (f"💷 Value list {when} ({len(picks)}) – our odds vs best BOOKIE price (no exchanges), 10%+ bigger, "
+            f"4/1-19/1. Prices move fast: bet at the price shown or not at all. TEST: logged, not a bet. "
+            f"(model {model.get('fitted')})")
     if not picks:
         return head + "\n  none"
     lines = [head]

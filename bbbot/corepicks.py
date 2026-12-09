@@ -69,7 +69,8 @@ def todays(hist, api, day: str | None = None) -> list[dict]:
             t = _target(rc, rn, len(runners), wts, target_day)
             t["race_id"] = rc.get("race_id")
             f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))
-            core = f.get(CORE) == "yes" and f.get("CORE yes × class") != "Class 3"  # core doesn't work in Class 3
+            # core loses in Class 1-3 at every price (2016-26 and the 2025-26 bookie-price test)
+            core = f.get(CORE) == "yes" and f.get("CORE yes × class") not in ("Class 3", "Class 1-2")
             c3 = bool(t["hcap"]) and _class_band(t["cls"]) == "Class 3" \
                 and f.get("LTO race hot × close") == "cold, beaten far"
             if core or c3:
@@ -110,14 +111,18 @@ def text(picks, when: str = "today") -> str:
     c3 = [p for p in picks if p["band"] == "C3 angle"]
 
     def line(p, mark):
-        price = f" · {p['price']:.2f} {p['bookie']}" if p.get("price") else " · not priced yet"
-        return f"{mark} {p['race']} · {p['horse']} ({p['band']}){price}"
-    lines = [f"🎯 Core angle {when} ({len(core)}) – back near its winning mark after poor runs. "
-             "⭐ = Class 4 / Ireland, not a 3m+ hurdle (the proven version). Best early price shown "
-             "(first show had the biggest edge; BOG helps). TEST: tracked, not a bet."]
+        if p["band"] == "Ireland":
+            how = "→ back at BSP on Betfair (Irish bookies open tight: BSP did better)"
+        elif p.get("price"):
+            how = f"→ bet NOW: {p['price']:.2f} {p['bookie']} (BOG bookie)"
+        else:
+            how = "→ not priced yet - check again later this evening"
+        return f"{mark} {p['race']} · {p['horse']} ({p['band']}) {how}"
+    lines = [f"🎯 Core angle {when} ({len(core)}) – back near its winning mark after poor runs. ⭐ = Class 4 / Ireland. "
+             "GB: take the first-show price tonight - by 10am the edge has mostly gone (first show ⭐ +22.5%, "
+             "+28% with BOG). Ireland: BSP. Class 1-3 left out (no edge). TEST: tracked, not a bet."]
     lines += [line(p, "⭐" if p.get("star") else "•") for p in core] or ["  none"]
-    lines.append(f"\n🔄 Class 3 angle ({len(c3)}) – beaten far last time in a race that has since worked out weak "
-                 "(promising, not proven)")
+    lines.append(f"\n🔄 Class 3 angle ({len(c3)}) – WATCH ONLY (no edge proven over 2016-26)")
     lines += [line(p, "•") for p in c3] or ["  none"]
     return "\n".join(lines)
 
