@@ -44,6 +44,8 @@ class RunData(Data):
         self.pos = array("H")
         self.field = array("H")
         self.hcap = array("b")
+        self.key: list[tuple] = []  # (day, course, horse) to find the Betfair history row
+        self.cband: list[str] = []  # e.g. "Class 3 handicap", "Ireland non-handicap"
 
     def add_run(self, tokens, price, won, day, race_id, horse_id, sp, pos=None, field=0, hcap=0):
         self.add({k: v for k, v in tokens.items() if not _market(k)}, price, won, day, race_id)
@@ -65,6 +67,8 @@ def collect(hist) -> RunData:
         f = dict(f)
         f.update(_ctx(r, price, c))
         d.add_run(f, price, won, day, rid, r["horse_id"], r.get("sp"), r.get("pos"), r.get("field"), r.get("hcap"))
+        d.key.append((day, r.get("course") or "", r.get("horse") or ""))
+        d.cband.append(_ctx(r, price, c)["race: class"])
     return d
 
 
@@ -408,3 +412,124 @@ def fit_live(hist, path, min_count: int = 200) -> str:
                "blend_runs": len(m)}, open(path, "w"))
     return (f"Value model saved: {T} factors from {n_all:,} runs · blend on {len(m):,} priced runs "
             f"(weight on form odds {wb[2]:.2f}) · {time.time() - t0:.0f}s")
+
+
+# ------------------------------------------------------------------ walk-forward on Betfair prices, 2020-2026
+SNAP = {"60": ("p60", "a60", "60 min before"), "10am": ("p10am", "a10am", "10am"), "30": ("p30", "a30", "30 min before")}
+
+
+def walk(hist, at: str = "60", min_count: int = 200, first_test: int = 2020, min_train_races: int = 5000) -> str:
+    """Year by year: form odds trained on everything before last year, blend fitted on last year at the Betfair
+    exchange price `at` (60 min before the off by default, only if it traded in the last 30 min), then bets in
+    THIS year the model never saw - backed at that exchange price and, separately, at BSP (2% commission)."""
+    from .factors import _bfnorm, _clean_course
+
+    t0 = time.time()
+    col, age_col, label = SNAP[at]
+    d = collect(hist)
+    flat, offs, _per, price, won, race = d.arrays()
+    day = np.frombuffer(d.day, dtype=np.uint32)
+    year = (day // 10000).astype(int)
+    n_all = len(price)
+    # Betfair snapshot price for each runner
+    snap = {}
+    for dd, venue, name, p, a, b in hist.db.execute(f"SELECT day, venue, name, {col}, {age_col}, bsp FROM bfhist"):
+        if isinstance(p, (int, float)) and p > 1 and isinstance(a, (int, float)) and a <= 30:
+            snap[(dd, _bfnorm(venue), _bfnorm(name))] = (p, b if isinstance(b, (int, float)) and b > 1 else None)
+    px = np.zeros(n_all)
+    bsp = np.zeros(n_all)
+    for i, (dd, course, horse) in enumerate(d.key):
+        hit = snap.get((dd, _bfnorm(_clean_course(course)), _bfnorm(horse)))
+        if hit:
+            px[i] = hit[0]
+            bsp[i] = hit[1] or 0.0
+    order = np.lexsort((np.arange(n_all), race))
+    race_o = race[order]
+    starts = np.flatnonzero(np.r_[True, race_o[1:] != race_o[:-1]])
+    sizes = np.diff(np.append(starts, n_all))
+    good_race = np.add.reduceat(won[order], starts) == 1
+    race_year = year[order[starts]]
+    run_of = np.repeat(np.arange(n_all), np.diff(offs))
+
+    def subset(mask_race):
+        sel_r = np.where(mask_race)[0]
+        idx = np.concatenate([order[starts[r]:starts[r] + sizes[r]] for r in sel_r]) if len(sel_r) else np.array([], int)
+        rs = np.cumsum(np.r_[0, sizes[sel_r][:-1]]) if len(sel_r) else np.array([], int)
+        return idx, rs
+
+    bands = np.searchsorted(np.array([3.0, 5.0, 10.0, 20.0, 50.0]), np.where(bsp > 1, bsp, price), side="right")
+    out = [f"OUR ODDS vs BETFAIR, YEAR BY YEAR · decision price = exchange {label} (traded within 30 min) · "
+           f"bets settled at that price and at BSP, 2% commission",
+           f"Each year: form odds trained on all years before LAST year, blend fitted on last year, bets on THIS year "
+           f"(never seen). Matched to Betfair: {int((px > 1).sum()):,} of {n_all:,} runs.", "",
+           "year · runners priced · accuracy ours vs market vs BSP (lower better) · VALUE BETS 10%+ gap at 4/1-19/1: "
+           "n · won · ROI at the price · ROI at BSP · vs same price"]
+    tot = {"n": 0, "w": 0, "rp": 0.0, "rb": 0.0, "nb": 0, "aw": 0.0, "ae": 0.0}
+    by_class: dict = {}
+    for T in range(first_test, int(year.max()) + 1):
+        tr_mask = good_race & (race_year < T - 1)
+        if tr_mask.sum() < min_train_races:
+            continue
+        cnt = np.bincount(flat[(year < T - 1)[run_of]], minlength=len(d.names))
+        keep = np.array([i for i in np.where(cnt >= min_count)[0] if not d.names[i].startswith("price =")], dtype=int)
+        keep_cols = np.full(len(d.names), -1)
+        keep_cols[keep] = np.arange(len(keep))
+        tr_idx, tr_rs = subset(tr_mask)
+        r, c = _design(d, tr_idx, keep_cols, flat, offs)
+        w = fit_form(r, c, len(tr_idx), len(keep), won[tr_idx], tr_rs)
+        ev_idx, ev_rs = subset((race_year == T - 1) | (race_year == T))
+        r2, c2 = _design(d, ev_idx, keep_cols, flat, offs)
+        p_form = np.zeros(n_all)
+        p_form[ev_idx] = _softmax_by_race(_scores(r2, c2, len(ev_idx), w), ev_rs)
+        bl = (year == T - 1) & (px > 1) & (p_form > 0)
+        te = (year == T) & (px > 1) & (p_form > 0)
+        if bl.sum() < 500 or te.sum() < 500:
+            continue
+        Xb = np.column_stack([_logit(1 / px), _logit(np.maximum(p_form, 1e-6))])
+        wm = _logistic(Xb[bl][:, :1], won[bl])
+        wb = _logistic(Xb[bl], won[bl])
+        pm, pb = _pred(wm, Xb[:, :1]), _pred(wb, Xb)
+        ll = (_ll(pb[te], won[te]), _ll(pm[te], won[te]))
+        has_b = te & (bsp > 1)
+        ll_b = _ll(np.clip(1 / bsp[has_b], 1e-4, .98), won[has_b]) if has_b.sum() else float("nan")
+        pick = te & (pb * px >= 1.10) & (px >= 5) & (px <= 20)
+        k = int(pick.sum())
+        if k == 0:
+            out.append(f"{T} · {int(te.sum()):,} · {ll[0]:.4f} vs {ll[1]:.4f} vs {ll_b:.4f} · no bets")
+            continue
+        rp = np.where(won[pick] > 0, (px[pick] - 1) * 0.98, -1.0)
+        pb_mask = pick & (bsp > 1)
+        rb = np.where(won[pb_mask] > 0, (bsp[pb_mask] - 1) * 0.98, -1.0)
+        # same-price expectation from all of this year's runners at BSP
+        e = np.where(bsp > 1, 1 / np.where(bsp > 1, bsp, 1), 0)
+        rate = np.ones(6)
+        for b in range(6):
+            m = te & (bsp > 1) & (bands == b)
+            if m.sum() and e[m].sum():
+                rate[b] = won[m].sum() / e[m].sum()
+        adj = (e[pb_mask] * rate[bands[pb_mask]]).sum()
+        out.append(f"{T} · {int(te.sum()):,} · {ll[0]:.4f} vs {ll[1]:.4f} vs {ll_b:.4f} · n{k} won {int(won[pick].sum())}"
+                   f" · ROI {rp.mean():+.1%} · at BSP {rb.mean() if len(rb) else 0:+.1%}"
+                   f" · vs same price {won[pb_mask].sum() / max(adj, 1e-9):.2f}")
+        for i, ret in zip(np.where(pick)[0], rp):
+            lab = d.cband[i] if i < len(d.cband) else "?"
+            g = by_class.setdefault(lab, [0, 0, 0.0])
+            g[0] += 1
+            g[1] += int(won[i] > 0)
+            g[2] += ret
+        tot["n"] += k
+        tot["w"] += int(won[pick].sum())
+        tot["rp"] += rp.sum()
+        tot["rb"] += rb.sum()
+        tot["nb"] += len(rb)
+        tot["aw"] += won[pb_mask].sum()
+        tot["ae"] += adj
+    if tot["n"]:
+        out += ["", f"ALL YEARS: {tot['n']:,} bets · {tot['w']} won · ROI at the price {tot['rp'] / tot['n']:+.1%} · "
+                    f"at BSP {tot['rb'] / max(tot['nb'], 1):+.1%} · vs same price {tot['aw'] / max(tot['ae'], 1e-9):.2f}",
+                "ALL YEARS by class (ROI at the price):"]
+        for lab, (n, wn, r) in sorted(by_class.items(), key=lambda kv: -kv[1][0]):
+            if n >= 30:
+                out.append(f"  {lab:28} n{n:<5} won {wn:<4} ROI {r / n:+.1%}")
+    out.append(f"\n({time.time() - t0:.0f}s)")
+    return "\n".join(out)

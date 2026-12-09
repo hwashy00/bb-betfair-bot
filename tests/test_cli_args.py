@@ -6,7 +6,8 @@ import bbbot.__main__ as m
 
 
 @pytest.mark.parametrize("argv,cmd", [(["valuetest", "--at=10am"], "valuetest"), (["mine", "--class3"], "mine"),
-                                      (["mine", "--shuffles=3"], "mine"), (["picks", "--tomorrow"], "picks")])
+                                      (["mine", "--shuffles=3"], "mine"), (["picks", "--tomorrow"], "picks"),
+                                      (["valuetest", "--years", "--at=10am"], "valuetest")])
 def test_cli_accepts_job_flags(argv, cmd):
     called = []
     with mock.patch.object(m, "Config") as cfg, mock.patch.object(m, f"cmd_{cmd}", lambda c: called.append(c)):

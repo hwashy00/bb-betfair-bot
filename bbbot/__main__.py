@@ -1092,8 +1092,11 @@ def cmd_valuetest(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
-        when = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--at=")), "first")
-        text = valuetest.run(History(str(base / "history.sqlite")), when=when)
+        when = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--at=")), None)
+        if "--years" in sys.argv:
+            text = valuetest.walk(History(str(base / "history.sqlite")), at=when or "60")
+        else:
+            text = valuetest.run(History(str(base / "history.sqlite")), when=when or "first")
         print(text)
         chunk = ""
         for line in text.split("\n"):  # long reports go out as several messages, never cut off
@@ -1362,6 +1365,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")
     ap.add_argument("--at", default=None, help="valuetest: first (default), 10am or 60")
     ap.add_argument("--class3", action="store_true", help="mine: Class 3 handicaps only")
+    ap.add_argument("--years", action="store_true", help="valuetest: year-by-year walk-forward on Betfair prices")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "mine", "picks", "valuetest", "valuefit"])
     ap.add_argument("-v", "--verbose", action="store_true")

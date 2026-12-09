@@ -127,3 +127,29 @@ def test_bet_type_win_or_each_way():
     assert bet_type(10, False) == "EW"
     assert bet_type(14, True).startswith("EW ★")
     assert bet_type(14, False) == "EW"
+
+
+def test_walk_forward_by_year(monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+
+    rng = np.random.default_rng(5)
+    d = vt.RunData()
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE bfhist (day TEXT, venue TEXT, name TEXT, p60 REAL, a60 REAL, bsp REAL)")
+    for r in range(3200):
+        yr = 2016 + r % 8
+        day = f"{yr}-05-01"
+        p = rng.dirichlet(np.ones(8) * 2)
+        good = rng.random(8) < 0.3
+        q = p * np.where(good, 1.8, 1.0)
+        win = rng.choice(8, p=q / q.sum())
+        for h in range(8):
+            name = f"horse{chr(97 + h)}{chr(97 + r % 26)}{chr(97 + r // 26 % 26)}{chr(97 + r // 676)}"
+            d.add_run({"good": int(good[h])}, 1 / p[h], h == win, day, f"r{r}", f"h{r}-{h}", 1 / p[h])
+            d.key.append((day, "Kelso", name))
+            d.cband.append("Class 4 handicap")
+            db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?,?)", (day, "Kelso", name, 1 / p[h], 1.0, 1 / p[h]))
+    monkeypatch.setattr(vt, "collect", lambda hist: d)
+    txt = vt.walk(SimpleNamespace(db=db), min_count=50, first_test=2019, min_train_races=500)
+    assert "YEAR BY YEAR" in txt and "2023 ·" in txt and "ALL YEARS" in txt and "Class 4 handicap" in txt
