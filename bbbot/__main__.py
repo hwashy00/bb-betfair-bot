@@ -899,7 +899,14 @@ def cmd_nightly(cfg: Config) -> None:
             values.log(h, vp, day)
             vmsg = values.text(vp, when, model) + "\n\n" + values.report(h)
             print(vmsg)
-            note.send(vmsg[:3900])
+            chunk = ""
+            for line in vmsg.split("\n"):  # a long list goes out as several messages, never cut off
+                if len(chunk) + len(line) > 3800:
+                    note.send(chunk)
+                    chunk = ""
+                chunk += line + "\n"
+            if chunk.strip():
+                note.send(chunk)
         except Exception as e:  # noqa: BLE001
             log.exception("values")
             note.send(f"⚠️ value list failed: {e}")
