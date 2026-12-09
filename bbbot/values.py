@@ -89,7 +89,9 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
                 name = str(rc.get("race_name") or "").lower()
                 hcap = "handicap" in name or "h'cap" in name
                 picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {rc.get('off_time')}",
-                              "edge": r["ours"] * r["price"] - 1, "how": bet_type(len(rc.get("runners") or []), hcap)})
+                              "edge": r["ours"] * r["price"] - 1, "how": bet_type(len(rc.get("runners") or []), hcap),
+                              # non-handicaps: model lost money there in the 2026 exam (Class 4 -30%) -> watch only
+                              "watch": not hcap})
     picks.sort(key=lambda p: p["race"])
     return picks
 
@@ -108,7 +110,10 @@ def bet_type(field: int, hcap: bool) -> str:
 
 def _ensure(db) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS valuepicks (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
-               " ours REAL, price REAL, bookie TEXT, PRIMARY KEY (day, horse_id))")
+               " ours REAL, price REAL, bookie TEXT, watch INTEGER DEFAULT 0, PRIMARY KEY (day, horse_id))")
+    cols = [r[1] for r in db.execute("PRAGMA table_info(valuepicks)")]
+    if "watch" not in cols:
+        db.execute("ALTER TABLE valuepicks ADD COLUMN watch INTEGER DEFAULT 0")
     db.commit()
 
 
@@ -116,8 +121,9 @@ def log(hist, picks: list[dict], day: str) -> None:
     """First sighting wins: the price logged is the earliest one we saw (re-runs don't overwrite it)."""
     _ensure(hist.db)
     for p in picks:
-        hist.db.execute("INSERT OR IGNORE INTO valuepicks VALUES (?,?,?,?,?,?,?,?)",
-                        (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["ours"], p["price"], p["bookie"]))
+        hist.db.execute("INSERT OR IGNORE INTO valuepicks VALUES (?,?,?,?,?,?,?,?,?)",
+                        (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["ours"], p["price"], p["bookie"],
+                         int(bool(p.get("watch")))))
     hist.db.commit()
 
 
@@ -143,14 +149,21 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
     head = (f"💷 Value list {when} ({len(picks)}) – our odds vs best BOOKIE price (no exchanges), 10%+ bigger, "
             f"4/1-19/1. Prices move fast: bet at the price shown or not at all. TEST: logged, not a bet. "
             f"(model {model.get('fitted')})")
-    if not picks:
-        return head + "\n  none"
-    lines = [head]
-    for p in picks:
+    bet = [p for p in picks if not p.get("watch")]
+    watch = [p for p in picks if p.get("watch")]
+    head = head.replace(f"({len(picks)})", f"({len(bet)} handicaps)")
+    if not bet:
+        lines = [head, "  none"]
+    else:
+        lines = [head]
+    for p in bet:
         lines.append(f"• {p['race']} · {p['horse']} · ours {_frac(1 / p['ours'])} vs {p['price']:.2f} {p['bookie']}"
                      f" (+{p['edge']:.0%}) → {p.get('how', 'WIN')}")
         for mark, tok, x in p.get("why") or []:
             lines.append(f"    {mark} {tok} (×{x:.2f})")
+    if watch:
+        lines.append(f"\n👀 Non-handicaps – WATCH ONLY, the model lost money there in testing ({len(watch)}): "
+                     + " · ".join(f"{p['race']} {p['horse']} {p['price']:.2f}" for p in watch))
     return "\n".join(lines)
 
 
@@ -158,8 +171,8 @@ def report(hist) -> str:
     _ensure(hist.db)
     from .history import is_exchange
     # rows logged at an exchange price (before bookies-only, 9 Dec) don't count
-    rows = [r[:4] for r in hist.db.execute("SELECT day, race_id, horse_id, price, bookie FROM valuepicks")
-            if not is_exchange(r[4])]
+    rows = [r[:4] for r in hist.db.execute("SELECT day, race_id, horse_id, price, bookie FROM valuepicks"
+                                          " WHERE COALESCE(watch, 0) = 0") if not is_exchange(r[4])]
     if not rows:
         return "💷 Value list: nothing logged yet"
     res = {}

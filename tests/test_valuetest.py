@@ -155,3 +155,24 @@ def test_walk_forward_by_year(monkeypatch):
     monkeypatch.setattr(vt, "collect", lambda hist: d)
     txt = vt.walk(SimpleNamespace(db=db), min_count=50, first_test=2019, min_train_races=500)
     assert "YEAR BY YEAR" in txt and "2023 ·" in txt and "ALL YEARS" in txt and "Class 4 handicap" in txt
+
+
+def test_non_handicaps_are_watch_only(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from bbbot import values
+    from bbbot.history import History
+
+    model = {"tokens": [], "w": [], "blend": [0.75, 1.0, 0.0], "fitted": "x", "idx": {}}
+    rc = {"race_id": "r2", "region": "GB", "course": "Ludlow", "type": "Hurdle", "race_name": "Novices' Hurdle",
+          "going": "Good", "distance_f": "16", "race_class": "Class 4", "off_time": "2:00",
+          "runners": [{"horse_id": "h1", "horse": "Nov", "lbs": "150", "odds": [{"decimal": "8", "bookmaker": "Bet365"}]}]}
+    monkeypatch.setattr(values, "factors_for", lambda db, t, prev: {})
+    monkeypatch.setattr(values, "_prev_runs", lambda db, h, d: [])
+    h = History(str(tmp_path / "h.sqlite"))
+    picks = values.todays(h, SimpleNamespace(racecards=lambda *a: [rc]), model, "2026-12-09")
+    assert picks and picks[0]["watch"]
+    txt = values.text(picks, "tomorrow", model)
+    assert "(0 handicaps)" in txt and "WATCH ONLY" in txt and "Ludlow 2:00 Nov" in txt
+    values.log(h, picks, "2026-12-09")
+    assert "nothing logged" in values.report(h)
