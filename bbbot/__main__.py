@@ -315,8 +315,9 @@ def _run_alerts(cfg: Config) -> None:
                                                   rs.bf if rs else None))
                 except Exception as e:  # noqa: BLE001
                     note.send(f"picks failed: {e}")
-            elif cmd == "/miner":
-                f = Path(cfg.db_path).resolve().parent / "miner_report.txt"
+            elif cmd in ("/miner", "/minerc3"):
+                c3 = cmd == "/minerc3"
+                f = Path(cfg.db_path).resolve().parent / ("miner_c3_report.txt" if c3 else "miner_report.txt")
                 txt = f.read_text() if f.exists() else "No miner run yet."
                 for i in range(0, len(txt), 3900):
                     note.send(txt[i:i + 3900])
@@ -331,7 +332,7 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
-                          "/picks – today's core-angle horses with live prices\n/card – our odds vs Betfair, next 3 NH races\n/miner – latest angle-miner results\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
+                          "/picks – today's core-angle horses with live prices\n/card – our odds vs Betfair, next 3 NH races\n/miner – latest angle-miner results\n/minerc3 – Class 3 handicap miner\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -1071,9 +1072,10 @@ def cmd_mine(cfg: Config) -> None:
             shuffles = int(a.split("=", 1)[1])
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
-        text = miner.run(History(str(base / "history.sqlite")), base, shuffles=shuffles)
+        c3 = "--class3" in sys.argv
+        text = miner.run(History(str(base / "history.sqlite")), base, shuffles=shuffles, c3=c3)
         print(text)
-        note.send(text[:3900] + ("\n… (full list: /miner)" if len(text) > 3900 else ""))
+        note.send(text[:3900] + ("\n… (full list: /miner" + ("c3" if c3 else "") + ")" if len(text) > 3900 else ""))
     except Exception as e:  # noqa: BLE001
         log.exception("mine")
         note.send(f"⚠️ angle miner failed: {e}")

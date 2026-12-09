@@ -124,3 +124,11 @@ def test_old_seasons_use_real_bsp_when_downloaded(tmp_path):
     rows = list(target_rows(h, era=("2016-01-01", "2023-12-31"), with_row=True))
     assert factors.ERA_COVER["real"] >= 1  # (test names h0..h7 all normalise alike)
     assert any(b == 7.7 for _f, b, *_ in rows)
+
+
+def test_class3_only_filter():
+    from bbbot.miner import _is_c3
+    assert _is_c3({"hcap": 1, "region": "GB", "cls": "Class 3"})
+    assert not _is_c3({"hcap": 0, "region": "GB", "cls": "Class 3"})
+    assert not _is_c3({"hcap": 1, "region": "GB", "cls": "Class 4"})
+    assert not _is_c3({"hcap": 1, "region": "IRE", "cls": "Class 3"})

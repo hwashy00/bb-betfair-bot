@@ -99,12 +99,15 @@ class Data:
                 np.frombuffer(self.won, dtype=np.int8).astype(np.float64), np.frombuffer(self.race, dtype=np.uint32))
 
 
-def collect(hist) -> Data:
+def collect(hist, only=None) -> Data:
+    """only(r) -> bool keeps a subset of races, e.g. Class 3 handicaps."""
     from .factors import target_rows
 
     d = Data()
     for f, price, won, day, c, rid, r in target_rows(hist, with_row=True, era=("2016-01-01", "2023-12-31"),
                                                      bsp_from="2024-01-01"):
+        if only and not only(r):
+            continue
         f = dict(f)
         f.update(_ctx(r, price, c))
         d.add(f, price, won, day, rid)
@@ -302,11 +305,11 @@ def _verdict(real_n: int, luck: list) -> tuple[float, str]:
     return chance, "❌ no more than luck gives - nothing here to trust yet"
 
 
-def report(res: dict, top: int = 25, neg_top: int = 12, top3: int = 15, rules: dict = RULES) -> str:
+def report(res: dict, top: int = 25, neg_top: int = 12, top3: int = 15, rules: dict = RULES, title: str = "") -> str:
     names, found = res["names"], res["found"]
     ch2, v2 = _verdict(len(found["pos"]), res["luck"])
     ch3, v3 = _verdict(len(found["tri"]), res.get("luck3") or [])
-    out = [f"⛏️ ANGLE MINER · {date.today().isoformat()}",
+    out = [f"⛏️ ANGLE MINER{' · ' + title if title else ''} · {date.today().isoformat()}",
            f"Runners {' / '.join(f'{p} {n:,}' for p, n in zip(PERIODS, res['runners']))}",
            f"{res['tokens']} factor values · {found['tests']:,} singles+pairs and {found['tests3']:,} triples tested",
            f"Rule: beats same-price horses in ALL 3 periods (≥{rules['period_ae']}), overall ≥{rules['ae']}, "
@@ -336,27 +339,38 @@ def report(res: dict, top: int = 25, neg_top: int = 12, top3: int = 15, rules: d
     return "\n".join(out)
 
 
-def save(res: dict, base: Path) -> None:
+def save(res: dict, base: Path, name: str = "miner_angles.json") -> None:
     names, f = res["names"], res["found"]
 
     def pack(rows, limit):
         return [{"tokens": sorted({names[t] for t in r["toks"]}), **{k: r[k] for k in ("n", "ae", "z", "periods", "pn", "roi")}}
                 for r in rows[:limit]]
-    (base / "miner_angles.json").write_text(json.dumps(
+    (base / name).write_text(json.dumps(
         {"date": date.today().isoformat(), "luck": res["luck"], "found": len(f["pos"]), "angles": pack(f["pos"], 100),
          "luck3": res.get("luck3"), "found3": len(f["tri"]), "triples": pack(f["tri"], 60),
          "negatives": pack(f["neg"], 50)}, indent=1))
 
 
-def run(hist, base: Path, shuffles: int = 2) -> str:
+# Class 3 handicaps are ~1/8 of runners, so a smaller minimum sample per period
+C3_RULES = {**RULES, "min_period_n": 50, "min_n": 200}
+
+
+def _is_c3(r: dict) -> bool:
+    from .factors import _class_band
+    return bool(r.get("hcap")) and r.get("region") != "IRE" and _class_band(r.get("cls")) == "Class 3"
+
+
+def run(hist, base: Path, shuffles: int = 2, c3: bool = False) -> str:
     t = time.time()
-    d = collect(hist)
+    d = collect(hist, only=_is_c3 if c3 else None)
     t1 = time.time()
-    res = mine(d, shuffles=shuffles)
+    rules = C3_RULES if c3 else RULES
+    res = mine(d, rules=rules, shuffles=shuffles)
     from .factors import ERA_COVER
     cov = ERA_COVER["real"] / max(1, ERA_COVER["real"] + ERA_COVER["fair"])
-    text = report(res) + (f"\n\n2016-23 prices: {cov:.0%} real Betfair BSP, rest fair SP"
-                          f"\n(collect {t1 - t:.0f}s · mine {time.time() - t1:.0f}s)")
-    (base / "miner_report.txt").write_text(text)
-    save(res, base)
+    text = report(res, rules=rules, title="CLASS 3 HANDICAPS" if c3 else "") + (
+        f"\n\n2016-23 prices: {cov:.0%} real Betfair BSP, rest fair SP"
+        f"\n(collect {t1 - t:.0f}s · mine {time.time() - t1:.0f}s)")
+    (base / ("miner_c3_report.txt" if c3 else "miner_report.txt")).write_text(text)
+    save(res, base, "miner_c3_angles.json" if c3 else "miner_angles.json")
     return text
