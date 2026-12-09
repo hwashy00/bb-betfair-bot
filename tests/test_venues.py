@@ -48,3 +48,20 @@ def test_spain_is_not_scotland(tmp_path):
     db.execute(f"INSERT INTO fb VALUES ({','.join('?' * len(fb.FIELDS))})", tuple(row[f] for f in fb.FIELDS))
     db.commit()
     assert "La Liga         linked 1/1" in bffb.link(db)
+
+
+def test_overrides_beat_wrong_wikidata_match(tmp_path, monkeypatch):
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    row = dict.fromkeys(fb.FIELDS)
+    row.update(season="2223", div="P1", date="2023-02-05", home="Uniao Madeira", away="Benfica", fthg=1, ftag=1)
+    db.execute(f"INSERT INTO fb VALUES ({','.join('?' * len(fb.FIELDS))})", tuple(row[f] for f in fb.FIELDS))
+    db.commit()
+    monkeypatch.setattr(vn, "COUNTRY_QID", {"PT": "Q45"})
+    monkeypatch.setattr(vn, "fetch_clubs", lambda s, cc: [
+        {"name": "U.D. Leiria", "aliases": {"Uniao Leiria"}, "lat": 39.7, "lon": -8.8, "links": 30},
+        {"name": "S.L. Benfica", "aliases": {"Benfica"}, "lat": 38.75, "lon": -9.18, "links": 150}])
+    monkeypatch.setattr(vn.time, "sleep", lambda *_: None)
+    vn.download(db)
+    geo = vn.coords(db)
+    assert geo[("PT", "Uniao Madeira")] == (32.65, -16.91)
+    assert vn.km(geo[("PT", "Uniao Madeira")], geo[("PT", "Benfica")]) > 900

@@ -15,7 +15,20 @@ from .xg import sim
 COUNTRY_QID = {"GB": "Q145", "DE": "Q183", "IT": "Q38", "ES": "Q29", "FR": "Q142", "NL": "Q55", "BE": "Q31",
                "PT": "Q45", "TR": "Q43", "GR": "Q41"}
 # hand fixes: (country, football-data name) -> (lat, lon)
-OVERRIDE: dict[tuple[str, str], tuple[float, float]] = {}
+# town / stadium coordinates for names Wikidata can't match, or matched wrongly (checked 9 Dec 2026 run)
+OVERRIDE: dict[tuple[str, str], tuple[float, float]] = {
+    ("GB", "Airdrie Utd"): (55.866, -3.980), ("GB", "Dag and Red"): (51.548, 0.160), ("GB", "Fylde"): (53.786, -2.877),
+    ("GB", "North Ferriby"): (53.721, -0.507), ("GB", "Raith Rvs"): (56.109, -3.168),
+    ("DE", "Erzgebirge Aue"): (50.588, 12.701), ("IT", "Spal"): (44.842, 11.607),
+    ("ES", "Cultural Leonesa"): (42.582, -5.583), ("ES", "Sp Gijon"): (43.536, -5.637),
+    ("FR", "Monaco"): (43.728, 7.415),
+    ("BE", "Bergen"): (50.454, 3.952), ("BE", "Germinal"): (51.186, 4.385), ("BE", "RWD Molenbeek"): (50.857, 4.321),
+    ("BE", "St Truiden"): (50.815, 5.180), ("BE", "Waasland-Beveren"): (51.212, 4.256),
+    ("PT", "Uniao Madeira"): (32.650, -16.910),
+    ("TR", "Buyuksehyr"): (41.110, 28.807), ("TR", "Erzurum BB"): (39.905, 41.265), ("TR", "Amedspor"): (37.926, 40.214),
+    ("GR", "Athens Kallithea"): (37.955, 23.703), ("GR", "Giannina"): (39.656, 20.853), ("GR", "PAOK"): (40.614, 22.973),
+    ("GR", "Panserraikos"): (41.085, 23.548), ("GR", "Niki Volos"): (39.366, 22.942),
+}
 
 QUERY = """
 SELECT ?club ?clubLabel ?alias ?lat ?lon ?links WHERE {
@@ -76,10 +89,16 @@ def download(db) -> str:
             f"SELECT DISTINCT home FROM fb WHERE div IN ({','.join('?' * len(divs))})", divs)})
         if not teams:
             continue
-        try:
-            clubs = fetch_clubs(s, cc)
-        except Exception as e:  # noqa: BLE001
-            out.append(f"{cc}: Wikidata query failed ({str(e)[:100]})")
+        clubs, err = None, ""
+        for attempt in range(3):  # Wikidata's query service throws the odd 502 / timeout
+            try:
+                clubs = fetch_clubs(s, cc)
+                break
+            except Exception as e:  # noqa: BLE001
+                err = str(e)[:100]
+                time.sleep(15 * (attempt + 1))
+        if clubs is None:
+            out.append(f"{cc}: Wikidata query failed after 3 tries ({err})")
             continue
         rows, low = [], []
         for t in teams:
