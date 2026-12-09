@@ -949,7 +949,9 @@ def cmd_picks(cfg: Config) -> None:
     model = values.load(base)
     vp = values.todays(h, api, model, day)
     values.relog(h, vp, day)
-    print("\n" + values.text(vp, when, model))
+    warn = "" if tomorrow else ("\n⚠️ RACE-DAY PRICES: the 10am test found almost no edge once the bookies have "
+                                "tightened - WATCH ONLY. The bettable list is the evening one (first-show prices).")
+    print(warn + "\n" + values.text(vp, when, model))
 
 
 def cmd_morning(cfg: Config) -> None:
