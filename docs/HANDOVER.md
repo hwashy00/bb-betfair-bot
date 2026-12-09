@@ -55,6 +55,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - `bffbdl` = Betfair BASIC football MATCH_ODDS (2016+, our 10 countries) -> bf_mo (9am / -60 / -5 min LTP), linked to
   fb via bf_link. formscan adds 'BF 9am' / 'BF -5min' books after 2% commission by default (--comm= to change); `formscan --grid` =
   robustness of the points-short angle (short 2-4, window 4-6, SOT bar 0/0.5/1.0 per game).
+- `anglelab` (9 Dec): all leads ROI-first. Best: back AWAY when HOME team won 3 while outshot: B365 open +12.1%
+  (+12.0 | +12.2), n386, p 0.010; gradient (outshot 1+/game +17%, won 2 of 3 -1.6%). Dead-rubber overs / six-pointer
+  unders ≈ breakeven at B365 but beat random. Six-pointer draws + backing the dead side: no.
+- Travel + fatigue: `venuesdl` = Wikidata club coordinates -> team_geo (straight-line km); anglelab rest days use
+  ALL competitions from Betfair markets (bffb.schedules) once bffbdl is done, else league games only.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

@@ -221,3 +221,24 @@ def link(db) -> str:
         if fbm:
             out.append(f" {LEAGUES[div]:15} linked {len(rows)}/{len(fbm)} ({len(rows) / len(fbm):.0%})")
     return f"Linked {total_rows} matches to Betfair markets (2016 on):\n" + "\n".join(out)
+
+
+def schedules(db, div: str) -> dict:
+    """football-data team -> sorted kick-off dates of EVERY Betfair-listed match it played (league, cups, Europe at
+    venues in our countries). Names come from the league matches already linked (bf_link). {} if nothing downloaded."""
+    _ensure(db)
+    cc = DIV_COUNTRY.get(div[0])
+    votes = defaultdict(Counter)
+    for home, away, bh, ba in db.execute(
+            "SELECT l.home, l.away, m.home, m.away FROM bf_link l JOIN bf_mo m ON m.market_id=l.market_id "
+            "WHERE l.div=?", (div,)):
+        votes[home][bh] += 1
+        votes[away][ba] += 1
+    if not votes:
+        return {}
+    name = {t: c.most_common(1)[0][0] for t, c in votes.items()}
+    by_bf = defaultdict(set)
+    for day, home, away in db.execute("SELECT day, home, away FROM bf_mo WHERE country=?", (cc,)):
+        by_bf[home].add(day)
+        by_bf[away].add(day)
+    return {t: sorted(by_bf.get(b, ())) for t, b in name.items()}

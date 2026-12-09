@@ -9,7 +9,7 @@ same selection type, same odds band, same period) doing as well."""
 from __future__ import annotations
 
 import math
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 import numpy as np
 
@@ -17,6 +17,7 @@ from .devig import power
 from .football import LEAGUES, connect
 from .formscan import Roi
 from .motivation import LATE, LINES, status
+from .venues import DIV_CC, coords, km
 
 COLS = ["season", "date", "home", "away", "fthg", "ftag", "hst", "ast", "ph", "pd", "pa", "pch", "pcd", "pca",
         "b365h", "b365d", "b365a", "avh", "avd", "ava", "mxh", "mxd", "mxa", "b365o", "b365u", "avo", "avu",
@@ -85,7 +86,38 @@ def _angles():
                                          + (["away"] if short_ok(c["fa"]) and lucky(c["fh"], 2, 0.0) else []))
     A["  + lower leagues"] = lambda c: [] if c["top5"] else ((["home"] if short_ok(c["fh"]) else [])
                                                            + (["away"] if short_ok(c["fa"]) else []))
+    # fatigue: rest days / games in the last 8 days (all competitions once bffbdl has run, else league only)
+    A["short rest ≤3d v opp ≥6d: back rested"] = lambda c: (
+        (["away"] if _le(c["rest_h"], 3) and _ge(c["rest_a"], 6) else [])
+        + (["home"] if _le(c["rest_a"], 3) and _ge(c["rest_h"], 6) else []))
+    A["3+ games in 8d v opp ≤1: back fresher"] = lambda c: (
+        (["away"] if c["g8_h"] >= 3 and c["g8_a"] <= 1 else []) + (["home"] if c["g8_a"] >= 3 and c["g8_h"] <= 1 else []))
+    # travel
+    A["away travelled 300km+: back home"] = lambda c: ["home"] if _ge(c["km"], 300) else []
+    A["away travelled 500km+: back home"] = lambda c: ["home"] if _ge(c["km"], 500) else []
+    A["away 300km+ on ≤3d rest: back home"] = lambda c: ["home"] if _ge(c["km"], 300) and _le(c["rest_a"], 3) else []
     return A
+
+
+def _le(x, v):
+    return x is not None and x <= v
+
+
+def _ge(x, v):
+    return x is not None and x >= v
+
+
+def _rest(dates: list, d: str):
+    """(days since the previous game, games in the 8 days before) from a sorted date list."""
+    from bisect import bisect_left
+    from datetime import date as _d
+    i = bisect_left(dates, d)
+    if i == 0:
+        return None, 0
+    today = _d.fromisoformat(d)
+    prev = (today - _d.fromisoformat(dates[i - 1])).days
+    g8 = sum(1 for x in dates[max(0, i - 6):i] if (today - _d.fromisoformat(x)).days <= 8)
+    return (prev if prev <= 14 else None), g8
 
 
 def run(path: str, seed: int = 5) -> str:
@@ -95,7 +127,13 @@ def run(path: str, seed: int = 5) -> str:
     pools = defaultdict(list)                       # (book, sel, band, late) -> P/L of every possible bet
     picks = defaultdict(lambda: defaultdict(list))  # (angle, book) -> (sel, band, late) -> P/L
     roi = defaultdict(Roi)
+    from .bffb import schedules
+    geo = coords(db)
+    sched_kind = Counter()
     for div, (good, releg) in LINES.items():
+        sched = schedules(db, div)
+        league_dates = defaultdict(list)
+        cc = DIV_CC.get(div[0])
         rows = [dict(zip(COLS, r)) for r in db.execute(
             "SELECT " + ", ".join(f'"{c}"' for c in COLS) + " FROM fb WHERE div=? ORDER BY date, home", (div,))]
         by_season = defaultdict(list)
@@ -130,8 +168,20 @@ def run(path: str, seed: int = 5) -> str:
                 def lab(t):
                     return (status(t, table, total, good, releg) if complete and total[t] - table[t][2] <= LATE
                             else "early")
+                d = r["date"][:10]
+                rest = {}
+                for t in (h, a):
+                    full = sched.get(t)
+                    if full and r["date"] >= "2016-02-01":
+                        rest[t] = _rest(full, d)
+                        sched_kind["all competitions (Betfair)"] += 1
+                    else:
+                        rest[t] = _rest(league_dates[t], d)
+                        sched_kind["league games only"] += 1
+                gh, ga_ = geo.get((cc, h)), geo.get((cc, a))
                 ctx = {"sh": lab(h), "sa": lab(a), "fh": _form(list(form[h])), "fa": _form(list(form[a])),
-                       "top5": top5}
+                       "top5": top5, "rest_h": rest[h][0], "rest_a": rest[a][0], "g8_h": rest[h][1],
+                       "g8_a": rest[a][1], "km": km(gh, ga_) if gh and ga_ else None}
                 for name, fn in angles.items():
                     for sel in fn(ctx):
                         for bk in BOOKS:
@@ -139,6 +189,8 @@ def run(path: str, seed: int = 5) -> str:
                                 v, band = pl[(sel, bk)]
                                 roi[(name, bk)].add(v, late)
                                 picks[(name, bk)][(sel, band, late)].append(v)
+                league_dates[h].append(d)
+                league_dates[a].append(d)
                 # update table + form after the match
                 pc = (r["pch"], r["pcd"], r["pca"])
                 fair = power(list(pc)) if all(pc) else None
@@ -161,7 +213,9 @@ def run(path: str, seed: int = 5) -> str:
         pv[key] = float(np.mean(sims >= actual))
     out = ["🧪 ANGLE LAB · ROI at day-before prices, 22 leagues 2012/13 on",
            "ROI ± SE [2012-19|2019+] · p = share of 500 random same-odds bet sets doing as well (low = not luck) · "
-           "★ ROI > 2.5 SE", "Motivation angles: completed seasons, each team's last 8 games.", ""]
+           "★ ROI > 2.5 SE", "Motivation angles: completed seasons, each team's last 8 games.",
+           "Rest days from: " + ", ".join(f"{k} {v}" for k, v in sched_kind.most_common()) +
+           f" · travel: {len(geo)} teams placed (run venuesdl)", ""]
     for name in angles:
         n_any = max((roi[(name, bk)].n for bk in BOOKS if (name, bk) in roi), default=0)
         if not n_any:
