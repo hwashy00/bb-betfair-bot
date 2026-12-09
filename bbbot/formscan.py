@@ -22,11 +22,17 @@ from __future__ import annotations
 import math
 from collections import defaultdict, deque
 
+import numpy as np
+
 from .devig import power
 from .football import LEAGUES, _bet1x2, connect
 
 COLS = ["season", "date", "home", "away", "fthg", "ftag", "hst", "ast", "ph", "pd", "pa", "pch", "pcd", "pca",
-        "mxch", "mxca"]
+        "mxch", "mxca", "b365h", "b365d", "b365a", "avh", "avd", "ava", "mxh", "mxd", "mxa"]
+# prices you could have bet the day before (football-data 'pre-match' columns), for ROI
+BOOKS = (("B365 open", ("b365h", "b365d", "b365a")), ("avg open", ("avh", "avd", "ava")),
+         ("best open", ("mxh", "mxd", "mxa")))
+SHUFFLES = 500
 BANDS = (1.5, 2.0, 3.0, 5.0, 10.0)
 ANGLES = ["lost 3", "lost 3, SOT ok", "short 3+ pts (5)", "short 3+ pts, SOT ok", "tough run, now easier",
           "tough run, now easier, SOT ok", "fade: won 3, outshot"]
@@ -37,6 +43,37 @@ def _band(price):
         if price < b:
             return i
     return len(BANDS)
+
+
+class Roi:
+    """Level-stakes ROI at one price, with ± SE and the period split."""
+    __slots__ = ("n", "pl", "pl2", "n1", "p1", "n2", "p2")
+
+    def __init__(self):
+        self.n = self.n1 = self.n2 = 0
+        self.pl = self.pl2 = self.p1 = self.p2 = 0.0
+
+    def add(self, pl, late):
+        self.n += 1
+        self.pl += pl
+        self.pl2 += pl * pl
+        if late:
+            self.n2 += 1
+            self.p2 += pl
+        else:
+            self.n1 += 1
+            self.p1 += pl
+
+    def text(self, p=None):
+        if not self.n:
+            return "-"
+        r = self.pl / self.n
+        se = math.sqrt(max(self.pl2 / self.n - r * r, 0) / self.n)
+        a = f"{self.p1 / self.n1:+.1%}" if self.n1 >= 30 else "-"
+        b = f"{self.p2 / self.n2:+.1%}" if self.n2 >= 30 else "-"
+        pv = f" p={p:.3f}" if p is not None else ""
+        star = " ★" if self.n >= 200 and r > 2.5 * se else ""
+        return f"{r:+.1%}±{se:.1%} [{a}|{b}]{pv}{star}"
 
 
 class Acc:
@@ -82,7 +119,8 @@ class Acc:
 def run(path: str) -> str:
     db = connect(path)
     base = defaultdict(lambda: [0, 0.0])  # (side, band) -> [n, sum clv] over every team-match
-    bets = []  # (angle, tier, side, band, clv, pl_close, best_pl, late)
+    bets = []  # (angle, tier, side, band, clv, pl_close, best_pl, late, {book: pl})
+    pools = defaultdict(list)  # (book, side, band, period) -> P/L of every team-match at that price
     for div in LEAGUES:
         rows = [dict(zip(COLS, r)) for r in db.execute(
             "SELECT " + ", ".join(f'"{c}"' for c in COLS) + " FROM fb WHERE div=? ORDER BY date, home", (div,))]
@@ -109,9 +147,13 @@ def run(path: str) -> str:
                     base[(side, band)][0] += 1
                     base[(side, band)][1] += clv
                     best_price = r["mxch"] if i == 0 else r["mxca"]
-                    best_pl = (best_price - 1 if plc > -1 else -1.0) if best_price else None
+                    won = plc > -1
+                    best_pl = (best_price - 1 if won else -1.0) if best_price else None
+                    bpl = _book_pl(r, i, won)
+                    for bk, v in bpl.items():
+                        pools[(bk, side, band, late)].append(v)
                     for ang in _angles(hist[team], fair_open[i]):
-                        bets.append((ang, tier, side, band, clv, plc, best_pl, late))
+                        bets.append((ang, tier, side, band, clv, plc, best_pl, late, bpl))
                     # fade: back the opponent of a lucky winner
                     if _lucky(hist[team]):
                         j = 2 - i
@@ -120,7 +162,8 @@ def run(path: str) -> str:
                             oside = "away" if side == "home" else "home"
                             bp = r["mxca"] if j == 2 else r["mxch"]
                             bpl = (bp - 1 if bo[1] > -1 else -1.0) if bp else None
-                            bets.append(("fade: won 3, outshot", tier, oside, _band(po[j]), bo[0], bo[1], bpl, late))
+                            bets.append(("fade: won 3, outshot", tier, oside, _band(po[j]), bo[0], bo[1], bpl, late,
+                                         _book_pl(r, j, bo[1] > -1)))
             # update form after the match
             if fair and r["hst"] is not None and r["ast"] is not None:
                 hg, ag = r["fthg"], r["ftag"]
@@ -130,20 +173,52 @@ def run(path: str) -> str:
                     hist[team].append((pts, xpts, sf - sa, fair[i], gf < ga, gf > ga))
     mean = {k: v[1] / v[0] for k, v in base.items() if v[0]}
     acc = defaultdict(Acc)
-    for ang, tier, side, band, clv, plc, best_pl, late in bets:
+    roi = defaultdict(Roi)
+    picks = defaultdict(lambda: defaultdict(list))  # (angle, book) -> (side, band, period) -> P/L of the bets
+    for ang, tier, side, band, clv, plc, best_pl, late, bpl in bets:
         ex = clv - mean.get((side, band), 0.0)
-        acc[(ang, "all")].add(ex, clv, plc, best_pl, late)
-        acc[(ang, tier)].add(ex, clv, plc, best_pl, late)
-        acc[(ang, side)].add(ex, clv, plc, best_pl, late)
-    out = ["📉 BAD RESULTS, PLAYED FINE? · 22 leagues, 2012/13 on, Pinnacle 1X2",
-           "Back the team next game at Pinnacle OPEN. xsCLV = CLV minus same-OPEN-price baseline (0 = market already",
-           "knows) · [12-19|19+] · ROI cl at Pinnacle close · best = best closing price · ★ xsCLV > 2.5 SE", ""]
+        for k in ("all", tier, side):
+            acc[(ang, k)].add(ex, clv, plc, best_pl, late)
+            for bk, v in bpl.items():
+                roi[(ang, k, bk)].add(v, late)
+        for bk, v in bpl.items():
+            picks[(ang, bk)][(side, band, late)].append(v)
+    pvals = {}
+    rng = np.random.default_rng(11)
+    for (ang, bk), cells in picks.items():
+        actual = sum(sum(v) for v in cells.values())
+        sims = np.zeros(SHUFFLES)
+        for (side, band, late), v in cells.items():
+            pool = np.asarray(pools.get((bk, side, band, late), []), dtype=np.float32)
+            if len(pool):
+                sims += pool[rng.integers(0, len(pool), size=(SHUFFLES, len(v)))].sum(axis=1)
+        pvals[(ang, bk)] = float(np.mean(sims >= actual))
+    out = ["📉 BAD RESULTS, PLAYED FINE? · ROI FIRST · 22 leagues, 2012/13 on",
+           "Back the team next game at prices you could get the day before. ROI ± SE [2012-19|2019+].",
+           "p = share of 500 random bet sets (same number, same odds bands, same periods) doing as well - low = not luck.",
+           "★ = ROI > 2.5 SE. xsCLV (side check) = CLV vs Pinnacle close minus same-price baseline.", ""]
     for ang in ANGLES:
-        out.append(ang.upper())
-        for k in ("all", "home", "away", "top5", "other"):
-            if (ang, k) in acc:
-                out.append("  " + acc[(ang, k)].line(k, 6))
+        a_ = acc.get((ang, "all"))
+        if not a_ or not a_.n:
+            continue
+        out.append(f"{ang.upper()}  (n{a_.n}, xsCLV {a_.ex / a_.n:+.2%})")
+        for bk, _ in BOOKS:
+            out.append(f"  {bk:10} {roi[(ang, 'all', bk)].text(pvals.get((ang, bk)))}")
+        for k in ("home", "away", "top5", "other"):
+            r_ = roi.get((ang, k, "B365 open"))
+            if r_ and r_.n:
+                out.append(f"    {k:5} n{r_.n:<5} B365 {r_.text()}")
     return "\n".join(out)
+
+
+def _book_pl(r, i, won):
+    """Level-stakes P/L at each day-before price that exists for outcome i."""
+    out = {}
+    for bk, cols in BOOKS:
+        price = r.get(cols[i])
+        if price and price > 1:
+            out[bk] = price - 1 if won else -1.0
+    return out
 
 
 def _angles(h, pwin_now):

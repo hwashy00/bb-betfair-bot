@@ -36,10 +36,11 @@ def test_run_report(tmp_path):
                     row.update(season=s, div="E1", date=f"{yr}-{1 + k // 28 % 12:02d}-{1 + k % 28:02d}T{rep}",
                                home=h, away=a, fthg=rnd.randint(0, 3), ftag=rnd.randint(0, 2), hst=rnd.randint(1, 8),
                                ast=rnd.randint(1, 7), ph=2.3, pd=3.3, pa=3.3, pch=2.2, pcd=3.4, pca=3.5,
-                               mxch=2.35, mxca=3.7)
+                               mxch=2.35, mxca=3.7, b365h=2.25, b365d=3.3, b365a=3.3, avh=2.2, avd=3.2,
+                               ava=3.2, mxh=2.4, mxd=3.5, mxa=3.5)
                     rows.append(tuple(row[f] for f in fb.FIELDS))
     db.executemany(f"INSERT OR REPLACE INTO fb VALUES ({ph})", rows)
     db.commit()
     txt = fs.run(str(tmp_path / "f.sqlite"))
-    assert "LOST 3\n" in txt and "FADE: WON 3, OUTSHOT" in txt and "xsCLV" in txt
-    assert "  all    n" in txt
+    assert "LOST 3  (n" in txt and "FADE: WON 3, OUTSHOT" in txt and "xsCLV" in txt
+    assert "  B365 open  " in txt and " p=" in txt and "    home  n" in txt
