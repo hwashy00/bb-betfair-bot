@@ -86,10 +86,24 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
             continue
         for r in price_race(hist, model, rc, day):
             if r["ours"] and r["price"] and LO <= r["price"] <= HI and r["ours"] * r["price"] >= GAP:
+                name = str(rc.get("race_name") or "").lower()
+                hcap = "handicap" in name or "h'cap" in name
                 picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {rc.get('off_time')}",
-                              "edge": r["ours"] * r["price"] - 1})
+                              "edge": r["ours"] * r["price"] - 1, "how": bet_type(len(rc.get("runners") or []), hcap)})
     picks.sort(key=lambda p: p["race"])
     return picks
+
+
+def bet_type(field: int, hcap: bool) -> str:
+    """From the each-way test on unseen 2026 races: 5-7 runners (2 places at ¼) the place half lost money;
+    8+ runners it made money, and in 12+ handicaps (3-4 places at ¼) it beat the win half."""
+    if field >= 12 and hcap:
+        return "EW ★ (big handicap: place half the best part)"
+    if field >= 9:
+        return "EW"
+    if field == 8:
+        return "EW (8 declared: a non-runner makes it 2 places - then win only)"
+    return "WIN only (under 8 runners)"
 
 
 def _ensure(db) -> None:
@@ -134,7 +148,7 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
     lines = [head]
     for p in picks:
         lines.append(f"• {p['race']} · {p['horse']} · ours {_frac(1 / p['ours'])} vs {p['price']:.2f} {p['bookie']}"
-                     f" (+{p['edge']:.0%})")
+                     f" (+{p['edge']:.0%}) → {p.get('how', 'WIN')}")
         for mark, tok, x in p.get("why") or []:
             lines.append(f"    {mark} {tok} (×{x:.2f})")
     return "\n".join(lines)

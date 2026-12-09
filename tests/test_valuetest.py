@@ -118,3 +118,12 @@ def test_each_way_terms():
     places, frac = vt.ew_terms([4, 6, 9, 13, 13, 17, 17], [0, 0, 0, 1, 0, 1, 0])
     assert places.tolist() == [1, 2, 3, 3, 3, 4, 3]
     assert frac.tolist() == [1.0, 0.25, 0.2, 0.25, 0.2, 0.25, 0.2]
+
+
+def test_bet_type_win_or_each_way():
+    from bbbot.values import bet_type
+    assert bet_type(6, True).startswith("WIN")
+    assert bet_type(8, False).startswith("EW (8 declared")
+    assert bet_type(10, False) == "EW"
+    assert bet_type(14, True).startswith("EW ★")
+    assert bet_type(14, False) == "EW"
