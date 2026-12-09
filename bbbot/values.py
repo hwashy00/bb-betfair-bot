@@ -46,11 +46,23 @@ def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
         t["race_id"] = rc.get("race_id")
         f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))
         f.update(_ctx(t, best or 0.0, c))
-        s = sum(model["w"][model["idx"][f"{k} = {v}"]] for k, v in f.items()
-                if v is not None and f"{k} = {v}" in model["idx"])
-        rows.append({"horse_id": t["horse_id"], "horse": rn.get("horse"), "s": s, "price": best, "bookie": bookie})
+        contrib = [(model["w"][model["idx"][f"{k} = {v}"]], f"{k} = {v}") for k, v in f.items()
+                   if v is not None and f"{k} = {v}" in model["idx"]]
+        s = sum(c for c, _ in contrib)
+        rows.append({"horse_id": t["horse_id"], "horse": rn.get("horse"), "s": s, "price": best, "bookie": bookie,
+                     "contrib": contrib})
     if not rows:
         return []
+    # why: factors that set this horse apart from the others in the race (shared ones explain nothing)
+    share: dict = {}
+    for r in rows:
+        for _c, tok in r["contrib"]:
+            share[tok] = share.get(tok, 0) + 1
+    for r in rows:
+        own = [(c * (1 - share[tok] / len(rows)), tok) for c, tok in r["contrib"] if share[tok] < len(rows)]
+        pos = sorted((x for x in own if x[0] > 0.02), reverse=True)[:3]
+        neg = sorted(x for x in own if x[0] < -0.02)[:2]
+        r["why"] = [("✓", tok, math.exp(c)) for c, tok in pos] + [("✗", tok, math.exp(c)) for c, tok in neg]
     mx = max(r["s"] for r in rows)
     tot = sum(math.exp(r["s"] - mx) for r in rows)
     a, b, cc = model["blend"]
@@ -123,6 +135,8 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
     for p in picks:
         lines.append(f"• {p['race']} · {p['horse']} · ours {_frac(1 / p['ours'])} vs {p['price']:.2f} {p['bookie']}"
                      f" (+{p['edge']:.0%})")
+        for mark, tok, x in p.get("why") or []:
+            lines.append(f"    {mark} {tok} (×{x:.2f})")
     return "\n".join(lines)
 
 

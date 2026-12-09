@@ -103,3 +103,11 @@ def test_live_value_list(monkeypatch, tmp_path):
     values.log(h, picks, "2026-12-09")
     assert "1 logged, none settled" in values.report(h)
     assert "H0" in values.text(picks, "today", model)
+    # reasons: a factor only this horse has shows up, shared ones don't
+    model["tokens"].append("won LTO = yes")
+    model["w"].append(0.5)
+    model["idx"]["won LTO = yes"] = 1
+    monkeypatch.setattr(values, "factors_for", lambda db, t, prev: {"won LTO": "yes"} if t["horse_id"] == "h0" else {})
+    picks = values.todays(h, api, model, "2026-12-09")
+    txt = values.text(picks, "today", model)
+    assert "✓ won LTO = yes" in txt and "race: field" not in txt
