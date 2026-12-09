@@ -321,6 +321,15 @@ def run(hist, min_count: int = 200, when: str = "first") -> str:
         pick = exam & samp & (pb * fs >= 1.10) & (fs > lo) & (fs <= hi)
         if pick.sum() >= 10:
             out.append(f"  {lo}-{hi:<3} " + line(pick, exam & samp))
+    if d.cband:
+        cb = np.array(d.cband, dtype=object)[ii]
+        out += ["", f"OUR ODDS gap ≥10%, 4/1-19/1, by class (all priced - core horses included, so not random):"]
+        for lab in sorted(set(cb)):
+            pick = exam & (cb == lab) & (pb * fs >= 1.10) & (fs >= 5) & (fs <= 20)
+            base = exam & (cb == lab) & (fs >= 5) & (fs <= 20)
+            if pick.sum() >= 15:
+                rb = np.where(y[base] > 0, fs[base] - 1, -1.0).mean()
+                out.append(f"  {lab:26} " + line(pick, exam) + f" · (every runner there {rb:+.1%})")
     out += ["", "EACH-WAY on the exam (standard terms: 5-7 runners 2 places ¼ · 8+ 3 places ⅕ · handicaps 12-15 "
             "3 places ¼, 16+ 4 places ¼; ≤4 runners win only). ROI on the whole EW stake, BOG on both parts:"]
     pos_ii = np.frombuffer(d.pos, dtype=np.uint16)[ii].astype(int)

@@ -45,6 +45,7 @@ def test_run_end_to_end(monkeypatch):
         win = rng.choice(8, p=q)
         for h in range(8):
             d.add_run({"good": int(good[h]), "noise": int(rng.integers(3))}, 1 / p[h], h == win, day, f"r{r}", f"h{r}-{h}", 1 / p[h])
+            d.cband.append("Class 3 handicap" if r % 2 else "Class 4 handicap")
             if day >= "2025-03-01":
                 bk[(f"r{r}", f"h{r}-{h}")] = (1.15 / p[h], "sample")
     monkeypatch.setattr(vt, "collect", lambda hist: d)
@@ -53,6 +54,7 @@ def test_run_end_to_end(monkeypatch):
     assert "OUR ODDS vs THE BOOKIES" in txt and "MORE accurate" in txt
     assert "good = 1" in txt and "gap ≥10%" in txt
     assert "EACH-WAY" in txt and "EW ROI" in txt
+    assert "by class" in txt
 
 
 def test_fit_live_saves_model(monkeypatch, tmp_path):
