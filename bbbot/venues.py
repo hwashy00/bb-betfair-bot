@@ -85,8 +85,9 @@ def download(db) -> str:
         divs = [d for d, c in COUNTRY.items() if c == cc]
         if not divs:
             continue
+        ph = ",".join("?" * len(divs))
         teams = sorted({t for (t,) in db.execute(
-            f"SELECT DISTINCT home FROM fb WHERE div IN ({','.join('?' * len(divs))})", divs)})
+            f"SELECT home FROM fb WHERE div IN ({ph}) UNION SELECT away FROM fb WHERE div IN ({ph})", divs + divs)})
         if not teams:
             continue
         clubs, err = None, ""
