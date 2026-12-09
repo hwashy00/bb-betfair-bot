@@ -645,6 +645,27 @@ COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bs
         "brank", "rtype", "easy_winner"]
 
 
+ERA_COVER = {"real": 0, "fair": 0}
+
+
+def _bfnorm(s: str) -> str:
+    return re.sub(r"[^a-z]", "", re.sub(r"\(.*?\)|^\d+\.\s*", "", (s or "").lower()))
+
+
+def _clean_course(c: str) -> str:
+    from .courses import _clean
+    return _clean(c)
+
+
+def _real_bsp(db, era: tuple) -> dict:
+    """(day, course, horse) -> Betfair BSP from the historic files, for the old seasons."""
+    try:
+        rows = db.execute("SELECT day, venue, name, bsp FROM bfhist WHERE bsp > 1 AND day BETWEEN ? AND ?", era)
+        return {(d, _bfnorm(v), _bfnorm(n)): b for d, v, n, b in rows}
+    except Exception:  # noqa: BLE001 - no Betfair history downloaded
+        return {}
+
+
 def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: str | None = None,
                 codes: str = "HCB", with_row: bool = False, era: tuple | None = None,
                 bsp_from: str | None = None):
@@ -654,9 +675,12 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
     read = hist.db.cursor()
     prev: list[dict] = []
     over = {}
+    real: dict = {}
     if era:  # old seasons: no BSP, so use SP with the bookies' margin removed race by race ("fair SP")
         over = dict(db.execute("SELECT r.race_id, SUM(1.0/r.sp) FROM runs r JOIN races2 ra USING(race_id)"
                                " WHERE r.sp > 1 AND ra.date BETWEEN ? AND ? GROUP BY r.race_id", era))
+        real = _real_bsp(db, era)  # ...unless the Betfair historic files gave us the real BSP
+    ERA_COVER.update(real=0, fair=0)
     cur_h = None
     for row in read.execute(RUN_SQL):
         r = dict(zip(COLS, row))
@@ -672,7 +696,13 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
         elif era:
             want = era[0] <= r["date"] <= era[1] and bool(r["sp"]) and r["race_id"] in over
             if want:
-                r = dict(r, bsp=r["sp"] * over[r["race_id"]])  # fair price: probabilities sum to 1
+                b = real.get((r["date"], _bfnorm(_clean_course(r["course"] or "")), _bfnorm(r["horse"] or "")))
+                if b and b > 1:
+                    r = dict(r, bsp=b)
+                    ERA_COVER["real"] += 1
+                else:
+                    r = dict(r, bsp=r["sp"] * over[r["race_id"]])  # fair price: probabilities sum to 1
+                    ERA_COVER["fair"] += 1
         elif since:
             want = r["in_hist"] or r["date"] >= since
         else:
@@ -774,7 +804,9 @@ def factor_test(hist, min_n: int = 150, older: str | None = None, codes: str = "
            f"{'FLAT/AW' if codes == 'F' else 'NH'} runs {first_day} → {last_day} · split after {mid}",
            "A/E >1 = beats BSP. ✅ = both halves >1.05 and z>2 · ❌ = both halves <0.95 and z<-2"]
     if era:
-        out.append(f"OLD SEASONS {era[0][:4]}-{era[1][:4]} vs FAIR SP (SP with the margin removed) - no BSP before 2024")
+        cov = ERA_COVER["real"] / max(1, ERA_COVER["real"] + ERA_COVER["fair"])
+        out.append(f"OLD SEASONS {era[0][:4]}-{era[1][:4]} · {cov:.0%} at real Betfair BSP, the rest at FAIR SP "
+                   "(SP with the margin removed)")
     if older:
         out.append(f"OLDER SEASONS CHECK · baseline A/E of all runners {base:.2f} (survivor bias) - "
                    "figures below are divided by it")

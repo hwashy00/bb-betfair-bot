@@ -89,3 +89,36 @@ def test_probation_angles_gate_and_report(tmp_path):
                        "angle": "a = 1 + price = 3-5", "price": 4.5}], "2026-12-09")
     assert "none settled" in probation.report(h)
     assert "1 horses match" in probation.text([{"race": "Ascot", "horse": "X", "price": 4.5, "angle": "a"}], "tomorrow", "m")
+
+
+def test_old_seasons_use_real_bsp_when_downloaded(tmp_path):
+    import json
+    import random
+
+    from bbbot import factors
+    from bbbot.factors import build_index, target_rows
+    from bbbot.history import History
+    from tests.test_factors import _race
+
+    rng = random.Random(2)
+    h = History(str(tmp_path / "h.sqlite"))
+    horses = [f"h{i}" for i in range(8)]
+    for i, day in enumerate([f"2019-{m:02d}-10" for m in range(1, 7)]):
+        rc = _race(i, day, horses, rng)
+        for rn in rc["runners"]:
+            rn["sp_dec"] = rn["bsp"]
+            rn["bsp"] = None
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], day, json.dumps(rc)))
+    h.db.commit()
+    build_index(h)
+    rows = list(target_rows(h, era=("2016-01-01", "2023-12-31"), with_row=True))
+    assert rows and factors.ERA_COVER["real"] == 0
+    from bbbot import bfhist
+    bfhist._ensure(h.db)
+    r0 = rows[0][6]
+    h.db.execute("INSERT INTO bfhist (market_id, sel, day, venue, name, bsp, won) VALUES ('m',1,?,?,?,7.7,0)",
+                 (r0["date"], r0["course"], r0["horse"]))
+    h.db.commit()
+    rows = list(target_rows(h, era=("2016-01-01", "2023-12-31"), with_row=True))
+    assert factors.ERA_COVER["real"] >= 1  # (test names h0..h7 all normalise alike)
+    assert any(b == 7.7 for _f, b, *_ in rows)

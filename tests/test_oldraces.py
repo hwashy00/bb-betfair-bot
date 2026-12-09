@@ -38,4 +38,4 @@ def test_old_download_and_fair_sp(tmp_path):
     h.db.execute("DROP TABLE runs")
     build_index(h)
     txt = factor_test(h, min_n=5, era=("2016-01-01", "2023-12-31"))
-    assert "OLD SEASONS 2016-2023 vs FAIR SP" in txt and "A/E" in txt
+    assert "OLD SEASONS 2016-2023 · 0% at real Betfair BSP" in txt and "A/E" in txt

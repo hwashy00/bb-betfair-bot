@@ -313,7 +313,7 @@ def report(res: dict, top: int = 25, neg_top: int = 12, top3: int = 15, rules: d
            f"z≥{rules['z']}, n≥{rules['min_period_n']} each period",
            f"PAIRS: found {len(found['pos'])} · luck alone ~{ch2:.0f} ({len(res['luck'])} shuffled runs) · {v2}",
            f"TRIPLES: found {len(found['tri'])} · luck alone ~{ch3:.0f} · {v3}", "",
-           "TOP PAIRS · vs same price 16-19 / 20-23 / 24-26 · overall · runners · ROI (pre-2024 at fair SP)"]
+           "TOP PAIRS · vs same price 16-19 / 20-23 / 24-26 · overall · runners · ROI (pre-2024 at BSP where downloaded, else fair SP)"]
 
     def block(rows, limit, numbered=True):
         seen, k, lines = set(), 0, []
@@ -353,7 +353,10 @@ def run(hist, base: Path, shuffles: int = 2) -> str:
     d = collect(hist)
     t1 = time.time()
     res = mine(d, shuffles=shuffles)
-    text = report(res) + f"\n\n(collect {t1 - t:.0f}s · mine {time.time() - t1:.0f}s)"
+    from .factors import ERA_COVER
+    cov = ERA_COVER["real"] / max(1, ERA_COVER["real"] + ERA_COVER["fair"])
+    text = report(res) + (f"\n\n2016-23 prices: {cov:.0%} real Betfair BSP, rest fair SP"
+                          f"\n(collect {t1 - t:.0f}s · mine {time.time() - t1:.0f}s)")
     (base / "miner_report.txt").write_text(text)
     save(res, base)
     return text
