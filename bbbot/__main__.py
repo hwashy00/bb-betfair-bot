@@ -1263,6 +1263,31 @@ def cmd_ownmodel(cfg: Config) -> None:
             note.send(part)
 
 
+def cmd_cornerprobe(cfg: Config) -> None:
+    """Read-only: which corner markets Betfair has (live, next 3 days) and in the free historic Soccer files.
+    --date=YYYY-MM-01 picks the historic month (default last month). Also sent to Telegram."""
+    from datetime import date as _d
+
+    from . import cornerprobe, dixoncoles
+    from .notify import Notifier
+
+    bf = _bf(cfg)
+    parts = []
+    for name, fn in (("live", lambda: cornerprobe.live_probe(bf)),
+                     ("historic", lambda: cornerprobe.hist_probe(
+                         bf, _d.fromisoformat(a.split("=")[1]) if (a := next((x for x in sys.argv
+                                                                             if x.startswith("--date=")), None)) else None))):
+        try:
+            parts.append(fn())
+        except Exception as e:  # noqa: BLE001
+            parts.append(f"{name} probe failed: {str(e)[:200]}")
+    text = "\n".join(parts)
+    print(text)
+    note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    for chunk in dixoncoles.chunks(text):
+        note.send(chunk)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
     ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
@@ -1293,7 +1318,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--at", default=None, help="valuetest: first (default), 10am or 60")
     ap.add_argument("--class3", action="store_true", help="mine: Class 3 handicaps only")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "mine", "picks", "valuetest", "valuefit"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "mine", "picks", "valuetest", "valuefit"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1302,7 +1327,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit}[
         args.command
     ](cfg)
 
