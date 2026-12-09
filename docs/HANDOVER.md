@@ -45,6 +45,10 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   Next: same angles at B365/best OPEN prices, O/U back to 2012 via max/avg columns.
 - `xgdl` = Understat xG/npxG/PPDA/deep (top 5 leagues, 2014/15+) -> tables us_team + xg (linked to fb by date +
   fuzzy names). `gapmodel --top5` adds xG, npxG, xG+corners inputs like-for-like on those 5 leagues.
+- TheStatsAPI trial (9 Dec): 200 requests total, 12/min; xG only on recent seasons (24/25 yes, 19/20 + 16/17 no).
+  `statsprobe [--odds]` checks coverage / historical corner + card odds. Not worth paying for xG.
+- `formscan` = Harry's angle: bad results but played fine (lost 3 / points below market expectation / tough fixture
+  run, with SOT diff ok) backed next game; excess CLV vs same-price baseline, ROI close + best.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
