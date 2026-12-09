@@ -285,3 +285,60 @@ def run(hist, min_count: int = 200) -> str:
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
     out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ live model
+MODEL_FILE = "value_model.json"
+
+
+def fit_live(hist, path, min_count: int = 200) -> str:
+    """Model for the daily value list. Blend coefficients come from form odds fitted BEFORE Mar 2025 (so they
+    are judged out of sample, as in the exam); the form odds used live are then refitted on ALL races."""
+    t0 = time.time()
+    d = collect(hist)
+    flat, offs, _per, price, won, race = d.arrays()
+    day = np.frombuffer(d.day, dtype=np.uint32)
+    n_all = len(price)
+    fit_end = int(FIT_END.replace("-", ""))
+    order = np.lexsort((np.arange(n_all), race))
+    race_o = race[order]
+    starts = np.flatnonzero(np.r_[True, race_o[1:] != race_o[:-1]])
+    good_race = np.add.reduceat(won[order], starts) == 1
+    run_of = np.repeat(np.arange(n_all), np.diff(offs))
+    cnt = np.bincount(flat[(day < fit_end)[run_of]], minlength=len(d.names))
+    keep = np.array([i for i in np.where(cnt >= min_count)[0] if not d.names[i].startswith("price =")], dtype=int)
+    keep_cols = np.full(len(d.names), -1)
+    keep_cols[keep] = np.arange(len(keep))
+    T = len(keep)
+    sizes = np.diff(np.append(starts, n_all))
+    race_day = day[order[starts]]
+
+    def subset(mask_race):
+        sel_r = np.where(mask_race)[0]
+        idx = np.concatenate([order[starts[r]:starts[r] + sizes[r]] for r in sel_r]) if len(sel_r) else np.array([], int)
+        rs = np.cumsum(np.r_[0, sizes[sel_r][:-1]]) if len(sel_r) else np.array([], int)
+        return idx, rs
+
+    def form(mask_race):
+        idx, rs = subset(mask_race)
+        r, c = _design(d, idx, keep_cols, flat, offs)
+        return fit_form(r, c, len(idx), T, won[idx], rs)
+
+    w_old = form(good_race & (race_day < fit_end))
+    te_idx, te_rs = subset(race_day >= fit_end)
+    r2, c2 = _design(d, te_idx, keep_cols, flat, offs)
+    p_form = np.zeros(n_all)
+    p_form[te_idx] = _softmax_by_race(_scores(r2, c2, len(te_idx), w_old), te_rs)
+    bk = bookie_prices(hist)
+    m = [(i, bk[(d.rid[i], d.horse[i])][0]) for i in te_idx if (d.rid[i], d.horse[i]) in bk]
+    if len(m) < 500:
+        return f"Only {len(m)} priced runs since {FIT_END} - not enough to fit the blend."
+    ii = np.array([a for a, _ in m])
+    fs = np.array([b for _, b in m])
+    wb = _logistic(np.column_stack([_logit(1 / fs), _logit(p_form[ii])]), won[ii])
+    w_all = form(good_race)
+    json.dump({"fitted": time.strftime("%Y-%m-%d"), "tokens": [d.names[k] for k in keep],
+               "w": [float(x) for x in w_all], "blend": [float(x) for x in wb], "runs": int(n_all),
+               "blend_runs": len(m)}, open(path, "w"))
+    return (f"Value model saved: {T} factors from {n_all:,} runs · blend on {len(m):,} priced runs "
+            f"(weight on form odds {wb[2]:.2f}) · {time.time() - t0:.0f}s")

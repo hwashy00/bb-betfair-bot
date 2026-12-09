@@ -52,3 +52,54 @@ def test_run_end_to_end(monkeypatch):
     txt = vt.run(None, min_count=50)
     assert "OUR ODDS vs THE BOOKIES" in txt and "MORE accurate" in txt
     assert "good = 1" in txt and "gap ≥10%" in txt
+
+
+def test_fit_live_saves_model(monkeypatch, tmp_path):
+    import json
+    rng = np.random.default_rng(2)
+    d = vt.RunData()
+    bk = {}
+    for r in range(1600):
+        day = ["2023-05-01", "2024-06-01", "2025-06-01", "2026-04-01"][r % 4]
+        p = rng.dirichlet(np.ones(8) * 2)
+        good = rng.random(8) < 0.3
+        q = p * np.where(good, 1.8, 1.0)
+        win = rng.choice(8, p=q / q.sum())
+        for h in range(8):
+            d.add_run({"good": int(good[h])}, 1 / p[h], h == win, day, f"r{r}", f"h{r}-{h}", 1 / p[h])
+            if day >= "2025-03-01":
+                bk[(f"r{r}", f"h{r}-{h}")] = (1.15 / p[h], "sample")
+    monkeypatch.setattr(vt, "collect", lambda hist: d)
+    monkeypatch.setattr(vt, "bookie_prices", lambda hist: bk)
+    msg = vt.fit_live(None, str(tmp_path / "m.json"), min_count=50)
+    assert "Value model saved" in msg
+    m = json.loads((tmp_path / "m.json").read_text())
+    assert m["w"][m["tokens"].index("good = 1")] > m["w"][m["tokens"].index("good = 0")]
+    assert len(m["blend"]) == 3
+
+
+def test_live_value_list(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from bbbot import values
+    from bbbot.history import History
+
+    model = {"tokens": ["race: field = ≤7"], "w": [0.0], "blend": [0.0, 1.0, 0.0], "fitted": "2026-12-09"}
+    model["idx"] = {"race: field = ≤7": 0}
+    rc = {"race_id": "r1", "region": "GB", "course": "Hexham", "type": "Hurdle", "race_name": "Handicap Hurdle",
+          "going": "Soft", "distance_f": "16", "race_class": "Class 4", "off_time": "1:31",
+          "runners": [{"horse_id": f"h{i}", "horse": f"H{i}", "lbs": "150",
+                       "odds": [{"decimal": str(px), "bookmaker": "Bet365"}]} for i, px in enumerate((8.0, 3.0, 30.0))]}
+    monkeypatch.setattr(values, "factors_for", lambda db, t, prev: {})
+    monkeypatch.setattr(values, "_prev_runs", lambda db, h, d: [])
+    # blend = market only, slope 1, intercept 0 → ours = 1/price → edge 0: nothing qualifies
+    h = History(str(tmp_path / "h.sqlite"))
+    api = SimpleNamespace(racecards=lambda *a: [rc])
+    assert values.todays(h, api, model, "2026-12-09") == []
+    # model thinks everyone is twice as likely → only the 8.0 shot is inside 4/1-19/1
+    model["blend"] = [0.75, 1.0, 0.0]
+    picks = values.todays(h, api, model, "2026-12-09")
+    assert [p["horse"] for p in picks] == ["H0"]
+    values.log(h, picks, "2026-12-09")
+    assert "1 logged, none settled" in values.report(h)
+    assert "H0" in values.text(picks, "today", model)

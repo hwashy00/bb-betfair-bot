@@ -7,7 +7,7 @@ cd "$SRC" && git pull --ff-only
 command -v rsync >/dev/null || apt-get install -y -qq rsync >/dev/null
 rsync -a --delete \
   --exclude .git --exclude .env --exclude certs --exclude .venv --exclude dumps \
-  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.log' --exclude tissue.json --exclude last_daily_racing.txt --exclude 'miner_*' --exclude PAUSED --exclude STOP \
+  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.log' --exclude tissue.json --exclude last_daily_racing.txt --exclude 'miner_*' --exclude value_model.json --exclude PAUSED --exclude STOP \
   "$SRC"/ /opt/bbbot/
 /opt/bbbot/.venv/bin/pip install -q -r /opt/bbbot/requirements.txt
 chown -R bbbot:bbbot /opt/bbbot
@@ -16,6 +16,8 @@ echo '30 17 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot nightly --tom
 echo '5 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot morning >> /tmp/morning.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # Sunday 03:00 UTC: angle miner (reads only; well away from the 17:30 index rebuild)
 echo '0 3 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot mine >> /tmp/mine.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# Sunday 04:30 UTC: refit our own odds for the daily value list (after the miner)
+echo '30 4 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
 systemctl restart bbbot
 sleep 5
 systemctl is-active bbbot && journalctl -u bbbot -n 8 --no-pager

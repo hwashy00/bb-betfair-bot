@@ -892,6 +892,17 @@ def cmd_nightly(cfg: Config) -> None:
         except Exception as e:  # noqa: BLE001
             log.exception("probation")
             note.send(f"⚠️ miner probation failed: {e}")
+        try:  # our own odds vs the bookies: tomorrow's value list + how the logged ones did
+            from . import values
+            model = values.load(base)
+            vp = values.todays(h, api, model, day)
+            values.log(h, vp, day)
+            vmsg = values.text(vp, when, model) + "\n\n" + values.report(h)
+            print(vmsg)
+            note.send(vmsg[:3900])
+        except Exception as e:  # noqa: BLE001
+            log.exception("values")
+            note.send(f"⚠️ value list failed: {e}")
     except Exception as e:  # noqa: BLE001
         log.exception("nightly")
         note.send(f"⚠️ nightly racing job failed: {e}")
@@ -926,6 +937,11 @@ def cmd_picks(cfg: Config) -> None:
         print(f"\n{race} · {horse}")
         for a in angs:
             print(f"   - {a}")
+    from . import values
+    model = values.load(base)
+    vp = values.todays(h, api, model, day)
+    values.log(h, vp, day)
+    print("\n" + values.text(vp, when, model))
 
 
 def cmd_morning(cfg: Config) -> None:
@@ -1071,6 +1087,18 @@ def cmd_valuetest(cfg: Config) -> None:
     except Exception as e:  # noqa: BLE001
         log.exception("valuetest")
         note.send(f"⚠️ value test failed: {e}")
+
+
+def cmd_valuefit(cfg: Config) -> None:
+    """Fit + save the model behind the daily value list (weekly cron; ~8 min)."""
+    from . import valuetest
+    from .history import History
+    from .notify import Notifier
+
+    base = Path(cfg.db_path).resolve().parent
+    msg = valuetest.fit_live(History(str(base / "history.sqlite")), str(base / valuetest.MODEL_FILE))
+    print(msg)
+    Notifier(cfg.telegram_token, cfg.telegram_chat_id).send("💷 " + msg)
 
 
 def cmd_unders(cfg: Config) -> None:
@@ -1243,7 +1271,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
     ap.add_argument("--quiet", action="store_true", help="dcmodel/ownmodel: don't send to Telegram")
     ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "mine", "picks", "valuetest"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "mine", "picks", "valuetest", "valuefit"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1252,7 +1280,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit}[
         args.command
     ](cfg)
 

@@ -1,0 +1,139 @@
+"""Daily value list: our own odds for every GB/IRE jumps runner vs the best bookie price.
+
+Rule (from the exam on unseen 2026 races): back when the bookie price is at least 10% bigger than our price,
+and only between 5.0 and 20.0 (4/1 - 19/1) - shorter had no edge, 20/1+ lost. TEST: logged, settled vs the
+price we saw and vs BSP. Not a bet."""
+from __future__ import annotations
+
+import json
+import math
+from datetime import date
+from pathlib import Path
+
+from .factors import code, factors_for
+from .history import _f, stats
+from .miner import _ctx
+from .tissue import _prev_runs, _target
+
+GAP = 1.10
+LO, HI = 5.0, 20.0
+
+
+def load(base: Path) -> dict | None:
+    from .valuetest import MODEL_FILE
+    f = base / MODEL_FILE
+    if not f.exists():
+        return None
+    m = json.loads(f.read_text())
+    m["idx"] = {t: i for i, t in enumerate(m["tokens"])}
+    return m
+
+
+def _logit(p: float) -> float:
+    p = min(max(p, 1e-4), 0.98)
+    return math.log(p / (1 - p))
+
+
+def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
+    """Our odds for every runner in one race (form odds sum to 100%, then blended with the bookie price)."""
+    runners = [rn for rn in rc.get("runners") or [] if rn.get("horse_id")]
+    wts = [w for w in (_f(r.get("lbs")) for r in runners) if w]
+    c = code(str(rc.get("type") or ""))
+    rows = []
+    for rn in runners:
+        best, bookie = None, ""
+        for o in rn.get("odds") or []:
+            p = _f(o.get("decimal"))
+            if p and p > 1 and (best is None or p > best):
+                best, bookie = p, o.get("bookmaker") or ""
+        t = _target(rc, rn, len(runners), wts, day)
+        t["race_id"] = rc.get("race_id")
+        f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))
+        f.update(_ctx(t, best or 0.0, c))
+        s = sum(model["w"][model["idx"][f"{k} = {v}"]] for k, v in f.items()
+                if v is not None and f"{k} = {v}" in model["idx"])
+        rows.append({"horse_id": t["horse_id"], "horse": rn.get("horse"), "s": s, "price": best, "bookie": bookie})
+    if not rows:
+        return []
+    mx = max(r["s"] for r in rows)
+    tot = sum(math.exp(r["s"] - mx) for r in rows)
+    a, b, cc = model["blend"]
+    for r in rows:
+        r["form"] = math.exp(r["s"] - mx) / tot
+        if r["price"]:
+            z = a + b * _logit(1 / r["price"]) + cc * _logit(r["form"])
+            r["ours"] = 1 / (1 + math.exp(-z))
+        else:
+            r["ours"] = None
+    return rows
+
+
+def todays(hist, api, model: dict | None, day: str) -> list[dict]:
+    if not model:
+        return []
+    cards = api.racecards("tomorrow") if day > date.today().isoformat() else api.racecards()
+    picks = []
+    for rc in cards:
+        if str(rc.get("region", "")).upper() not in ("GB", "IRE") or code(str(rc.get("type") or "")) not in "HCB":
+            continue
+        for r in price_race(hist, model, rc, day):
+            if r["ours"] and r["price"] and LO <= r["price"] <= HI and r["ours"] * r["price"] >= GAP:
+                picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {rc.get('off_time')}",
+                              "edge": r["ours"] * r["price"] - 1})
+    picks.sort(key=lambda p: p["race"])
+    return picks
+
+
+def _ensure(db) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS valuepicks (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
+               " ours REAL, price REAL, bookie TEXT, PRIMARY KEY (day, horse_id))")
+    db.commit()
+
+
+def log(hist, picks: list[dict], day: str) -> None:
+    """First sighting wins: the price logged is the earliest one we saw (re-runs don't overwrite it)."""
+    _ensure(hist.db)
+    for p in picks:
+        hist.db.execute("INSERT OR IGNORE INTO valuepicks VALUES (?,?,?,?,?,?,?,?)",
+                        (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["ours"], p["price"], p["bookie"]))
+    hist.db.commit()
+
+
+def _frac(p: float) -> str:
+    return f"{p - 1:.0f}/1" if p >= 2 else f"{p:.2f}"
+
+
+def text(picks: list[dict], when: str, model: dict | None) -> str:
+    if not model:
+        return "💷 Value list: no model yet - run valuefit"
+    head = (f"💷 Value list {when} ({len(picks)}) – our odds vs best bookie price, 10%+ bigger, 4/1-19/1. "
+            f"TEST: logged, not a bet. (model {model.get('fitted')})")
+    if not picks:
+        return head + "\n  none"
+    lines = [head]
+    for p in picks:
+        lines.append(f"• {p['race']} · {p['horse']} · ours {_frac(1 / p['ours'])} vs {p['price']:.2f} {p['bookie']}"
+                     f" (+{p['edge']:.0%})")
+    return "\n".join(lines)
+
+
+def report(hist) -> str:
+    _ensure(hist.db)
+    rows = list(hist.db.execute("SELECT day, race_id, horse_id, price FROM valuepicks"))
+    if not rows:
+        return "💷 Value list: nothing logged yet"
+    res = {}
+    for _d, rc in hist.races():
+        for rn in rc.get("runners") or []:
+            res[(rc.get("race_id"), rn.get("horse_id"))] = (_f(rn.get("bsp")), str(rn.get("position") or "").strip() == "1")
+    settled = []
+    for _day, rid, hid, price in rows:
+        bsp, won = res.get((rid, hid), (None, False))
+        if bsp:
+            settled.append({"bsp": bsp, "won": won, "px": price})
+    if not settled:
+        return f"💷 Value list: {len(rows)} logged, none settled yet"
+    s = stats(settled)
+    roi_px = sum((r["px"] - 1) if r["won"] else -1 for r in settled) / len(settled)
+    return (f"💷 Value list so far: {s['n']} settled · {s['w']} won · ROI at the price logged {roi_px:+.1%} · "
+            f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}")
