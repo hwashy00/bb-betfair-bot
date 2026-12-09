@@ -40,6 +40,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - gapmodel result (9 Dec): reproduces the paper only at BEST open price (SOT+corners +1.3%, both periods,
   shuffle p 0.000); every closing price loses; Pinnacle open slightly negative; B365 open + but tiny n.
   `motivation` = end-of-season scan (live table, dead / fight / chase labels in last 8 games) vs Pinnacle CLV.
+- motivation result (9 Dec): vs baseline CLV, dead-rubber OVERS (-1.0% vs -3.1%), relegation six-pointer
+  DRAWS/UNDERS (-3.1/-2.7% vs -5.3%, both periods) and the dead side v fighting team are better than normal.
+  Next: same angles at B365/best OPEN prices, O/U back to 2012 via max/avg columns.
+- `xgdl` = Understat xG/npxG/PPDA/deep (top 5 leagues, 2014/15+) -> tables us_team + xg (linked to fb by date +
+  fuzzy names). `gapmodel --top5` adds xG, npxG, xG+corners inputs like-for-like on those 5 leagues.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

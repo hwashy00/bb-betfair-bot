@@ -26,7 +26,9 @@ from .football import LEAGUES, connect
 
 INPUTS = {"goals": (("fthg",), ("ftag",)), "shots": (("hs",), ("as_",)), "SOT": (("hst",), ("ast",)),
           "corners": (("hc",), ("ac",)), "shots+corners": (("hs", "hc"), ("as_", "ac")),
-          "SOT+corners": (("hst", "hc"), ("ast", "ac"))}
+          "SOT+corners": (("hst", "hc"), ("ast", "ac")),
+          # Understat xG (xgdl) - top 5 leagues from 2014/15 only; run with --top5 for a like-for-like comparison
+          "xG": (("xgh",), ("xga",)), "npxG": (("npxgh",), ("npxga",)), "xG+corners": (("xgh", "hc"), ("xga", "ac"))}
 GRID = [(lam, 0.5, p2) for lam in (0.2, 0.35, 0.5) for p2 in (0.55, 0.7, 0.85)]
 SOURCES = [("best open", "mxo", "mxu"), ("avg open", "avo", "avu"), ("B365 open", "b365o", "b365u"),
            ("Pinnacle open", "po", "pu"), ("best close", "mxco", "mxcu"), ("B365 close", "b365co", "b365cu"),
@@ -34,6 +36,7 @@ SOURCES = [("best open", "mxo", "mxu"), ("avg open", "avo", "avu"), ("B365 open"
 SKIP = 6
 MIN_FIT = 2000  # earlier matches needed before a season is predicted
 SHUFFLES = 300
+XG_COLS = ["xgh", "xga", "npxgh", "npxga"]
 COLS = ["season", "date", "home", "away", "fthg", "ftag", "hs", "as_", "hst", "ast", "hc", "ac",
         "mxo", "mxu", "avo", "avu", "b365o", "b365u", "po", "pu", "mxco", "mxcu", "b365co", "b365cu", "pco", "pcu"]
 
@@ -94,11 +97,17 @@ def _ll(X, y, b):
     return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
 
 
-def load(db):
+def load(db, divs=None):
+    from .xg import _ensure as _xg_tables
+    _xg_tables(db)
     meta, feats = [], {inp: {g: [] for g in GRID} for inp in INPUTS}
+    sel = ", ".join([f'f."{c}"' for c in COLS] + [f'x."{c}"' for c in XG_COLS])
     for div in LEAGUES:
-        rows = [dict(zip(COLS, r)) for r in db.execute(
-            "SELECT " + ", ".join(f'"{c}"' for c in COLS) + " FROM fb WHERE div=? ORDER BY date, home", (div,))]
+        if divs and div not in divs:
+            continue
+        rows = [dict(zip(COLS + XG_COLS, r)) for r in db.execute(
+            f"SELECT {sel} FROM fb f LEFT JOIN xg x ON x.div=f.div AND x.date=f.date AND x.home=f.home "
+            "AND x.away=f.away WHERE f.div=? ORDER BY f.date, f.home", (div,))]
         if len(rows) < 300:
             continue
         # games played / season length per team -> first & last SKIP games are not bettable
@@ -112,7 +121,7 @@ def load(db):
                   and total[(r["season"], r["away"])] - ga > SKIP)
             played[(r["season"], r["home"])] += 1
             played[(r["season"], r["away"])] += 1
-            m = {k: r[k] for k in COLS[12:]}
+            m = {k: r[k] for k in COLS[12:]}  # prices only
             m.update(div=div, season=r["season"], over=int(r["fthg"] + r["ftag"] >= 3), ok=ok)
             ro, ru = r["avo"], r["avu"]
             m["r"] = power([ro, ru])[0] if ro and ru else None
@@ -198,9 +207,10 @@ class Book:
         return f"n{n} ROI {roi:+.2%}±{se:.1%} [{p1}|{p2}] Kelly {kelly:+.1%}{cl}{ps}{star}"
 
 
-def run(path: str, seed: int = 7) -> dict[str, str]:
+def run(path: str, seed: int = 7, top5: bool = False) -> dict[str, str]:
+    from .xg import US
     db = connect(path)
-    meta, feats = load(db)
+    meta, feats = load(db, set(US.values()) if top5 else None)
     if not meta:
         return {"summary": "gapmodel: no data - run fbdl first.", "full": "No data."}
     preds = predict(meta, feats)
@@ -244,7 +254,10 @@ def run(path: str, seed: int = 7) -> dict[str, str]:
                 idx = rng.integers(0, len(pool), size=(SHUFFLES, min(n, len(pool))))
                 sims += pool[idx].sum(axis=1)
         pvals[key] = float(np.mean(sims >= actual))
-    return _report(meta, preds, books, league_books, pvals)
+    rep = _report(meta, preds, books, league_books, pvals)
+    if top5:
+        rep = {k: "TOP 5 LEAGUES ONLY (where xG exists)\n" + v for k, v in rep.items()}
+    return rep
 
 
 def _report(meta, preds, books, league_books, pvals) -> dict[str, str]:
