@@ -330,6 +330,17 @@ def run(hist, min_count: int = 200, when: str = "first") -> str:
             if pick.sum() >= 15:
                 rb = np.where(y[base] > 0, fs[base] - 1, -1.0).mean()
                 out.append(f"  {lab:26} " + line(pick, exam) + f" · (every runner there {rb:+.1%})")
+    if d.cband:
+        hc = np.array(["handicap" in c and "non-handicap" not in c for c in d.cband])[ii]
+        live = exam & hc & (fs >= 5) & (fs <= 20)
+        out += ["", "THE LIVE RULE (handicaps, 4/1-19/1) by size of edge - does backing only the strongest pay more?"]
+        for lo, hi in ((0.10, 0.20), (0.20, 0.30), (0.30, 9.0), (0.10, 9.0), (0.25, 9.0)):
+            for slab, mask in (("random", live & samp), ("all", live)):
+                edge = pb * fs - 1
+                pick = mask & (edge >= lo) & (edge < hi)
+                if pick.sum() >= 15:
+                    lab = f"{lo:.0%}+" if hi > 5 else f"{lo:.0%}-{hi:.0%}"
+                    out.append(f"  edge {lab:8} {slab:6} " + line(pick, exam))
     out += ["", "EACH-WAY on the exam (standard terms: 5-7 runners 2 places ¼ · 8+ 3 places ⅕ · handicaps 12-15 "
             "3 places ¼, 16+ 4 places ¼; ≤4 runners win only). ROI on the whole EW stake, BOG on both parts:"]
     pos_ii = np.frombuffer(d.pos, dtype=np.uint16)[ii].astype(int)

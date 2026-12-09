@@ -54,7 +54,7 @@ def test_run_end_to_end(monkeypatch):
     assert "OUR ODDS vs THE BOOKIES" in txt and "MORE accurate" in txt
     assert "good = 1" in txt and "gap ≥10%" in txt
     assert "EACH-WAY" in txt and "EW ROI" in txt
-    assert "by class" in txt
+    assert "by class" in txt and "THE LIVE RULE" in txt
 
 
 def test_fit_live_saves_model(monkeypatch, tmp_path):
