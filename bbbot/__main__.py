@@ -1339,7 +1339,8 @@ def cmd_statsprobe(cfg: Config) -> None:
     """TheStatsAPI: ~10 requests to show quota, which leagues have xG and how far back (STATSAPI_KEY in .env)."""
     from . import statsapi
 
-    print(statsapi.probe(statsapi.Client()))
+    c = statsapi.Client()
+    print(statsapi.odds_probe(c) if "--odds" in sys.argv else statsapi.probe(c))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1367,6 +1368,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
+    ap.add_argument("--odds", action="store_true", help="statsprobe: check historical corner / card odds instead")
     ap.add_argument("--top5", action="store_true", help="gapmodel: only the 5 leagues with Understat xG")
     ap.add_argument("--quiet", action="store_true", help="dcmodel/ownmodel: don't send to Telegram")
     ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")

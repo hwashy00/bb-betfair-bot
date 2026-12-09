@@ -53,10 +53,9 @@ def find_competitions(c: Client) -> dict:
     for div, (cc, frag) in TARGETS.items():
         if cc not in cache:
             cache[cc] = c.get("/football/competitions", country_code=cc, type="league", per_page=100).get("data", [])
-        for comp in cache[cc]:
-            if frag.lower() in (comp.get("name") or "").lower():
-                out[div] = comp
-                break
+        hits = [comp for comp in cache[cc] if frag.lower() in (comp.get("name") or "").lower()]
+        if hits:
+            out[div] = min(hits, key=lambda x: (x.get("name", "").lower() != frag.lower(), len(x.get("name", ""))))
     return out
 
 
@@ -99,4 +98,80 @@ def probe(c: Client) -> str:
               f"Quota left: {q.get('X-Monthly-Quota-Remaining', '?')} of {q.get('X-Monthly-Quota-Limit', '?')}",
               f"Per-minute limit: {q.get('X-RateLimit-Limit', '?')}",
               "Full history = 1 request per match (~380 per Premier League season)."]
+    return "\n".join(lines)
+
+
+WANT = ("match_corners", "total_cards", "total_goals", "match_odds", "asian_handicap", "btts", "team_total_goals")
+
+
+def _markets(obj, found=None, path=""):
+    """Walk an odds response; collect {market: {bookmaker: [sample entries]}} without knowing the exact shape."""
+    found = {} if found is None else found
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in WANT or (isinstance(k, str) and k.endswith(("corners", "cards"))):
+                bucket = found.setdefault(k, {})
+                items = v if isinstance(v, list) else [v]
+                for it in items:
+                    if isinstance(it, dict):
+                        bm = it.get("bookmaker") or it.get("bookmaker_slug") or it.get("book") or path or "?"
+                        if isinstance(bm, dict):
+                            bm = bm.get("slug") or bm.get("name")
+                        bucket.setdefault(str(bm), []).append(it)
+            elif isinstance(v, (dict, list)):
+                nxt = obj.get("slug") or obj.get("bookmaker") or path
+                _markets(v, found, nxt if isinstance(nxt, str) else path)
+    elif isinstance(obj, list):
+        for it in obj:
+            _markets(it, found, path)
+    return found
+
+
+def _entry(e) -> str:
+    keys = ("line", "name", "selection", "label", "opening", "last_seen", "price", "odds")
+    return " ".join(f"{k}={e[k]}" for k in keys if k in e and not isinstance(e[k], (dict, list)))[:90]
+
+
+def odds_probe(c: Client, raw_path: str = "/tmp/statsapi_odds_sample.json") -> str:
+    """~20 requests: which odds markets / bookmakers exist on sample Premier League + Championship matches by season."""
+    import json
+    lines = ["📊 THESTATSAPI ODDS PROBE (corners / cards history)"]
+    comps = find_competitions(c)
+    saved = False
+    for div in ("E0", "E1"):
+        comp = comps.get(div)
+        if not comp:
+            continue
+        seasons = c.get(f"/football/competitions/{comp['id']}/seasons").get("data", [])
+        for s in [x for x in seasons if x.get("start_year") in (2016, 2019, 2022, 2024)]:
+            ms = c.get("/football/matches", competition_id=comp["id"], season_id=s["id"], status="finished",
+                       per_page=3, sort="utc_date").get("data", [])
+            if not ms:
+                continue
+            m = ms[-1]
+            od = None
+            for path in (f"/v2/football/matches/{m['id']}/odds", f"/football/matches/{m['id']}/odds"):
+                try:
+                    od = c.get(path)
+                    break
+                except RuntimeError as e:
+                    err = str(e)
+            if od is None:
+                lines.append(f" {comp['name']} {s.get('name')}: odds request failed ({err[:80]})")
+                continue
+            if not saved:
+                with open(raw_path, "w") as fh:
+                    json.dump(od, fh, indent=1)
+                saved = True
+            mk = _markets(od)
+            lines.append(f" {comp['name']} {s.get('name')} · {m['home_team']['name']} v {m['away_team']['name']}"
+                         f" · odds_available={m.get('odds_available')}")
+            if not mk:
+                lines.append(f"   no markets found · top-level keys: {list((od.get('data') or od).keys())[:10] if isinstance(od.get('data') or od, dict) else type(od.get('data'))}")
+            for name in sorted(mk, key=lambda k: (k not in ("match_corners", "total_cards"), k)):
+                books = mk[name]
+                ex = next((e for es in books.values() for e in es), {})
+                lines.append(f"   {name:16} {', '.join(sorted(books))[:70]} · e.g. {_entry(ex)}")
+    lines += [f"Requests used: {c.calls} · quota left {c.quota.get('X-Monthly-Quota-Remaining', '?')}",
+              f"Raw sample saved to {raw_path} (first odds response)"]
     return "\n".join(lines)

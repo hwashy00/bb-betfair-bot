@@ -49,3 +49,35 @@ def test_probe_reports_coverage_and_quota():
 def test_missing_key_message(monkeypatch):
     monkeypatch.delenv("STATSAPI_KEY", raising=False)
     assert "STATSAPI_KEY missing" in sa.probe(sa.Client("", session=_S()))
+
+
+def test_odds_probe_finds_corner_markets(tmp_path):
+    s = _S()
+    orig = s.get
+
+    def get(url, params=None, headers=None, timeout=None):
+        if url.endswith("/odds"):
+            s.calls.append((url, params))
+            return _R({"data": {"bookmakers": [
+                {"slug": "pinnacle", "markets": {"match_corners": [{"line": 10.5, "name": "Over", "opening": None,
+                                                                    "last_seen": 1.91}],
+                                                 "total_goals": [{"line": 2.5, "name": "Over", "last_seen": 1.8}]}},
+                {"slug": "bet365", "markets": {"match_corners": [{"line": 9.5, "name": "Under", "last_seen": 2.0}],
+                                               "total_cards": [{"line": 4.5, "name": "Over", "last_seen": 1.9}]}}]}},
+                      headers={"X-Monthly-Quota-Remaining": "150"})
+        return orig(url, params, headers, timeout)
+
+    s.get = get
+    txt = sa.odds_probe(sa.Client("k", session=s), raw_path=str(tmp_path / "raw.json"))
+    assert "match_corners    bet365, pinnacle" in txt and "total_cards      bet365" in txt
+    assert "line=10.5" in txt or "line=9.5" in txt
+    assert (tmp_path / "raw.json").exists()
+
+
+def test_bundesliga_not_2_bundesliga():
+    class C:
+        calls = 0
+
+        def get(self, path, **p):
+            return {"data": [{"id": "a", "name": "2. Bundesliga"}, {"id": "b", "name": "Bundesliga"}]}
+    assert sa.find_competitions(C())["D1"]["id"] == "b"
