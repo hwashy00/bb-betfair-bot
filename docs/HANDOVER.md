@@ -65,6 +65,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   9 Dec: Harry's free Soccer BASIC only covered 2016 -> add 2017-2026 on historicdata.betfair.com, rerun.
   Travel angles (anglelab): priced in, drop. Short rest: backing the RESTED side -13.6% at B365 - market may
   overrate fatigue; recheck with full all-competition schedules.
+- `inplayscan`: underdog scores first -> priced win chance 2 min later vs actual, bets (back fav / draw, lay dog,
+  back dog) at Betfair LTP after 2% commission; first goal detected from price jumps (draw falls; red cards excluded),
+  checked against real HT/FT scores of linked matches.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

@@ -1,0 +1,195 @@
+"""In-play: does the market overreact when the UNDERDOG scores first?
+
+Data: bf_ip (Betfair Match Odds last-traded price every minute from kick-off, BASIC files) + bf_mo (pre-match price
+5 minutes before kick-off, winner). BASIC files carry no score, so the first goal is found from prices: within two
+minutes one team's win chance (de-margined 1/price) jumps 10+ points and the draw's falls - a red card moves the
+draw the other way, so it isn't mistaken for a goal. Detection is checked against real half-time / full-time scores
+for matches linked to football-data.
+
+Then, 2 minutes after the first goal (market re-opened and settled), at the exchange's prices:
+  calibration: implied win chance of the underdog vs how often it actually won (overreaction -> actual < implied)
+  bets (2% commission): back favourite, back draw, lay underdog, back underdog
+split by how big an underdog it was before kick-off and by when the goal came; [2016-18 | 2019+]."""
+from __future__ import annotations
+
+import json
+import math
+import zlib
+from collections import defaultdict
+
+JUMP = 0.10     # a goal moves the scorer's win chance at least this much within 2 minutes...
+SETTLE = 2      # ...and we price the bets this many minutes after it
+HT_SHIFT = 15   # path minute -> rough match minute after half-time (the break is inside the path)
+COMM = 0.02
+
+
+def implied(row):
+    """[h, d, a] last-traded prices -> de-margined probabilities, or None."""
+    if not row or any(p is None or p <= 1 for p in row):
+        return None
+    inv = [1 / p for p in row]
+    s = sum(inv)
+    return [x / s for x in inv]
+
+
+def first_goal(path):
+    """(path minute, scorer 0=home / 2=away) of the first goal detected from price jumps, or None."""
+    probs = [implied(r) for r in path]
+    for t in range(2, len(probs)):
+        a, b = probs[t - 2], probs[t]
+        if not a or not b:
+            continue
+        if b[1] < a[1] - 0.03:
+            for side in (0, 2):
+                if b[side] - a[side] >= JUMP:
+                    # first minute where the jump is visible
+                    t0 = t - 1 if probs[t - 1] and probs[t - 1][side] - a[side] >= JUMP else t
+                    return t0, side
+    return None
+
+
+def match_minute(t):
+    return t if t <= 47 else max(46, t - HT_SHIFT)
+
+
+def _band(price):
+    return "2.5-4" if price < 4 else "4-7" if price < 7 else "7+"
+
+
+def _when(m):
+    return "0-30'" if m <= 30 else "31-60'" if m <= 60 else "61-80'"
+
+
+class Book:
+    __slots__ = ("n", "imp", "won", "pl", "pl2", "n1", "pl1", "n2", "pl2_")
+
+    def __init__(self):
+        self.n = self.n1 = self.n2 = 0
+        self.imp = self.won = self.pl = self.pl2 = self.pl1 = self.pl2_ = 0.0
+
+    def add(self, pl, late):
+        self.n += 1
+        self.pl += pl
+        self.pl2 += pl * pl
+        if late:
+            self.n2 += 1
+            self.pl2_ += pl
+        else:
+            self.n1 += 1
+            self.pl1 += pl
+
+    def roi(self):
+        if not self.n:
+            return "-"
+        m = self.pl / self.n
+        se = math.sqrt(max(self.pl2 / self.n - m * m, 0) / self.n)
+        a = f"{self.pl1 / self.n1:+.0%}" if self.n1 >= 30 else "-"
+        b = f"{self.pl2_ / self.n2:+.0%}" if self.n2 >= 30 else "-"
+        star = "★" if self.n >= 100 and m > 2.5 * se else ""
+        return f"{m:+.1%}±{se:.1%}[{a}|{b}]{star}"
+
+
+def _back(price, won):
+    return (price - 1) * (1 - COMM) if won else -1.0
+
+
+def _lay(price, won):
+    """Lay £1 (backer's stake): +£1 less commission if it loses, -(price-1) if it wins. Per £1 of liability."""
+    return (1 - COMM) / (price - 1) if not won else -1.0
+
+
+def run(db) -> str:
+    from .bffb import _ensure
+    _ensure(db)
+    q = ("SELECT m.market_id, m.day, m.winner, m.h5, m.d5, m.a5, i.path FROM bf_mo m JOIN bf_ip i "
+         "ON i.market_id=m.market_id WHERE i.path IS NOT NULL AND m.winner IS NOT NULL AND m.h5 AND m.a5 AND m.d5")
+    cal = defaultdict(lambda: [0, 0.0, 0])  # (who, band, when) -> [n, implied win, actual wins]
+    books = defaultdict(Book)
+    goals = {}
+    n_matches = n_goal = 0
+    for mid, day, winner, h5, d5, a5, blob in db.execute(q):
+        path = json.loads(zlib.decompress(blob))
+        n_matches += 1
+        fg = first_goal(path)
+        if not fg:
+            continue
+        t, side = fg
+        goals[mid] = (t, side)
+        n_goal += 1
+        if t + SETTLE >= len(path):
+            continue
+        after = path[t + SETTLE]
+        if not implied(after):
+            continue
+        fav = 0 if h5 <= a5 else 2
+        dog = 2 - fav
+        dog_pre = (h5, d5, a5)[dog]
+        if dog_pre < 2.5:  # too close to call a favourite / underdog
+            continue
+        who = "underdog scored" if side == dog else "favourite scored"
+        band, when = _band(dog_pre), _when(match_minute(t))
+        late = day >= "2019-01-01"
+        p_scorer = implied(after)[side]
+        c = cal[(who, band, when)]
+        c[0] += 1
+        c[1] += p_scorer
+        c[2] += winner == side
+        for key in ((who, band, when), (who, band, "all"), (who, "all", "all")):
+            books[key + ("back fav",)].add(_back(after[fav], winner == fav), late)
+            books[key + ("back draw",)].add(_back(after[1], winner == 1), late)
+            books[key + ("lay dog",)].add(_lay(after[dog], winner == dog), late)
+            books[key + ("back dog",)].add(_back(after[dog], winner == dog), late)
+    out = ["⚽⏱ IN-PLAY · does the market overreact when the underdog scores first?",
+           f"{n_matches} matches with in-play prices · first goal found in {n_goal} "
+           f"({n_goal / max(n_matches, 1):.0%}; real share of matches with a goal ≈ 92%)",
+           _check(db, goals), "",
+           "SCORER'S WIN CHANCE: priced 2 min after the goal vs how often they actually won "
+           "(actual < priced = overreaction)"]
+    for who in ("underdog scored", "favourite scored"):
+        out.append(who.upper() + " first (underdog's pre-match price · minute of goal)")
+        for band in ("2.5-4", "4-7", "7+"):
+            for when in ("0-30'", "31-60'", "61-80'"):
+                n, imp, won = cal.get((who, band, when), (0, 0, 0))
+                if n >= 30:
+                    se = math.sqrt((won / n) * (1 - won / n) / n)
+                    out.append(f"  {band:5} {when:6} n{n:<5} priced {imp / n:.0%} actual {won / n:.0%}±{se:.0%} "
+                               f"(gap {won / n - imp / n:+.1%})")
+    out += ["", f"BETS 2 min after the first goal, Betfair prices, {COMM:.0%} commission · ROI ±SE [2016-18|2019+]",
+            "(lay dog = P/L per £1 of liability)"]
+    for who in ("underdog scored", "favourite scored"):
+        out.append(who.upper())
+        for band in ("all", "2.5-4", "4-7", "7+"):
+            key = (who, band, "all")
+            n = books[key + ("back fav",)].n
+            if n < 30:
+                continue
+            out.append(f"  dog {band:5} n{n:<5} fav {books[key + ('back fav',)].roi()} · draw "
+                       f"{books[key + ('back draw',)].roi()} · lay dog {books[key + ('lay dog',)].roi()} · dog "
+                       f"{books[key + ('back dog',)].roi()}")
+    out += ["", "Caveats: last-traded prices (no spread), ~5-8s in-play bet delay not modelled, goal minute from "
+            "prices (±1 min). A real edge should show in BOTH periods and in the calibration gap."]
+    return "\n".join(out)
+
+
+def _check(db, goals: dict) -> str:
+    """Detection vs real scores for matches linked to football-data."""
+    q = ("SELECT l.market_id, f.hthg, f.htag, f.fthg, f.ftag FROM bf_link l JOIN fb f ON f.div=l.div AND "
+         "f.date=l.date AND f.home=l.home AND f.away=l.away JOIN bf_ip i ON i.market_id=l.market_id "
+         "WHERE i.path IS NOT NULL")
+    n00 = fp = nfh = ok_fh = ng = found = 0
+    for mid, hthg, htag, fthg, ftag in db.execute(q):
+        g = goals.get(mid)
+        if fthg == 0 and ftag == 0:
+            n00 += 1
+            fp += g is not None
+            continue
+        ng += 1
+        found += g is not None
+        if g and g[0] <= 40 and hthg is not None:
+            nfh += 1
+            ok_fh += (hthg if g[1] == 0 else htag) >= 1
+    if not (n00 or ng):
+        return "Detection check: no linked matches with in-play prices yet."
+    return (f"Detection check on {n00 + ng} linked matches: goal found in {found / max(ng, 1):.0%} of games that "
+            f"had one · false alarm in {fp / max(n00, 1):.0%} of 0-0s · first-half scorer right "
+            f"{ok_fh / max(nfh, 1):.0%} of the time (n{nfh})")
