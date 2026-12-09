@@ -85,3 +85,24 @@ def test_parallel_download_is_resumable(tmp_path):
     assert db.execute("SELECT COUNT(*) FROM bf_mo").fetchone()[0] == 1  # same market id in every fake file
     bf2 = BF()
     assert bffb.download(db, bf2, date(2023, 3, 1), date(2023, 3, 31)) == 0 and bf2.client.historic.got == []
+
+
+def test_month_refused_falls_back_to_days(tmp_path):
+    from collections import Counter
+    from datetime import date
+
+    calls = []
+
+    class H:
+        def get_file_list(self, sport, plan, d1, m1, y1, d2, m2, y2, **k):
+            calls.append((d1, d2))
+            if d1 != d2:
+                raise RuntimeError("Status code error: 400")
+            return [f"/x/{d1}.bz2"] if d1 in ("3", "4") else []
+
+    bffb.SLEEP = 0
+    bf = type("B", (), {"client": type("C", (), {"historic": H()})()})()
+    errs = Counter()
+    files = bffb._file_list(bf, date(2023, 3, 1), date(2023, 3, 31), errs)
+    assert files == ["/x/3.bz2", "/x/4.bz2"]
+    assert errs and next(iter(errs)).startswith("month list: Status code error: 400")

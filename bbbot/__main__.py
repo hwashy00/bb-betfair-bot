@@ -1376,9 +1376,17 @@ def cmd_bffbdl(cfg: Config) -> None:
     t = time.time()
     if "--link" not in sys.argv:
         start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2016-01-01"))
-        n = bffb.download(db, _bf(cfg), start, _d.today() - _td(days=1))
+        from collections import Counter as _C
+        errors = _C()
+        n = bffb.download(db, _bf(cfg), start, _d.today() - _td(days=1), errors)
         print(f"processed {n} market files in {time.time() - t:.0f}s;",
               db.execute("SELECT COUNT(*) FROM bf_mo").fetchone()[0], "markets stored")
+        if errors:
+            print("ERRORS (count · message):")
+            for msg, c in errors.most_common(8):
+                print(f"  {c} · {msg}")
+        months = db.execute("SELECT substr(day,1,7), COUNT(*) FROM bf_mo GROUP BY 1 ORDER BY 1").fetchall()
+        print("markets per month: " + " ".join(f"{m[2:]}:{c}" for m, c in months))
     print(bffb.link(db))
 
 

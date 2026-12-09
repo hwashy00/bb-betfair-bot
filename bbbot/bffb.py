@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import tempfile
+import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
@@ -21,7 +22,8 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger(__name__)
 UK = ZoneInfo("Europe/London")
-WORKERS = 6  # parallel file downloads (one at a time took ~1.5 days for 2016-2026)
+SLEEP = 1.0
+WORKERS = 4  # parallel file downloads (1 at a time ≈ 1.5 days for 2016-2026; 6 caused failed downloads)
 COUNTRIES = ["GB", "DE", "IT", "ES", "FR", "NL", "BE", "PT", "TR", "GR"]
 DIV_COUNTRY = {"E": "GB", "S": "GB", "D": "DE", "I": "IT", "F": "FR", "N": "NL", "B": "BE", "P": "PT", "T": "TR",
                "G": "GR"}
@@ -96,8 +98,32 @@ def parse(lines) -> tuple | None:
             winner, *vals)
 
 
-def download(db, bf, start: date, end: date) -> int:
+def _file_list(bf, a: date, b: date, errors: Counter):
+    """File list for a date span; on error retry, then fall back to day by day (a month request can be refused)."""
+    def ask(x, y):
+        return bf.client.historic.get_file_list(
+            "Soccer", "Basic Plan", str(x.day), str(x.month), str(x.year), str(y.day), str(y.month), str(y.year),
+            market_types_collection=["MATCH_ODDS"], countries_collection=COUNTRIES, file_type_collection=["M"])
+    for attempt in range(2):
+        try:
+            return ask(a, b)
+        except Exception as e:  # noqa: BLE001
+            last = str(e)[:160]
+            time.sleep(SLEEP * (2 + 3 * attempt))
+    errors["month list: " + last] += 1
+    files, d = [], a
+    while d <= b:
+        try:
+            files += ask(d, d)
+        except Exception as e:  # noqa: BLE001
+            errors["day list: " + str(e)[:160]] += 1
+        d += timedelta(days=1)
+    return files
+
+
+def download(db, bf, start: date, end: date, errors: Counter | None = None) -> int:
     _ensure(db)
+    errors = Counter() if errors is None else errors
     done = {p for (p,) in db.execute("SELECT path FROM bf_mo_files")}
     tmp = tempfile.mkdtemp(prefix="bffb")
     n = 0
@@ -105,22 +131,20 @@ def download(db, bf, start: date, end: date) -> int:
     while m <= end:
         nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
         last = min(end, nxt - timedelta(days=1))
-        try:
-            files = bf.client.historic.get_file_list(
-                "Soccer", "Basic Plan", str(m.day), str(m.month), str(m.year),
-                str(last.day), str(last.month), str(last.year),
-                market_types_collection=["MATCH_ODDS"], countries_collection=COUNTRIES, file_type_collection=["M"])
-        except Exception as e:  # noqa: BLE001
-            log.warning("bffb file list %s: %s", m, str(e)[:200])
-            files = []
+        files = _file_list(bf, m, last, errors)
         todo = [f for f in files if f not in done]
         log.info("bffb %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
         batch, paths = [], []
 
         def fetch(path):
-            # each worker gets its own sub-folder: Betfair names the local file after the market, never clashes,
-            # but keeping them apart makes cleanup simple
-            local = bf.client.historic.download_file(path, store_directory=tmp)
+            for attempt in range(3):
+                try:
+                    local = bf.client.historic.download_file(path, store_directory=tmp)
+                    break
+                except Exception:  # noqa: BLE001
+                    if attempt == 2:
+                        raise
+                    time.sleep(1 + 2 * attempt)
             try:
                 with bz2.open(local, "rt") as fh:
                     return parse(fh)
@@ -134,7 +158,7 @@ def download(db, bf, start: date, end: date) -> int:
                 try:
                     row = fut.result()
                 except Exception as e:  # noqa: BLE001
-                    log.warning("bffb %s: %s", path[-40:], str(e)[:120])
+                    errors["download: " + str(e)[:120]] += 1
                     continue
                 if row:
                     batch.append(row)
