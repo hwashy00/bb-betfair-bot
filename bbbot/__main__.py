@@ -1056,6 +1056,23 @@ def cmd_mine(cfg: Config) -> None:
         note.send(f"⚠️ angle miner failed: {e}")
 
 
+def cmd_valuetest(cfg: Config) -> None:
+    """Our own odds (form model + bookie blend) vs the bookies, on races the model never saw."""
+    from . import valuetest
+    from .history import History
+    from .notify import Notifier
+
+    base = Path(cfg.db_path).resolve().parent
+    note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    try:
+        text = valuetest.run(History(str(base / "history.sqlite")))
+        print(text)
+        note.send(text[:3900])
+    except Exception as e:  # noqa: BLE001
+        log.exception("valuetest")
+        note.send(f"⚠️ value test failed: {e}")
+
+
 def cmd_unders(cfg: Config) -> None:
     """Do unders beat the market? Free football-data.co.uk history, ~20 leagues, 2015/16 on."""
     from . import unders
@@ -1208,7 +1225,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
     ap.add_argument("--quiet", action="store_true", help="dcmodel: don't send to Telegram")
     ap.add_argument("--only", default=None, help="fbedge: sections, e.g. market,luck,promoted,rest,ref")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "mine", "picks"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "mine", "picks", "valuetest"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1217,7 +1234,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "mine": cmd_mine, "picks": cmd_picks}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest}[
         args.command
     ](cfg)
 

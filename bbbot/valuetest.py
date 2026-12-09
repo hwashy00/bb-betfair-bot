@@ -1,0 +1,267 @@
+"""Our own odds vs the bookies - built and judged on races the model has never seen.
+
+1. FORM ODDS: odds from form alone, no prices at all. A conditional logit (every race's chances add up to 100%)
+   on every factor value the miner uses, fitted on 2016 - Feb 2025.
+2. OUR ODDS: the form odds blended with the bookie's first-show price (the Benter approach used by the big
+   racing syndicates: the market knows a lot, the model adds what it misses). Blend fitted on Mar-Dec 2025.
+3. EXAM, Jan 2026 on: are our odds more accurate than the bookie's and than BSP? And the ROI from backing
+   every horse whose first-show bookie price is X% bigger than our price.
+
+Bookie price history only exists for core-angle horses plus a random 1-in-15 sample of other runners, so the
+exam is reported on the random sample (fair) and on everything with prices (more bets, not random).
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+import zlib
+from array import array
+
+import numpy as np
+
+from .miner import Data, _ctx
+
+FIT_END = "2025-03-01"  # form model: races before this
+BLEND_END = "2026-01-01"  # blend: Mar-Dec 2025 · exam: from this date
+MARKET_KEYS = ("price", "BSP")  # factors that use today's price are left out: form odds must not peek
+
+
+def _market(key: str) -> bool:
+    return any(m in key for m in MARKET_KEYS)
+
+
+class RunData(Data):
+    """Miner data plus who / when / SP, so runners can be matched to bookie prices."""
+
+    def __init__(self):
+        super().__init__()
+        self.horse: list[str] = []
+        self.rid: list[str] = []
+        self.day = array("I")
+        self.sp = array("d")
+
+    def add_run(self, tokens, price, won, day, race_id, horse_id, sp):
+        self.add({k: v for k, v in tokens.items() if not _market(k)}, price, won, day, race_id)
+        self.horse.append(horse_id)
+        self.rid.append(race_id)
+        self.day.append(int(day.replace("-", "")))
+        self.sp.append(sp or 0.0)
+
+
+def collect(hist) -> RunData:
+    from .factors import target_rows
+
+    d = RunData()
+    for f, price, won, day, c, rid, r in target_rows(hist, with_row=True, era=("2016-01-01", "2023-12-31"),
+                                                     bsp_from="2024-01-01"):
+        f = dict(f)
+        f.update(_ctx(r, price, c))
+        d.add_run(f, price, won, day, rid, r["horse_id"], r.get("sp"))
+    return d
+
+
+def _design(d: RunData, idx: np.ndarray, keep_cols: np.ndarray, flat, offs):
+    """Rows `idx` (already in race order) -> (row index, column) pairs for the kept tokens."""
+    starts, ends = offs[idx], offs[idx + 1]
+    lens = ends - starts
+    rows = np.repeat(np.arange(len(idx)), lens)
+    cum = np.cumsum(lens)
+    pos = np.arange(int(cum[-1]) if len(cum) else 0) + np.repeat(starts - (cum - lens), lens)
+    toks = flat[pos]
+    col = keep_cols[toks]
+    m = col >= 0
+    return rows[m], col[m]
+
+
+def _scores(rows, cols, n, w):
+    return np.bincount(rows, weights=w[cols], minlength=n)
+
+
+def _softmax_by_race(s, race_start):
+    mx = np.maximum.reduceat(s, race_start)
+    sizes = np.diff(np.append(race_start, len(s)))
+    e = np.exp(s - np.repeat(mx, sizes))
+    tot = np.add.reduceat(e, race_start)
+    return e / np.repeat(tot, sizes)
+
+
+def fit_form(rows, cols, n, T, y, race_start, ridge=40.0, iters=10, chunk=40000):
+    """Conditional logit by Newton steps. Hessian = X'diag(p)X - sum over races of (X_r'p_r)(X_r'p_r)'."""
+    w = np.zeros(T)
+    order = np.argsort(rows, kind="stable")
+    rows, cols = rows[order], cols[order]
+    bounds = list(race_start) + [n]
+    for _ in range(iters):
+        p = _softmax_by_race(_scores(rows, cols, n, w), race_start)
+        g = -ridge * w
+        H = np.eye(T) * ridge
+        # chunks on race boundaries
+        ci = 0
+        while ci < len(race_start):
+            cj = min(len(race_start), ci + max(1, chunk // 10))
+            s, e = bounds[ci], bounds[cj]
+            lo, hi = np.searchsorted(rows, s), np.searchsorted(rows, e)
+            X = np.zeros((e - s, T), dtype=np.float32)
+            X[rows[lo:hi] - s, cols[lo:hi]] = 1.0
+            pc = p[s:e]
+            g += X.T @ (y[s:e] - pc)
+            H += ((X * pc[:, None].astype(np.float32)).T @ X).astype(np.float64)
+            M = np.add.reduceat(X * pc[:, None].astype(np.float32), np.array(bounds[ci:cj]) - s)
+            H -= (M.T @ M).astype(np.float64)
+            ci = cj
+        step = np.linalg.solve(H, g)
+        w += step
+        if np.abs(step).max() < 1e-4:
+            break
+    return w
+
+
+def _logit(p):
+    p = np.clip(p, 1e-4, 0.98)
+    return np.log(p / (1 - p))
+
+
+def _logistic(X, y, iters=30):
+    X = np.column_stack([np.ones(len(y)), X])
+    w = np.zeros(X.shape[1])
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-X @ w))
+        g = X.T @ (y - p)
+        H = (X * (p * (1 - p))[:, None]).T @ X + np.eye(X.shape[1]) * 1e-6
+        step = np.linalg.solve(H, g)
+        w += step
+        if np.abs(step).max() < 1e-8:
+            break
+    return w
+
+
+def _pred(w, X):
+    X = np.column_stack([np.ones(len(X)), X])
+    return 1 / (1 + np.exp(-X @ w))
+
+
+def _ll(p, y):
+    p = np.clip(p, 1e-6, 1 - 1e-6)
+    return float(-(y * np.log(p) + (1 - y) * np.log(1 - p)).mean())
+
+
+def bookie_prices(hist) -> dict:
+    """(race_id, horse_id) -> (first-show best bookie price, group) from the odds history."""
+    from .oddshist import _ensure, first_show
+
+    _ensure(hist.db)
+    out = {}
+    for rid, hid, grp, raw in hist.db.execute("SELECT race_id, horse_id, grp, raw FROM odds_raw"):
+        try:
+            p = first_show(json.loads(zlib.decompress(raw)))[0]
+        except Exception:  # noqa: BLE001
+            continue
+        if p and p > 1:
+            out[(rid, hid)] = (p, grp)
+    return out
+
+
+def run(hist, min_count: int = 200) -> str:
+    t0 = time.time()
+    d = collect(hist)
+    flat, offs, _per, price, won, race = d.arrays()
+    day = np.frombuffer(d.day, dtype=np.uint32)
+    sp = np.frombuffer(d.sp, dtype=np.float64)
+    n_all = len(price)
+    fit_end, blend_end = int(FIT_END.replace("-", "")), int(BLEND_END.replace("-", ""))
+    # every runner in race order (races are kept whole: all of a race's runners share a day)
+    order = np.lexsort((np.arange(n_all), race))
+    race_o = race[order]
+    starts = np.flatnonzero(np.r_[True, race_o[1:] != race_o[:-1]])
+    # races with exactly one winner among the runners we have
+    wins_per = np.add.reduceat(won[order], starts)
+    good_race = wins_per == 1
+    # tokens: frequent enough in the training window, never price-based
+    train_mask_run = day < fit_end
+    run_of = np.repeat(np.arange(n_all), np.diff(offs))
+    cnt = np.bincount(flat[train_mask_run[run_of]], minlength=len(d.names))
+    keep = np.where(cnt >= min_count)[0]
+    keep = np.array([i for i in keep if not d.names[i].startswith("price =")], dtype=int)
+    keep_cols = np.full(len(d.names), -1)
+    keep_cols[keep] = np.arange(len(keep))
+    T = len(keep)
+
+    def subset(mask_race):
+        """Runner indices (race order) of the races selected, plus their race starts."""
+        sel_r = np.where(mask_race)[0]
+        sizes = np.diff(np.append(starts, n_all))
+        idx = np.concatenate([order[starts[r]:starts[r] + sizes[r]] for r in sel_r]) if len(sel_r) else np.array([], int)
+        rs = np.cumsum(np.r_[0, sizes[sel_r][:-1]]) if len(sel_r) else np.array([], int)
+        return idx, rs
+    race_day = day[order[starts]]
+    tr_idx, tr_rs = subset(good_race & (race_day < fit_end))
+    rows, cols = _design(d, tr_idx, keep_cols, flat, offs)
+    w = fit_form(rows, cols, len(tr_idx), T, won[tr_idx], tr_rs)
+    t_fit = time.time()
+    # form odds for every later race (all runners, so each race sums to 100%)
+    te_idx, te_rs = subset(race_day >= fit_end)
+    r2, c2 = _design(d, te_idx, keep_cols, flat, offs)
+    p_form = np.zeros(n_all)
+    if len(te_idx):
+        p_form[te_idx] = _softmax_by_race(_scores(r2, c2, len(te_idx), w), te_rs)
+    # match to bookie first-show prices
+    bk = bookie_prices(hist)
+    rows_m = []
+    for i in te_idx:
+        hit = bk.get((d.rid[i], d.horse[i]))
+        if hit and price[i] > 1:
+            rows_m.append((i, hit[0], hit[1] == "sample"))
+    if not rows_m:
+        return f"Form model fitted ({T} factors) but no bookie price history to test against - run oddsdl."
+    ii = np.array([r[0] for r in rows_m])
+    fs = np.array([r[1] for r in rows_m])
+    samp = np.array([r[2] for r in rows_m])
+    y = won[ii]
+    blend = day[ii] < blend_end
+    exam = ~blend
+    Xm = _logit(1 / fs)[:, None]
+    Xb = np.column_stack([_logit(1 / fs), _logit(p_form[ii])])
+    out = [f"OUR ODDS vs THE BOOKIES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
+           f"Blend fitted on {int(blend.sum()):,} priced runs (Mar-Dec 2025) · exam on {int(exam.sum()):,} runs from "
+           f"{BLEND_END[:7]} the models never saw ({int((exam & samp).sum()):,} in the random sample)", ""]
+    if blend.sum() < 200 or exam.sum() < 200:
+        out.append("Not enough priced runs yet for a fair exam.")
+        return "\n".join(out)
+    wm = _logistic(Xm[blend], y[blend])
+    wb = _logistic(Xb[blend], y[blend])
+    pm, pb = _pred(wm, Xm), _pred(wb, Xb)
+    pbsp = np.clip(1 / price[ii], 1e-4, 0.98)
+    out.append("ACCURACY on the exam (log-loss, lower = better; the gap to BSP is what matters)")
+    for lab, mask in (("random sample", exam & samp), ("all priced", exam)):
+        if mask.sum() < 100:
+            continue
+        b = _ll(pbsp[mask], y[mask])
+        res = [("BSP (sharpest)", b), ("bookie first show", _ll(pm[mask], y[mask])),
+               ("form odds only", _ll(np.clip(p_form[ii][mask], 1e-4, .98), y[mask])), ("OUR ODDS (blend)", _ll(pb[mask], y[mask]))]
+        out.append(f"  {lab} (n{int(mask.sum())}): " + " · ".join(f"{k} {v:.4f}" for k, v in res))
+    beat = _ll(pb[exam], y[exam]) < _ll(pm[exam], y[exam])
+    out.append(f"  → our odds are {'MORE' if beat else 'NOT more'} accurate than the bookie's first show"
+               f" · blend weight on form odds {wb[2]:.2f} (0 = adds nothing)")
+    out += ["", "VALUE BETS on the exam: back when the first-show bookie price is X% bigger than our price",
+            "(ROI per £1 at that price, prices >50 ignored; BOG = paid the bigger of that price and SP)"]
+    for lab, p_ours in (("OUR ODDS (blend)", pb), ("form odds only", p_form[ii])):
+        out.append(lab)
+        for gap in (0.0, 0.05, 0.10, 0.20, 0.30):
+            for slab, mask in (("random", exam & samp), ("all", exam)):
+                pick = mask & (p_ours * fs >= 1 + gap) & (fs <= 50)
+                k = int(pick.sum())
+                if k < 20:
+                    continue
+                ret = np.where(y[pick] > 0, fs[pick] - 1, -1.0)
+                bog = np.where(y[pick] > 0, np.maximum(fs[pick], sp[ii][pick]) - 1, -1.0)
+                exp_w = float((1 / price[ii][pick]).sum())
+                out.append(f"  gap ≥{gap:.0%} {slab:6} n{k:<5} won {int(y[pick].sum()):<4} ROI {ret.mean():+.1%}"
+                           f" · BOG {bog.mean():+.1%} · A/E vs BSP {y[pick].sum() / max(exp_w, 1e-9):.2f}")
+    out.append("")
+    out.append("Biggest factor weights in the form odds (×odds of winning):")
+    top = np.argsort(-np.abs(w))[:12]
+    for j in top:
+        out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
+    out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
+    return "\n".join(out)
