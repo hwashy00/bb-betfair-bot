@@ -27,6 +27,10 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   side, 1X2, O/U 1.5/2.5/3.5, BTTS (stored in table dc_pred). Backtest vs Pinnacle close/open by league,
   market, season (1X2 2012+, O/U 2.5 2019+; no odds for O/U 1.5/3.5/BTTS -> calibration only).
   Summary to Telegram, full report on stdout. Pinnacle missing in fbdl data from mid-2025/26.
+- `ownmodel` = own model: weekly walk-forward goals + shots-on-target + shots ratings, blended by a Poisson
+  regression fitted on earlier seasons only; `own+op` also uses the Pinnacle opener. Tests log loss vs
+  Pinnacle open/close, bets at the open (CLV, ★clv) and close. Summary to Telegram. dcmodel results (9 Dec):
+  goals-only DC worse than Pinnacle in every league; value bets lose 6-9%.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

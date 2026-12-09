@@ -41,7 +41,7 @@ _K = np.arange(MAXG + 1)
 
 # ------------------------------------------------------------------ model
 
-def fit(h, a, hg, ag, w, nt, init=None, iters=60):
+def fit(h, a, hg, ag, w, nt, init=None, iters=60, with_rho=True):
     """Weighted Dixon-Coles fit. h/a team indices, hg/ag goals, w weights. Returns (att, dfn, home, rho)."""
     att, dfn, home = (np.ones(nt), np.ones(nt), 1.3) if init is None else (init[0].copy(), init[1].copy(), init[2])
     g = (np.sum(w * hg) + np.sum(w * ag)) / (2 * np.sum(w))  # avg goals per team per game
@@ -60,6 +60,8 @@ def fit(h, a, hg, ag, w, nt, init=None, iters=60):
         att, dfn, home = new_att, new_dfn, new_home
         if done:
             break
+    if not with_rho:  # e.g. ratings on shots - no low-score correction
+        return att, dfn, float(home), 0.0
     # rho: maximise the weighted tau log-likelihood on low scores, lambdas fixed
     lam, mu = home * att[h] * dfn[a], att[a] * dfn[h]
     low = (hg <= 1) & (ag <= 1)
@@ -156,17 +158,18 @@ predict_league.ratings = {}
 # ------------------------------------------------------------------ backtest bookkeeping
 
 class Bets:
-    __slots__ = ("n", "pl", "pl2", "clv", "n1", "pl1", "n2", "pl2_")
+    __slots__ = ("n", "pl", "pl2", "clv", "cv2", "n1", "pl1", "n2", "pl2_")
 
     def __init__(self):
         self.n = self.n1 = self.n2 = 0
-        self.pl = self.pl2 = self.clv = self.pl1 = self.pl2_ = 0.0
+        self.pl = self.pl2 = self.clv = self.cv2 = self.pl1 = self.pl2_ = 0.0
 
     def add(self, pl, clv, late):
         self.n += 1
         self.pl += pl
         self.pl2 += pl * pl
         self.clv += clv
+        self.cv2 += clv * clv
         if late:
             self.n2 += 1
             self.pl2_ += pl
@@ -189,7 +192,13 @@ class Bets:
         p1 = f"{self.pl1 / self.n1:+.0%}" if self.n1 >= 30 else "-"
         p2 = f"{self.pl2_ / self.n2:+.0%}" if self.n2 >= 30 else "-"
         star = " ★" if self.n >= 100 and self.roi() > 2.5 * self.se() else ""
-        c = f" CLV {self.clv / self.n:+.1%}" if clv else ""
+        c = ""
+        if clv:
+            m = self.clv / self.n
+            cse = math.sqrt(max(self.cv2 / self.n - m * m, 0) / self.n)
+            c = f" CLV {m:+.1%}±{cse:.1%}"
+            if self.n >= 100 and m > 2.5 * cse and "★" not in star:
+                star = " ★clv"
         return f"n{self.n} ROI {self.roi():+.1%}±{self.se():.1%} [{p1}|{p2}]{c}{star}"
 
 
@@ -287,6 +296,7 @@ def _total(d, mk, e, divs=None):
             t.pl += b.pl
             t.pl2 += b.pl2
             t.clv += b.clv
+            t.cv2 += b.cv2
             t.n1 += b.n1
             t.pl1 += b.pl1
             t.n2 += b.n2
