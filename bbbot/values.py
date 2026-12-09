@@ -165,15 +165,24 @@ def report(hist) -> str:
     res = {}
     for _d, rc in hist.races():
         for rn in rc.get("runners") or []:
-            res[(rc.get("race_id"), rn.get("horse_id"))] = (_f(rn.get("bsp")), str(rn.get("position") or "").strip() == "1")
+            res[(rc.get("race_id"), rn.get("horse_id"))] = (_f(rn.get("bsp")), str(rn.get("position") or "").strip() == "1",
+                                                            _f(rn.get("sp_dec")))
     settled = []
     for _day, rid, hid, price in rows:
-        bsp, won = res.get((rid, hid), (None, False))
+        bsp, won, sp = res.get((rid, hid), (None, False, None))
         if bsp:
-            settled.append({"bsp": bsp, "won": won, "px": price})
+            settled.append({"bsp": bsp, "won": won, "px": price, "sp": sp})
     if not settled:
         return f"💷 Value list: {len(rows)} logged, none settled yet"
     s = stats(settled)
     roi_px = sum((r["px"] - 1) if r["won"] else -1 for r in settled) / len(settled)
+    with_sp = [r for r in settled if r["sp"]]
+    moved = ""
+    if with_sp:
+        short = sum(r["sp"] < r["px"] for r in with_sp) / len(with_sp)
+        drift = sum(r["sp"] > r["px"] for r in with_sp) / len(with_sp)
+        bog = sum((max(r["px"], r["sp"]) - 1) if r["won"] else -1 for r in with_sp) / len(with_sp)
+        moved = (f"\n   prices by the off: {short:.0%} shortened (we beat SP) · {drift:.0%} drifted · "
+                 f"ROI with BOG {bog:+.1%}")
     return (f"💷 Value list so far: {s['n']} settled · {s['w']} won · ROI at the price logged {roi_px:+.1%} · "
-            f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}")
+            f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}" + moved)
