@@ -41,13 +41,19 @@ class RunData(Data):
         self.rid: list[str] = []
         self.day = array("I")
         self.sp = array("d")
+        self.pos = array("H")
+        self.field = array("H")
+        self.hcap = array("b")
 
-    def add_run(self, tokens, price, won, day, race_id, horse_id, sp):
+    def add_run(self, tokens, price, won, day, race_id, horse_id, sp, pos=None, field=0, hcap=0):
         self.add({k: v for k, v in tokens.items() if not _market(k)}, price, won, day, race_id)
         self.horse.append(horse_id)
         self.rid.append(race_id)
         self.day.append(int(day.replace("-", "")))
         self.sp.append(sp or 0.0)
+        self.pos.append(int(pos) if pos else (1 if won else 99))
+        self.field.append(int(field or 0))
+        self.hcap.append(1 if hcap else 0)
 
 
 def collect(hist) -> RunData:
@@ -58,7 +64,7 @@ def collect(hist) -> RunData:
                                                      bsp_from="2024-01-01"):
         f = dict(f)
         f.update(_ctx(r, price, c))
-        d.add_run(f, price, won, day, rid, r["horse_id"], r.get("sp"))
+        d.add_run(f, price, won, day, rid, r["horse_id"], r.get("sp"), r.get("pos"), r.get("field"), r.get("hcap"))
     return d
 
 
@@ -116,6 +122,14 @@ def fit_form(rows, cols, n, T, y, race_start, ridge=40.0, iters=10, chunk=40000)
         if np.abs(step).max() < 1e-4:
             break
     return w
+
+
+def ew_terms(field, hcap):
+    """Standard UK each-way terms -> (places paid, fraction of the odds). ≤4 runners: win only."""
+    field, hcap = np.asarray(field), np.asarray(hcap)
+    places = np.where(field <= 4, 1, np.where(field <= 7, 2, np.where(hcap.astype(bool) & (field >= 16), 4, 3)))
+    frac = np.where(field <= 4, 1.0, np.where((field <= 7) | (hcap.astype(bool) & (field >= 12)), 0.25, 0.2))
+    return places, frac
 
 
 def _logit(p):
@@ -303,6 +317,33 @@ def run(hist, min_count: int = 200, when: str = "first") -> str:
         pick = exam & samp & (pb * fs >= 1.10) & (fs > lo) & (fs <= hi)
         if pick.sum() >= 10:
             out.append(f"  {lo}-{hi:<3} " + line(pick, exam & samp))
+    out += ["", "EACH-WAY on the exam (standard terms: 5-7 runners 2 places ¼ · 8+ 3 places ⅕ · handicaps 12-15 "
+            "3 places ¼, 16+ 4 places ¼; ≤4 runners win only). ROI on the whole EW stake, BOG on both parts:"]
+    pos_ii = np.frombuffer(d.pos, dtype=np.uint16)[ii].astype(int)
+    fld_ii = np.frombuffer(d.field, dtype=np.uint16)[ii].astype(int)
+    hc_ii = np.frombuffer(d.hcap, dtype=np.int8)[ii].astype(int)
+    places, frac = ew_terms(fld_ii, hc_ii)
+
+    def ew_line(pick):
+        px = np.maximum(fs[pick], np.where(sp_ii[pick] > 1, sp_ii[pick], 0))
+        win = np.where(y[pick] > 0, px - 1, -1.0)
+        plc = np.where(pos_ii[pick] <= places[pick], (px - 1) * frac[pick], -1.0)
+        placed = (pos_ii[pick] <= places[pick]).mean()
+        return (f"n{int(pick.sum()):<5} placed {placed:.0%} · EW ROI {(win + plc).mean() / 2:+.1%}"
+                f" (win part {win.mean():+.1%}, place part {plc.mean():+.1%})")
+    for slab, mask in (("random", exam & samp), ("all", exam)):
+        out.append(f"  every runner {slab:6} " + ew_line(mask & (fs <= 50)))
+    for gap in (0.0, 0.10, 0.20):
+        for slab, mask in (("random", exam & samp), ("all", exam)):
+            pick = mask & (pb * fs >= 1 + gap) & (fs <= 50)
+            if pick.sum() >= 20:
+                out.append(f"  ours gap ≥{gap:.0%} {slab:6} " + ew_line(pick))
+    out.append("  ours gap ≥10% (all) by each-way terms:")
+    for lab, m in (("2 places (5-7 ran)", places == 2), ("3 places, 8-11 ran", (places == 3) & (fld_ii <= 11)),
+                   ("3 places, hcap 12-15", (places == 3) & (fld_ii >= 12)), ("4 places, hcap 16+", places == 4)):
+        pick = exam & m & (pb * fs >= 1.10) & (fs <= 50)
+        if pick.sum() >= 10:
+            out.append(f"    {lab:20} " + ew_line(pick))
     out.append("")
     out.append("Biggest factor weights in the form odds (×odds of winning):")
     top = np.argsort(-np.abs(w))[:12]

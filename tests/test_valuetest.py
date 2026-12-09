@@ -52,6 +52,7 @@ def test_run_end_to_end(monkeypatch):
     txt = vt.run(None, min_count=50)
     assert "OUR ODDS vs THE BOOKIES" in txt and "MORE accurate" in txt
     assert "good = 1" in txt and "gap ≥10%" in txt
+    assert "EACH-WAY" in txt and "EW ROI" in txt
 
 
 def test_fit_live_saves_model(monkeypatch, tmp_path):
@@ -111,3 +112,9 @@ def test_live_value_list(monkeypatch, tmp_path):
     picks = values.todays(h, api, model, "2026-12-09")
     txt = values.text(picks, "today", model)
     assert "✓ won LTO = yes" in txt and "race: field" not in txt
+
+
+def test_each_way_terms():
+    places, frac = vt.ew_terms([4, 6, 9, 13, 13, 17, 17], [0, 0, 0, 1, 0, 1, 0])
+    assert places.tolist() == [1, 2, 3, 3, 3, 4, 3]
+    assert frac.tolist() == [1.0, 0.25, 0.2, 0.25, 0.2, 0.25, 0.2]
