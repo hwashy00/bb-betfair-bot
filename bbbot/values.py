@@ -161,6 +161,16 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
                      f" (+{p['edge']:.0%}) → {p.get('how', 'WIN')}")
         for mark, tok, x in p.get("why") or []:
             lines.append(f"    {mark} {tok} (×{x:.2f})")
+    if bet:
+        lines.append("\n🧾 BETTING SLIP by bookie (min price = still 10%+ over ours; below it, skip):")
+        by_bk: dict = {}
+        for p in bet:
+            by_bk.setdefault(p["bookie"] or "?", []).append(p)
+        for bk, ps in sorted(by_bk.items(), key=lambda kv: -len(kv[1])):
+            lines.append(f"{bk} ({len(ps)})")
+            for p in sorted(ps, key=lambda q: q["race"]):
+                how = "WIN" if p.get("how", "").startswith("WIN") else "EW"
+                lines.append(f"  {p['race']} {p['horse']} {p['price']:.2f} (min {1.10 / p['ours']:.2f}) {how}")
     if watch:
         lines.append(f"\n👀 Non-handicaps – WATCH ONLY, the model lost money there in testing ({len(watch)}): "
                      + " · ".join(f"{p['race']} {p['horse']} {p['price']:.2f}" for p in watch))

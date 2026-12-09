@@ -106,6 +106,8 @@ def test_live_value_list(monkeypatch, tmp_path):
     values.log(h, picks, "2026-12-09")
     assert "1 logged, none settled" in values.report(h)
     assert "H0" in values.text(picks, "today", model)
+    slip = values.text(picks, "today", model)
+    assert "BETTING SLIP" in slip and "Bet365 (1)" in slip and "Hexham 1:31 H0 8.00 (min" in slip
     # reasons: a factor only this horse has shows up, shared ones don't
     model["tokens"].append("won LTO = yes")
     model["w"].append(0.5)
