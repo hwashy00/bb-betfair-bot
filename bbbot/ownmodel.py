@@ -112,7 +112,8 @@ def poisson_glm(X, y, iters=25):
 
 
 KEEP = ("season", "fthg", "ftag", "ph", "pd", "pa", "pch", "pcd", "pca", "pu", "po", "pcu", "pco")
-MIN_TRAIN = 3000  # rows needed before the blend is fitted
+MIN_TRAIN = 3000
+MIN_BLEND = 2000  # matches needed before the Benter blend is fitted  # rows needed before the blend is fitted
 NAMES = ["const", "home", "goals rating", "SOT rating", "shots rating", "open price"]
 
 
@@ -149,56 +150,110 @@ def run(path: str) -> dict[str, str]:
             lam[ver][te] = np.exp(Xh @ beta)
             mu[ver][te] = np.exp(Xa @ beta)
 
-    # evaluate all three versions on exactly the same matches (where own+op exists)
-    evalm = ~np.isnan(lam["own+op"])
+    # model probabilities for every version, on the matches where own+op exists
+    evalm = np.flatnonzero(~np.isnan(lam["own+op"]))
+    n = len(evalm)
     vers = ("goals-only", "own", "own+op")
-    ll = defaultdict(lambda: [0, 0.0, 0.0, 0.0])  # (ver, div, mkt) -> [n, model, pin close, pin open]
-    close = {v: defaultdict(dc.Bets) for v in vers}
-    opened = {v: defaultdict(dc.Bets) for v in vers}
+    PM = {v: np.zeros((n, 5)) for v in vers}         # home, draw, away, under2.5, over2.5
+    FO = np.full((n, 5), np.nan)                      # de-margined Pinnacle OPEN, same order
+    Y1 = np.zeros(n, dtype=int)                       # 0 home 1 draw 2 away
+    Y2 = np.zeros(n, dtype=int)                       # 0 under 1 over
     cal = defaultdict(lambda: [0, 0.0, 0])
-    n_eval = 0
-    for k in np.flatnonzero(evalm):
+    for i, k in enumerate(evalm):
         div, r = meta[k]
         hg, ag = r["fthg"], r["ftag"]
-        late = r["season"] >= "1920"
-        rho = F[k, 6]
-        px = dc._prices(r)
-        fair_open = {}
+        Y1[i] = 0 if hg > ag else 1 if hg == ag else 2
+        Y2[i] = int(hg + ag >= 3)
         if r["ph"] and r["pd"] and r["pa"]:
-            fo = power([r["ph"], r["pd"], r["pa"]])
-            fair_open.update(home=fo[0], draw=fo[1], away=fo[2])
+            FO[i, :3] = power([r["ph"], r["pd"], r["pa"]])
         if r["pu"] and r["po"]:
-            fo = power([r["pu"], r["po"]])
-            fair_open.update({"under2.5": fo[0], "over2.5": fo[1]})
-        n_eval += 1
+            FO[i, 3:] = power([r["pu"], r["po"]])
         for v in vers:
             lm, mm = (F[k, 0], F[k, 1]) if v == "goals-only" else (lam[v][k], mu[v][k])
-            p = dc.markets(lm, mm, rho)
-            model = {"home": p["home"], "draw": p["draw"], "away": p["away"],
-                     "under2.5": 1 - p["over2.5"], "over2.5": p["over2.5"]}
-            if v == "own+op":
+            p = dc.markets(lm, mm, F[k, 6])
+            PM[v][i] = (p["home"], p["draw"], p["away"], 1 - p["over2.5"], p["over2.5"])
+            if v == "own":
                 for mk, prob, hit in (("over1.5", p["over1.5"], hg + ag >= 2), ("over2.5", p["over2.5"], hg + ag >= 3),
                                       ("over3.5", p["over3.5"], hg + ag >= 4), ("btts", p["btts"], hg > 0 and ag > 0)):
                     c = cal[(mk, min(int(prob * 10), 9))]
                     c[0] += 1
                     c[1] += prob
                     c[2] += hit
-            for mkt, res in (("1x2", "home" if hg > ag else "draw" if hg == ag else "away"),
-                             ("ou25", "under2.5" if hg + ag <= 2 else "over2.5")):
-                if res in px and res in fair_open:
+
+    # Benter blend: p ∝ p_open^a · p_own^b, fitted on earlier seasons only. b > 0 = our model adds to the opener.
+    PB = np.full((n, 5), np.nan)
+    blendw = {}
+    sea = seasons[evalm]
+    for cols, Y, tag in ((slice(0, 3), Y1, "1x2"), (slice(3, 5), Y2, "ou25")):
+        ok = ~np.isnan(FO[:, cols]).any(axis=1)
+        X = np.stack([np.log(np.clip(FO[:, cols], 1e-9, 1)), np.log(np.clip(PM["own"][:, cols], 1e-9, 1))], axis=2)
+        for sn in sorted(set(sea)):
+            tr, te = ok & (sea < sn), ok & (sea == sn)
+            if tr.sum() < MIN_BLEND or not te.any():
+                continue
+            theta, se = clogit(X[tr], Y[tr])
+            blendw[(tag, sn)] = (theta, se, int(tr.sum()))
+            sc = X[te] @ theta
+            sc -= sc.max(axis=1, keepdims=True)
+            e = np.exp(sc)
+            PB[te, cols] = e / e.sum(axis=1, keepdims=True)
+    PM["blend"] = PB
+    vers = vers + ("blend",)
+
+    # evaluate
+    ll = defaultdict(lambda: [0, 0.0, 0.0, 0.0])  # (ver, div, mkt) -> [n, model, pin close, pin open]
+    close = {v: defaultdict(dc.Bets) for v in vers}
+    opened = {v: defaultdict(dc.Bets) for v in vers}
+    MK = ("home", "draw", "away", "under2.5", "over2.5")
+    for i, k in enumerate(evalm):
+        div, r = meta[k]
+        hg, ag = r["fthg"], r["ftag"]
+        late = r["season"] >= "1920"
+        px = dc._prices(r)
+        for v in vers:
+            pm = PM[v][i]
+            model = {mk: pm[j] for j, mk in enumerate(MK) if not np.isnan(pm[j])}
+            for mkt, j in (("1x2", Y1[i]), ("ou25", 3 + Y2[i])):
+                res = MK[j]
+                if res in px and res in model and not np.isnan(FO[i, j]):
                     x = ll[(v, div, mkt)]
                     x[0] += 1
                     x[1] -= math.log(max(model[res], 1e-9))
                     x[2] -= math.log(px[res][2])
-                    x[3] -= math.log(fair_open[res])
+                    x[3] -= math.log(FO[i, j])
             for mk, (po, pc, fair) in px.items():
+                if mk not in model:
+                    continue
                 won = dc._won(mk, hg, ag)
                 for e in dc.EDGES:
                     if pc and model[mk] * pc >= 1 + e:
                         close[v][(div, mk, e)].add(pc - 1 if won else -1.0, 0.0, late)
                     if po and model[mk] * po >= 1 + e:
                         opened[v][(div, mk, e)].add(po - 1 if won else -1.0, po * fair - 1, late)
-    return _report(n_eval, sorted(set(seasons[evalm])), ll, close, opened, cal, coefs)
+    return _report(n, sorted(set(sea)), ll, close, opened, cal, coefs, blendw)
+
+
+def clogit(X, y, iters=30):
+    """Conditional logit (Benter): X n x J x K, y chosen index. Returns (theta, standard errors)."""
+    K = X.shape[2]
+    theta = np.zeros(K)
+    theta[0] = 1.0
+    idx = np.arange(len(y))
+    H = -np.eye(K)
+    for _ in range(iters):
+        sc = X @ theta
+        sc -= sc.max(axis=1, keepdims=True)
+        p = np.exp(sc)
+        p /= p.sum(axis=1, keepdims=True)
+        xbar = np.einsum("nj,njk->nk", p, X)
+        grad = (X[idx, y] - xbar).sum(axis=0)
+        H = -(np.einsum("nj,njk,njl->kl", p, X, X) - xbar.T @ xbar)
+        step = np.linalg.solve(H - 1e-9 * np.eye(K), grad)
+        theta = theta - step
+        if np.max(np.abs(step)) < 1e-9:
+            break
+    se = np.sqrt(np.clip(np.diag(np.linalg.inv(-H + 1e-12 * np.eye(K))), 0, None))
+    return theta, se
 
 
 def _ll(ll, ver, mkt, divs=None):
@@ -209,44 +264,48 @@ def _ll(ll, ver, mkt, divs=None):
     return (m - c) / n if n else float("nan"), (m - o) / n if n else float("nan"), int(n)
 
 
-def _report(n_eval, seasons, ll, close, opened, cal, coefs) -> dict[str, str]:
+def _report(n_eval, seasons, ll, close, opened, cal, coefs, blendw) -> dict[str, str]:
     first, last = seasons[0], seasons[-1]
     s = [f"⚽ OWN MODEL · {n_eval} matches, 20{first[:2]}/{first[2:]}-20{last[:2]}/{last[2:]}, all out of sample",
-         "goals-only = last night's Dixon-Coles · own = goals+SOT+shots ratings · own+op = own + Pinnacle opener",
+         "goals-only = Dixon-Coles · own = goals+SOT+shots · own+op = own + opener as 1 input · "
+         "blend = Pinnacle opener tilted towards own (Benter)",
+         "", "BLEND WEIGHTS  p ∝ p_open^a × p_own^b  (fitted on earlier seasons; b>0 = our model adds to the opener)",
+         *_weights(blendw),
          "", "LOG LOSS gap, all leagues (model minus Pinnacle; below 0 = model better):",
          "              1X2 vs close / vs open   ·  OU2.5 vs close / vs open"]
-    for v in ("goals-only", "own", "own+op"):
+    for v in ("goals-only", "own", "own+op", "blend"):
         a, b = _ll(ll, v, "1x2"), _ll(ll, v, "ou25")
         s.append(f" {v:11} {a[0]:+.4f} / {a[1]:+.4f}  ·  {b[0]:+.4f} / {b[1]:+.4f}")
-    s += ["", "OU2.5 gap vs the OPEN by league, own+op (below 0 = we beat the opener):"]
+    s += ["", "Gap vs the OPEN by league, blend (below 0 = we beat the opener):"]
     rows = []
     for div in LEAGUES:
-        g = _ll(ll, "own+op", "ou25", {div})
-        g1 = _ll(ll, "own+op", "1x2", {div})
+        g = _ll(ll, "blend", "ou25", {div})
+        g1 = _ll(ll, "blend", "1x2", {div})
         if g[2]:
             rows.append((g[1], f" {LEAGUES[div]:15} OU {g[1]:+.4f} · 1X2 {g1[1]:+.4f} (n{g[2]})"))
     s += [t for _, t in sorted(rows)]
 
-    s += ["", "BET AT THE OPEN, own+op, value ≥5% (CLV vs de-margined close, ★clv = CLV > 2.5 SE):"]
+    s += ["", "BET AT THE OPEN, blend (CLV vs de-margined close, ★clv = CLV > 2.5 SE):"]
     for mk in dc.MARKETS:
-        s.append(f" {mk:9} {dc._total(opened['own+op'], mk, 0.05).text(clv=True)}")
+        for e in (0.02, 0.05):
+            s.append(f" {mk:9}{e:>3.0%}+ {dc._total(opened['blend'], mk, e).text(clv=True)}")
     s += ["", "BET AT THE OPEN, own (no prices used), value ≥5%:"]
     for mk in dc.MARKETS:
         s.append(f" {mk:9} {dc._total(opened['own'], mk, 0.05).text(clv=True)}")
 
-    s += ["", "BEST AT THE OPEN by CLV (own+op, league × market, 5%, n≥100):"]
-    cells = [(b.clv / b.n, dv, mk, b) for (dv, mk, e), b in opened["own+op"].items() if e == 0.05 and b.n >= 100]
+    s += ["", "BEST AT THE OPEN by CLV (blend, league × market, 2%+, n≥100):"]
+    cells = [(b.clv / b.n, dv, mk, b) for (dv, mk, e), b in opened["blend"].items() if e == 0.02 and b.n >= 100]
     for c, dv, mk, b in sorted(cells, key=lambda x: -x[0])[:12]:
         s.append(f" {LEAGUES[dv]:15} {mk:8} {b.text(clv=True)}")
-    s += ["", "UNDER 2.5 at the open by league (own+op, 5%):"]
+    s += ["", "UNDER 2.5 at the open by league (blend, 2%+):"]
     for div in LEAGUES:
-        b = opened["own+op"].get((div, "under2.5", 0.05))
+        b = opened["blend"].get((div, "under2.5", 0.02))
         if b and b.n:
             s.append(f" {LEAGUES[div]:15} {b.text(clv=True)}")
 
-    s += ["", "BET AT THE CLOSE, own+op, value ≥5%:"]
+    s += ["", "BET AT THE CLOSE, blend, value ≥2%:"]
     for mk in dc.MARKETS:
-        s.append(f" {mk:9} {dc._total(close['own+op'], mk, 0.05).text()}")
+        s.append(f" {mk:9} {dc._total(close['blend'], mk, 0.02).text()}")
 
     last_own = max((k for k in coefs if k[0] == "own"), default=None, key=lambda k: k[1])
     last_op = max((k for k in coefs if k[0] == "own+op"), default=None, key=lambda k: k[1])
@@ -257,7 +316,7 @@ def _report(n_eval, seasons, ll, close, opened, cal, coefs) -> dict[str, str]:
     summary = "\n".join(s) + "\n\nFull tables + calibration in /tmp/ownmodel.log"
 
     f = list(s)
-    for v in ("own+op", "own", "goals-only"):
+    for v in ("blend", "own+op", "own", "goals-only"):
         f += ["", f"FULL: {v} bets at the OPEN by league × market (5% | 10%)"]
         for div in LEAGUES:
             if any(k[0] == div for k in opened[v]):
@@ -274,16 +333,35 @@ def _report(n_eval, seasons, ll, close, opened, cal, coefs) -> dict[str, str]:
     f += ["", "LOG LOSS by league (model minus Pinnacle close / open), 1X2 and OU2.5:"]
     for div in LEAGUES:
         parts = []
-        for v in ("goals-only", "own", "own+op"):
+        for v in ("goals-only", "own", "own+op", "blend"):
             a, b = _ll(ll, v, "1x2", {div}), _ll(ll, v, "ou25", {div})
             parts.append(f"{v} {a[0]:+.3f}/{a[1]:+.3f} {b[0]:+.3f}/{b[1]:+.3f}")
         f.append(f" {LEAGUES[div]:15} " + " | ".join(parts))
-    f += ["", "CALIBRATION own+op (predicted → actual; no odds for O/U 1.5, 3.5, BTTS):"]
+    f += ["", "CALIBRATION own (predicted → actual; no odds for O/U 1.5, 3.5, BTTS):"]
     for mk in ("over1.5", "over2.5", "over3.5", "btts"):
         parts = [f"{c[1] / c[0]:.0%}→{c[2] / c[0]:.0%}" for b in range(10)
                  if (c := cal.get((mk, b))) and c[0] >= 200]
         f.append(f" {mk:8} " + " ".join(parts))
+    f += ["", "BLEND WEIGHTS by season (a = opener, b = own model, ± SE, n = training matches):"]
+    for (tag, sn), (th, se, nt) in sorted(blendw.items()):
+        f.append(f" {tag:4} 20{sn[:2]}/{sn[2:]} a {th[0]:.2f}±{se[0]:.2f} b {th[1]:+.3f}±{se[1]:.3f} n{nt}")
     f += ["", "WEIGHTS by season:"]
     for (v, sea), b in sorted(coefs.items()):
         f.append(f" {v:7} 20{sea[:2]}/{sea[2:]} " + " ".join(f"{x:+.2f}" for x in b))
     return {"summary": summary, "full": "\n".join(f)}
+
+
+def _weights(blendw) -> list[str]:
+    out = []
+    for tag, name in (("1x2", "1X2"), ("ou25", "OU2.5")):
+        ks = sorted(k for k in blendw if k[0] == tag)
+        if not ks:
+            out.append(f" {name}: not enough matches")
+            continue
+        th, se, nt = blendw[ks[-1]]
+        bs = [blendw[k][0][1] for k in ks]
+        pos = sum(b > 0 for b in bs)
+        verdict = ("ADDS INFO" if th[1] > 2.5 * se[1] else "no real info" if th[1] < 1.5 * se[1] else "weak sign")
+        out.append(f" {name:5} latest a {th[0]:.2f} b {th[1]:+.3f}±{se[1]:.3f} (n{nt}) → {verdict}; "
+                   f"b>0 in {pos}/{len(bs)} seasons")
+    return out

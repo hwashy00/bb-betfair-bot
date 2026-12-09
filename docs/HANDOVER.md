@@ -30,7 +30,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - `ownmodel` = own model: weekly walk-forward goals + shots-on-target + shots ratings, blended by a Poisson
   regression fitted on earlier seasons only; `own+op` also uses the Pinnacle opener. Tests log loss vs
   Pinnacle open/close, bets at the open (CLV, ★clv) and close. Summary to Telegram. dcmodel results (9 Dec):
-  goals-only DC worse than Pinnacle in every league; value bets lose 6-9%.
+  goals-only DC worse than Pinnacle in every league; value bets lose 6-9%. ownmodel (9 Dec): SOT ratings
+  help (OU gap vs open +0.012 -> +0.008) but still worse than the opener everywhere, no CLV anywhere.
+  Then added `blend` = Benter p ∝ p_open^a · p_own^b by season: b>0 (±SE) = our model adds to Pinnacle.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

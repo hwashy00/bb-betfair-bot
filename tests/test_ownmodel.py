@@ -52,6 +52,7 @@ def _gap(text, ver):
 
 def test_own_model_finds_a_noisy_opener(tmp_path, monkeypatch):
     monkeypatch.setattr(om, "MIN_TRAIN", 500)
+    monkeypatch.setattr(om, "MIN_BLEND", 500)
     path = str(tmp_path / "f.sqlite")
     _sim(path, open_noise=0.25)
     out = om.run(path)
@@ -61,14 +62,19 @@ def test_own_model_finds_a_noisy_opener(tmp_path, monkeypatch):
     assert g_op[1] < 0                    # model + opener beats the noisy opener ...
     assert g_op[0] > 0                    # ... but not the true close
     assert "★clv" in s                    # and that shows up as CLV at the open
+    assert "1X2   latest" in s and "ADDS INFO" in s.split("1X2   latest")[1].split("\n")[0]
+    assert _gap(s, "blend")[1] < 0        # the Benter blend beats the noisy opener too
     assert "WHAT THE MODEL LEARNED" in s and "CALIBRATION" in out["full"]
 
 
 def test_no_fake_edge_when_opener_is_sharp(tmp_path, monkeypatch):
     monkeypatch.setattr(om, "MIN_TRAIN", 500)
+    monkeypatch.setattr(om, "MIN_BLEND", 500)
     path = str(tmp_path / "f.sqlite")
     _sim(path, open_noise=0.0)
     s = om.run(path)["summary"]
     assert _gap(s, "own+op")[1] > 0       # can't beat a perfect opener
-    block = s.split("BET AT THE OPEN, own+op")[1].split("BET AT THE OPEN, own (")[0]
+    assert "no real info" in s.split("1X2   latest")[1].split("\n")[0]
+    assert _gap(s, "blend")[1] > -0.002   # blend can't meaningfully beat a perfect opener
+    block = s.split("BET AT THE OPEN, blend")[1].split("BET AT THE OPEN, own (")[0]
     assert "★" not in block.split("\n", 1)[1]
