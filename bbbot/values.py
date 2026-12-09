@@ -95,6 +95,18 @@ def log(hist, picks: list[dict], day: str) -> None:
     hist.db.commit()
 
 
+def relog(hist, picks: list[dict], day: str) -> None:
+    """Replace any of today's rows that were logged at an exchange price with the bookie price now."""
+    from .history import is_exchange
+    _ensure(hist.db)
+    for p in picks:
+        old = hist.db.execute("SELECT bookie FROM valuepicks WHERE day=? AND horse_id=?", (day, p["horse_id"])).fetchone()
+        if old and is_exchange(old[0]):
+            hist.db.execute("DELETE FROM valuepicks WHERE day=? AND horse_id=?", (day, p["horse_id"]))
+    hist.db.commit()
+    log(hist, picks, day)
+
+
 def _frac(p: float) -> str:
     return f"{p - 1:.0f}/1" if p >= 2 else f"{p:.2f}"
 
@@ -116,7 +128,10 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
 
 def report(hist) -> str:
     _ensure(hist.db)
-    rows = list(hist.db.execute("SELECT day, race_id, horse_id, price FROM valuepicks"))
+    from .history import is_exchange
+    # rows logged at an exchange price (before bookies-only, 9 Dec) don't count
+    rows = [r[:4] for r in hist.db.execute("SELECT day, race_id, horse_id, price, bookie FROM valuepicks")
+            if not is_exchange(r[4])]
     if not rows:
         return "💷 Value list: nothing logged yet"
     res = {}

@@ -948,7 +948,7 @@ def cmd_picks(cfg: Config) -> None:
     from . import values
     model = values.load(base)
     vp = values.todays(h, api, model, day)
-    values.log(h, vp, day)
+    values.relog(h, vp, day)
     print("\n" + values.text(vp, when, model))
 
 
