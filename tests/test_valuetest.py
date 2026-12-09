@@ -48,7 +48,7 @@ def test_run_end_to_end(monkeypatch):
             if day >= "2025-03-01":
                 bk[(f"r{r}", f"h{r}-{h}")] = (1.15 / p[h], "sample")
     monkeypatch.setattr(vt, "collect", lambda hist: d)
-    monkeypatch.setattr(vt, "bookie_prices", lambda hist: bk)
+    monkeypatch.setattr(vt, "bookie_prices", lambda hist, when="first": bk)
     txt = vt.run(None, min_count=50)
     assert "OUR ODDS vs THE BOOKIES" in txt and "MORE accurate" in txt
     assert "good = 1" in txt and "gap ≥10%" in txt
@@ -70,7 +70,7 @@ def test_fit_live_saves_model(monkeypatch, tmp_path):
             if day >= "2025-03-01":
                 bk[(f"r{r}", f"h{r}-{h}")] = (1.15 / p[h], "sample")
     monkeypatch.setattr(vt, "collect", lambda hist: d)
-    monkeypatch.setattr(vt, "bookie_prices", lambda hist: bk)
+    monkeypatch.setattr(vt, "bookie_prices", lambda hist, when="first": bk)
     msg = vt.fit_live(None, str(tmp_path / "m.json"), min_count=50)
     assert "Value model saved" in msg
     m = json.loads((tmp_path / "m.json").read_text())

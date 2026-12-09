@@ -147,15 +147,40 @@ def _ll(p, y):
     return float(-(y * np.log(p) + (1 - y) * np.log(1 - p)).mean())
 
 
-def bookie_prices(hist) -> dict:
-    """(race_id, horse_id) -> (first-show best bookie price, group) from the odds history."""
-    from .oddshist import _ensure, first_show
+WHEN = {"first": "first show", "10am": "10am", "60": "60 min before"}
+
+
+def bookie_prices(hist, when: str = "first") -> dict:
+    """(race_id, horse_id) -> (best bookie price at `when`, group) from the odds history.
+    when: 'first' = first show, '10am' = 10:00 UK on race day, '60' = an hour before the off."""
+    from datetime import datetime, timedelta
+
+    from .oddshist import UK, _ensure, first_show, price_at
 
     _ensure(hist.db)
+    offs = {}
+    if when != "first":
+        for rid, off in hist.db.execute("SELECT race_id, off FROM races2 WHERE date >= '2025-03-01'"):
+            try:
+                offs[rid] = datetime.fromisoformat(off)
+            except (TypeError, ValueError):
+                pass
     out = {}
     for rid, hid, grp, raw in hist.db.execute("SELECT race_id, horse_id, grp, raw FROM odds_raw"):
         try:
-            p = first_show(json.loads(zlib.decompress(raw)))[0]
+            odds = json.loads(zlib.decompress(raw))
+            if when == "first":
+                p = first_show(odds)[0]
+            else:
+                off = offs.get(rid)
+                if not off:
+                    continue
+                if when == "10am":
+                    loc = off.astimezone(UK)
+                    at = datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK)
+                else:
+                    at = off - timedelta(minutes=60)
+                p = price_at(odds, at)
         except Exception:  # noqa: BLE001
             continue
         if p and p > 1:
@@ -163,7 +188,7 @@ def bookie_prices(hist) -> dict:
     return out
 
 
-def run(hist, min_count: int = 200) -> str:
+def run(hist, min_count: int = 200, when: str = "first") -> str:
     t0 = time.time()
     d = collect(hist)
     flat, offs, _per, price, won, race = d.arrays()
@@ -207,7 +232,7 @@ def run(hist, min_count: int = 200) -> str:
     if len(te_idx):
         p_form[te_idx] = _softmax_by_race(_scores(r2, c2, len(te_idx), w), te_rs)
     # match to bookie first-show prices
-    bk = bookie_prices(hist)
+    bk = bookie_prices(hist, when)
     rows_m = []
     for i in te_idx:
         hit = bk.get((d.rid[i], d.horse[i]))
@@ -223,7 +248,7 @@ def run(hist, min_count: int = 200) -> str:
     exam = ~blend
     Xm = _logit(1 / fs)[:, None]
     Xb = np.column_stack([_logit(1 / fs), _logit(p_form[ii])])
-    out = [f"OUR ODDS vs THE BOOKIES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
+    out = [f"OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
            f"Blend fitted on {int(blend.sum()):,} priced runs (Mar-Dec 2025) · exam on {int(exam.sum()):,} runs from "
            f"{BLEND_END[:7]} the models never saw ({int((exam & samp).sum()):,} in the random sample)", ""]
     if blend.sum() < 200 or exam.sum() < 200:
@@ -238,13 +263,13 @@ def run(hist, min_count: int = 200) -> str:
         if mask.sum() < 100:
             continue
         b = _ll(pbsp[mask], y[mask])
-        res = [("BSP (sharpest)", b), ("bookie first show", _ll(pm[mask], y[mask])),
+        res = [("BSP (sharpest)", b), (f"bookie {WHEN[when]}", _ll(pm[mask], y[mask])),
                ("form odds only", _ll(np.clip(p_form[ii][mask], 1e-4, .98), y[mask])), ("OUR ODDS (blend)", _ll(pb[mask], y[mask]))]
         out.append(f"  {lab} (n{int(mask.sum())}): " + " · ".join(f"{k} {v:.4f}" for k, v in res))
     beat = _ll(pb[exam], y[exam]) < _ll(pm[exam], y[exam])
-    out.append(f"  → our odds are {'MORE' if beat else 'NOT more'} accurate than the bookie's first show"
+    out.append(f"  → our odds are {'MORE' if beat else 'NOT more'} accurate than the bookie's {WHEN[when]} price"
                f" · blend weight on form odds {wb[2]:.2f} (0 = adds nothing)")
-    out += ["", "VALUE BETS on the exam: back when the first-show bookie price is X% bigger than our price",
+    out += ["", f"VALUE BETS on the exam: back when the {WHEN[when]} bookie price is X% bigger than our price",
             "(ROI per £1 at that price, prices >50 ignored; BOG = paid the bigger of that price and SP)"]
     bsp_ii, sp_ii = price[ii], sp[ii]
     bands = np.searchsorted(np.array([3.0, 5.0, 10.0, 20.0, 50.0]), bsp_ii, side="right")
@@ -262,7 +287,7 @@ def run(hist, min_count: int = 200) -> str:
         adj = (e[pick] * rate[bands[pick]]).sum()
         return (f"n{int(pick.sum()):<5} won {int(y[pick].sum()):<4} ROI {ret.mean():+.1%} · BOG {bog.mean():+.1%}"
                 f" · A/E vs BSP {y[pick].sum() / max(e[pick].sum(), 1e-9):.2f} · vs same price {y[pick].sum() / max(adj, 1e-9):.2f}")
-    out.append("BASELINE - back every runner at its first-show price (what 'free' early-price value looks like):")
+    out.append("BASELINE - back every runner at that price (what 'free' early-price value looks like):")
     for slab, mask in (("random", exam & samp), ("all", exam)):
         out.append(f"  {slab:6} " + line(mask & (fs <= 50), mask))
     for lab, p_ours in (("OUR ODDS (blend)", pb), ("form odds only", p_form[ii])):
@@ -273,7 +298,7 @@ def run(hist, min_count: int = 200) -> str:
                 if int(pick.sum()) < 20:
                     continue
                 out.append(f"  gap ≥{gap:.0%} {slab:6} " + line(pick, mask))
-    out += ["", "OUR ODDS gap ≥10% (random sample) by first-show price:"]
+    out += ["", f"OUR ODDS gap ≥10% (random sample) by {WHEN[when]} price:"]
     for lo, hi in ((1, 3), (3, 5), (5, 10), (10, 20), (20, 50)):
         pick = exam & samp & (pb * fs >= 1.10) & (fs > lo) & (fs <= hi)
         if pick.sum() >= 10:

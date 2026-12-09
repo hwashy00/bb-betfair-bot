@@ -1090,7 +1090,8 @@ def cmd_valuetest(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
-        text = valuetest.run(History(str(base / "history.sqlite")))
+        when = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--at=")), "first")
+        text = valuetest.run(History(str(base / "history.sqlite")), when=when)
         print(text)
         note.send(text[:3900])
     except Exception as e:  # noqa: BLE001
