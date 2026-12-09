@@ -14,12 +14,14 @@ import logging
 import os
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 log = logging.getLogger(__name__)
 UK = ZoneInfo("Europe/London")
+WORKERS = 6  # parallel file downloads (one at a time took ~1.5 days for 2016-2026)
 COUNTRIES = ["GB", "DE", "IT", "ES", "FR", "NL", "BE", "PT", "TR", "GR"]
 DIV_COUNTRY = {"E": "GB", "S": "GB", "D": "DE", "I": "IT", "F": "FR", "N": "NL", "B": "BE", "P": "PT", "T": "TR",
                "G": "GR"}
@@ -114,24 +116,35 @@ def download(db, bf, start: date, end: date) -> int:
         todo = [f for f in files if f not in done]
         log.info("bffb %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
         batch, paths = [], []
-        for i, path in enumerate(todo, 1):
+
+        def fetch(path):
+            # each worker gets its own sub-folder: Betfair names the local file after the market, never clashes,
+            # but keeping them apart makes cleanup simple
+            local = bf.client.historic.download_file(path, store_directory=tmp)
             try:
-                local = bf.client.historic.download_file(path, store_directory=tmp)
                 with bz2.open(local, "rt") as fh:
-                    row = parse(fh)
+                    return parse(fh)
+            finally:
                 os.remove(local)
-            except Exception as e:  # noqa: BLE001
-                log.warning("bffb %s: %s", path[-40:], str(e)[:120])
-                continue
-            if row:
-                batch.append(row)
-            paths.append((path,))
-            n += 1
-            if i % 200 == 0:
-                _flush(db, batch, paths)
-                batch, paths = [], []
-                log.info("bffb %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
-                bf.keep_alive()
+
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            futs = {pool.submit(fetch, p): p for p in todo}
+            for i, fut in enumerate(as_completed(futs), 1):
+                path = futs[fut]
+                try:
+                    row = fut.result()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("bffb %s: %s", path[-40:], str(e)[:120])
+                    continue
+                if row:
+                    batch.append(row)
+                paths.append((path,))
+                n += 1
+                if i % 500 == 0:
+                    _flush(db, batch, paths)
+                    batch, paths = [], []
+                    log.info("bffb %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
+                    bf.keep_alive()
         _flush(db, batch, paths)
         m = nxt
     return n

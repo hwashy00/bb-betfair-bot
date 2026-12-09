@@ -51,3 +51,37 @@ def test_grid_runs(tmp_path):
     test_run_report(tmp_path)
     txt = fs.grid(str(tmp_path / "f.sqlite"))
     assert "w5 short≥3 sot≥0.0:" in txt and "ROBUSTNESS" in txt
+
+
+def test_parallel_download_is_resumable(tmp_path):
+    import bz2 as _bz2
+    from datetime import date
+
+    class Hist:
+        def __init__(self):
+            self.got = []
+
+        def get_file_list(self, *a, **k):
+            return [f"/x/{i}.bz2" for i in range(7)]
+
+        def download_file(self, path, store_directory):
+            self.got.append(path)
+            p = f"{store_directory}/{path.split('/')[-1]}"
+            with _bz2.open(p, "wt") as fh:
+                fh.write("\n".join(_stream()))
+            return p
+
+    class BF:
+        def __init__(self):
+            self.client = type("C", (), {"historic": Hist()})()
+
+        def keep_alive(self):
+            pass
+
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    bf = BF()
+    assert bffb.download(db, bf, date(2023, 3, 1), date(2023, 3, 31)) == 7
+    assert db.execute("SELECT COUNT(*) FROM bf_mo_files").fetchone()[0] == 7
+    assert db.execute("SELECT COUNT(*) FROM bf_mo").fetchone()[0] == 1  # same market id in every fake file
+    bf2 = BF()
+    assert bffb.download(db, bf2, date(2023, 3, 1), date(2023, 3, 31)) == 0 and bf2.client.historic.got == []
