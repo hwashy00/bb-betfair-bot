@@ -37,6 +37,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   opener. `cornerprobe`: Betfair has O/U 8.5-11.5 corner markets mainly on UEFA games, tiny liquidity (~5% of
   matches in historic files). `gapmodel` = Wheatcroft (2020) GAP ratings O/U 2.5 replication: 6 inputs, value
   bets vs best/avg/B365/Pinnacle open+close, shuffle p-value, CLV. Paper's profit was at max odds only.
+- gapmodel result (9 Dec): reproduces the paper only at BEST open price (SOT+corners +1.3%, both periods,
+  shuffle p 0.000); every closing price loses; Pinnacle open slightly negative; B365 open + but tiny n.
+  `motivation` = end-of-season scan (live table, dead / fight / chase labels in last 8 games) vs Pinnacle CLV.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
