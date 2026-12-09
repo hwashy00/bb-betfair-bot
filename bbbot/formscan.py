@@ -14,7 +14,8 @@ Angles (back the team to win next game, 1X2 at Pinnacle's OPEN):
   fade: won 3, outshot   - won the last 3 but SOT difference < 0 -> back the OPPONENT
 
 Measured like the racing miner, against same-price bets: excess CLV = CLV minus the average CLV of every team at the
-same closing-price band (home/away separately). Plus raw CLV, ROI at Pinnacle close (± SE), ROI at the best closing
+same OPENING-price band (home/away separately). Everything used to pick a bet is known at the open: today's
+rating comes from the opening price (an earlier version used the close for 'now easier' - look-ahead, fixed). Plus raw CLV, ROI at Pinnacle close (± SE), ROI at the best closing
 price, and the [2012-19 | 2019+] split of excess CLV."""
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ COLS = ["season", "date", "home", "away", "fthg", "ftag", "hst", "ast", "ph", "p
         "mxch", "mxca"]
 BANDS = (1.5, 2.0, 3.0, 5.0, 10.0)
 ANGLES = ["lost 3", "lost 3, SOT ok", "short 3+ pts (5)", "short 3+ pts, SOT ok", "tough run, now easier",
-          "fade: won 3, outshot"]
+          "tough run, now easier, SOT ok", "fade: won 3, outshot"]
 
 
 def _band(price):
@@ -94,20 +95,22 @@ def run(path: str) -> str:
                 hist.clear()
             h, a = r["home"], r["away"]
             pc = (r["pch"], r["pcd"], r["pca"])
-            fair = power(list(pc)) if all(pc) else None
+            po = (r["ph"], r["pd"], r["pa"])
+            fair = power(list(pc)) if all(pc) else None             # close: only used for PAST games' expectations
+            fair_open = power(list(po)) if all(po) else None        # open: what we know when betting today
             late = r["season"] >= "1920"
-            if fair:
+            if fair and fair_open:
                 for side, team, i in (("home", h, 0), ("away", a, 2)):
                     b = _bet1x2(r, i)
                     if not b:
                         continue
                     clv, plc, _ = b
-                    band = _band(pc[i])
+                    band = _band(po[i])
                     base[(side, band)][0] += 1
                     base[(side, band)][1] += clv
                     best_price = r["mxch"] if i == 0 else r["mxca"]
                     best_pl = (best_price - 1 if plc > -1 else -1.0) if best_price else None
-                    for ang in _angles(hist[team], fair[i]):
+                    for ang in _angles(hist[team], fair_open[i]):
                         bets.append((ang, tier, side, band, clv, plc, best_pl, late))
                     # fade: back the opponent of a lucky winner
                     if _lucky(hist[team]):
@@ -117,7 +120,7 @@ def run(path: str) -> str:
                             oside = "away" if side == "home" else "home"
                             bp = r["mxca"] if j == 2 else r["mxch"]
                             bpl = (bp - 1 if bo[1] > -1 else -1.0) if bp else None
-                            bets.append(("fade: won 3, outshot", tier, oside, _band(pc[j]), bo[0], bo[1], bpl, late))
+                            bets.append(("fade: won 3, outshot", tier, oside, _band(po[j]), bo[0], bo[1], bpl, late))
             # update form after the match
             if fair and r["hst"] is not None and r["ast"] is not None:
                 hg, ag = r["fthg"], r["ftag"]
@@ -133,7 +136,7 @@ def run(path: str) -> str:
         acc[(ang, tier)].add(ex, clv, plc, best_pl, late)
         acc[(ang, side)].add(ex, clv, plc, best_pl, late)
     out = ["📉 BAD RESULTS, PLAYED FINE? · 22 leagues, 2012/13 on, Pinnacle 1X2",
-           "Back the team next game at Pinnacle OPEN. xsCLV = CLV minus same-price baseline (0 = market already",
+           "Back the team next game at Pinnacle OPEN. xsCLV = CLV minus same-OPEN-price baseline (0 = market already",
            "knows) · [12-19|19+] · ROI cl at Pinnacle close · best = best closing price · ★ xsCLV > 2.5 SE", ""]
     for ang in ANGLES:
         out.append(ang.upper())
@@ -156,6 +159,8 @@ def _angles(h, pwin_now):
         avg_p = sum(x[3] for x in l3) / 3
         if avg_p < 0.30 and sum(x[4] for x in l3) >= 2 and pwin_now >= avg_p + 0.15:
             out.append("tough run, now easier")
+            if sum(x[2] for x in l3) >= 0:
+                out.append("tough run, now easier, SOT ok")
     if len(g) == 5:
         short = sum(x[1] for x in g) - sum(x[0] for x in g)
         if short >= 3:
