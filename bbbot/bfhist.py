@@ -66,8 +66,17 @@ def parse(lines) -> list[tuple]:
             else:
                 snap += [None, None]
         rows.append((mid, r.get("id"), local.date().isoformat(), defn.get("venue") or "", off.isoformat(),
-                     r.get("name") or "", r.get("bsp"), int(r.get("status") == "WINNER"), *snap))
+                     r.get("name") or "", _num(r.get("bsp")), int(r.get("status") == "WINNER"), *snap))
     return rows
+
+
+def _num(x):
+    """BSP as a real number, or None (Betfair sometimes writes "NaN" / "Infinity")."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
 
 
 def download(hist, bf, start: date, end: date) -> int:
@@ -134,7 +143,7 @@ def early_test(hist) -> str:
     idx = {}
     for day, venue, name, bsp, won, *snap in db.execute(
             "SELECT day, venue, name, bsp, won, p10am, a10am, p60, a60, p30, a30, p10, a10 FROM bfhist"):
-        idx[(day, _norm(venue), _norm(name))] = (bsp, won, snap)
+        idx[(day, _norm(venue), _norm(name))] = (_num(bsp), won, snap)
     if not idx:
         return "No Betfair history yet - run bfhistdl first."
     groups: dict[str, dict[str, list]] = {}

@@ -661,7 +661,9 @@ def _real_bsp(db, era: tuple) -> dict:
     """(day, course, horse) -> Betfair BSP from the historic files, for the old seasons."""
     try:
         rows = db.execute("SELECT day, venue, name, bsp FROM bfhist WHERE bsp > 1 AND day BETWEEN ? AND ?", era)
-        return {(d, _bfnorm(v), _bfnorm(n)): b for d, v, n, b in rows}
+        # Betfair writes e.g. "NaN"/"Infinity" for BSP sometimes - keep real numbers only
+        return {(d, _bfnorm(v), _bfnorm(n)): float(b) for d, v, n, b in rows
+                if isinstance(b, (int, float)) and math.isfinite(b) and b > 1}
     except Exception:  # noqa: BLE001 - no Betfair history downloaded
         return {}
 

@@ -118,6 +118,8 @@ def test_old_seasons_use_real_bsp_when_downloaded(tmp_path):
     r0 = rows[0][6]
     h.db.execute("INSERT INTO bfhist (market_id, sel, day, venue, name, bsp, won) VALUES ('m',1,?,?,?,7.7,0)",
                  (r0["date"], r0["course"], r0["horse"]))
+    h.db.execute("INSERT INTO bfhist (market_id, sel, day, venue, name, bsp, won) VALUES ('m',2,?,?,'zz','NaN',0)",
+                 (r0["date"], r0["course"]))  # Betfair's "NaN" BSP must be ignored, not crash
     h.db.commit()
     rows = list(target_rows(h, era=("2016-01-01", "2023-12-31"), with_row=True))
     assert factors.ERA_COVER["real"] >= 1  # (test names h0..h7 all normalise alike)
