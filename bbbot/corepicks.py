@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from .factors import _class_band, factors_for
-from .history import _f, stats
+from .history import _f, bookie_prices, stats
 from .tissue import _prev_runs, _target
 
 CORE = "CORE: on win mark, poor lately, conditions ok"
@@ -40,7 +40,7 @@ def snapshot(hist, api, bf=None, label: str = "morning") -> int:
             hid = rn.get("horse_id")
             if hid not in picks:
                 continue
-            best = max((x for x in (_f(o.get("decimal")) for o in rn.get("odds") or []) if x and x > 1), default=None)
+            best = max((p for p, _b in bookie_prices(rn.get("odds"))), default=None)
             bfp = None
             if b:
                 pr = b["runners"].get(_name(rn.get("horse")))
@@ -79,8 +79,7 @@ def todays(hist, api, day: str | None = None) -> list[dict]:
                     when = off.strftime("%H:%M")
                 except (TypeError, ValueError):
                     when = str(rc.get("off_time") or "")
-                prices = [(_f(o.get("decimal")), o.get("bookmaker")) for o in rn.get("odds") or []]
-                best = max(((p, b) for p, b in prices if p and p > 1), default=(None, None))
+                best = max(bookie_prices(rn.get("odds")), default=(None, None))
                 staying_hurdle = "hurdle" in str(rc.get("type", "")).lower() and (t["dist"] or 0) >= 23.5
                 band = "C3 angle" if c3 and not core else f.get("CORE yes × class", "?")
                 picks.append({"race_id": rc.get("race_id"), "horse_id": t["horse_id"], "horse": rn.get("horse"),
@@ -190,9 +189,7 @@ def live_text(hist, api, bf=None) -> str:
             hid = rn.get("horse_id")
             if hid not in picks:
                 continue
-            prices = [(_f(o.get("decimal")), o.get("bookmaker")) for o in rn.get("odds") or []]
-            prices = [(p, bk) for p, bk in prices if p and p > 1]
-            best = max(prices, default=(None, None))
+            best = max(bookie_prices(rn.get("odds")), default=(None, None))
             bfp = None
             if b:
                 pr = b["runners"].get(_name(rn.get("horse")))

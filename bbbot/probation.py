@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .factors import code, factors_for
-from .history import _f, stats
+from .history import _f, bookie_prices, stats
 from .miner import _ctx
 from .tissue import _prev_runs, _target
 
@@ -59,7 +59,7 @@ def todays(hist, api, angles: list[list[str]], day: str) -> list[dict]:
         for rn in runners:
             if not rn.get("horse_id"):
                 continue
-            best = max((x for x in (_f(o.get("decimal")) for o in rn.get("odds") or []) if x and x > 1), default=None)
+            best = max((x for x, _b in bookie_prices(rn.get("odds"))), default=None)
             t = _target(rc, rn, len(runners), wts, day)
             t["race_id"] = rc.get("race_id")
             f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))

@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .factors import code, factors_for
-from .history import _f, stats
+from .history import _f, bookie_prices, stats
 from .miner import _ctx
 from .tissue import _prev_runs, _target
 
@@ -41,11 +41,7 @@ def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
     c = code(str(rc.get("type") or ""))
     rows = []
     for rn in runners:
-        best, bookie = None, ""
-        for o in rn.get("odds") or []:
-            p = _f(o.get("decimal"))
-            if p and p > 1 and (best is None or p > best):
-                best, bookie = p, o.get("bookmaker") or ""
+        best, bookie = max(bookie_prices(rn.get("odds")), default=(None, ""))
         t = _target(rc, rn, len(runners), wts, day)
         t["race_id"] = rc.get("race_id")
         f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))

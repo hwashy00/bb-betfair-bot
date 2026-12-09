@@ -78,6 +78,28 @@ def _dist_bucket(rc) -> str:
     return "5-6f" if f < 6.5 else "7-8f" if f < 8.5 else "9-12f" if f < 12.5 else "13-20f" if f < 20.5 else "20f+"
 
 
+EXCHANGES = ("betfair exchange", "matchbook", "smarkets", "betdaq", "betconnect", "exchange")
+
+
+def is_exchange(name) -> bool:
+    """Exchange prices in the odds feeds are thin early on (a few quid at silly prices) and pay commission,
+    so 'best bookie price' must leave them out."""
+    n = str(name or "").lower()
+    return any(x in n for x in EXCHANGES)
+
+
+def bookie_prices(odds) -> list[tuple[float, str]]:
+    """(decimal, bookmaker) for real bookmakers only."""
+    out = []
+    for o in odds or []:
+        if is_exchange(o.get("bookmaker")):
+            continue
+        p = _f(o.get("decimal"))
+        if p and p > 1:
+            out.append((p, o.get("bookmaker") or ""))
+    return out
+
+
 def _going(g: str) -> str:
     g = (g or "").lower()
     if "heavy" in g or "soft" in g:

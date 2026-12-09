@@ -12,6 +12,8 @@ import zlib as _z
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .history import is_exchange
+
 log = logging.getLogger(__name__)
 UK = ZoneInfo("Europe/London")
 START = "2025-03-17"
@@ -75,6 +77,8 @@ def price_at(odds: list, when: datetime) -> float | None:
     """Best bookie price available at `when` (each bookie's latest change at or before it)."""
     best = None
     for o in odds:
+        if is_exchange(o.get("bookmaker")):
+            continue
         cands = []
         for h in o.get("history") or []:
             p = _dec(h.get("decimal"))
@@ -93,6 +97,8 @@ def price_at(odds: list, when: datetime) -> float | None:
 def first_show(odds: list) -> tuple[float | None, datetime | None]:
     best, at = None, None
     for o in odds:
+        if is_exchange(o.get("bookmaker")):
+            continue
         hs = []
         for h in o.get("history") or []:
             p = _dec(h.get("decimal"))
