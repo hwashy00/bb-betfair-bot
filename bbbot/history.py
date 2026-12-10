@@ -35,23 +35,29 @@ class History:
             d = (today - timedelta(days=i)).isoformat()
             if d in done:
                 continue
-            n, skip = 0, 0
-            while True:
-                data = api._get("/v1/results", start_date=d, end_date=d, region=list(regions), limit=100, skip=skip)
-                races = data.get("results") or []
-                for rc in races:
-                    rid = str(rc.get("race_id") or f"{d}-{rc.get('course')}-{rc.get('off') or rc.get('time')}")
-                    self.db.execute("INSERT OR REPLACE INTO races VALUES (?,?,?)", (rid, d, json.dumps(rc)))
-                n += len(races)
-                if len(races) < 100:
-                    break
-                skip += 100
-            self.db.execute("INSERT OR REPLACE INTO days VALUES (?,?)", (d, n))
-            self.db.commit()
+            n = self.fetch_day(api, d, regions)
             got += n
             if i % 30 == 0:
                 log.info("history: up to %s, %d races so far", d, got)
         return got
+
+    def fetch_day(self, api: RacingApi, d: str, regions=("gb", "ire"), mark: bool = True) -> int:
+        """All results for one day. mark=False for a day still in progress (today): it gets fetched again later."""
+        n, skip = 0, 0
+        while True:
+            data = api._get("/v1/results", start_date=d, end_date=d, region=list(regions), limit=100, skip=skip)
+            races = data.get("results") or []
+            for rc in races:
+                rid = str(rc.get("race_id") or f"{d}-{rc.get('course')}-{rc.get('off') or rc.get('time')}")
+                self.db.execute("INSERT OR REPLACE INTO races VALUES (?,?,?)", (rid, d, json.dumps(rc)))
+            n += len(races)
+            if len(races) < 100:
+                break
+            skip += 100
+        if mark:
+            self.db.execute("INSERT OR REPLACE INTO days VALUES (?,?)", (d, n))
+        self.db.commit()
+        return n
 
     def races(self):
         for day, raw in self.db.execute("SELECT day, raw FROM races ORDER BY day, race_id"):

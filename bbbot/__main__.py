@@ -1176,7 +1176,8 @@ def cmd_results(cfg: Config) -> None:
         day = sys.argv[sys.argv.index("--day") + 1]
     h = History(str(base / "history.sqlite"))
     try:
-        h.download(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), days=2)
+        n = h.fetch_day(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day, mark=day < _d.today().isoformat())
+        print(f"(fetched {n} results for {day})")
     except Exception as e:  # noqa: BLE001
         print(f"(couldn't refresh results: {e})")
     print(values.results(h, day))
