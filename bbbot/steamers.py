@@ -40,8 +40,8 @@ def collect(hist) -> list[tuple]:
         s = _num(p60) if _num(a60) is not None and a60 <= 30 else None
         bf[(day, _bfnorm(venue), _bfnorm(name))] = (e, s, p10, bsp, int(won or 0))
     out = []
-    for day, course, typ, horse, style in db.execute(
-            "SELECT ra.date, ra.course, ra.type, r.horse, ps.style FROM runs r JOIN races2 ra USING(race_id)"
+    for day, course, typ, horse, style, rid in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, ps.style, r.race_id FROM runs r JOIN races2 ra USING(race_id)"
             " LEFT JOIN pstyle ps ON ps.race_id = r.race_id AND ps.horse_id = r.horse_id"
             " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
         if code(str(typ or "")) not in "HCB":
@@ -55,7 +55,7 @@ def collect(hist) -> list[tuple]:
             continue
         m1 = p10 / e - 1 if e and e > 1 else None
         m2 = p10 / s - 1 if s and s > 1 else None
-        out.append((per, style, m1, m2, p10, bsp, won, course or ""))
+        out.append((per, style, m1, m2, p10, bsp, won, course or "", rid))
     return out
 
 
@@ -357,4 +357,69 @@ def run_tracks(hist) -> str:
                    ("front-runner on STIFF tracks", [r for r in styled if r[1] == "F" and trk[r[7]] == "stiff"]),
                    ("prominent on STIFF tracks", [r for r in styled if r[1] == "P" and trk[r[7]] == "stiff"])):
         out.append(f"  {lab:48} " + _lay(g))
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ pace of the race
+def _pace(db) -> dict:
+    """race_id -> (front-runners, prominent, runners with a known style), from every runner's usual style."""
+    return {rid: (f or 0, p or 0, n) for rid, f, p, n in db.execute(
+        "SELECT race_id, SUM(style = 'F'), SUM(style = 'P'), COUNT(*) FROM pstyle GROUP BY race_id")}
+
+
+def _setup(pc) -> str | None:
+    if not pc or pc[2] < 5:
+        return None
+    f = pc[0]
+    return "no front-runner" if f == 0 else "1 front-runner" if f == 1 else "2 front-runners" if f == 2 else \
+        "3+ front-runners (strong pace)"
+
+
+SETUPS = ("no front-runner", "1 front-runner", "2 front-runners", "3+ front-runners (strong pace)")
+
+
+def run_pace(hist) -> str:
+    """Pace of the race (how many habitual front-runners line up, known before the off) × running style,
+    and whether money for hold-up horses means more when a strong pace is likely."""
+    from .courses import group
+
+    rows = [r for r in collect(hist) if r[5] <= 50]
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+    agg: dict = {}
+    for r in rows:
+        a = agg.setdefault((r[0], _band(r[5])), [0, 0.0])
+        a[0] += r[6]
+        a[1] += 1 / r[5]
+    rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
+    pace = _pace(hist.db)
+    su = {r[8]: _setup(pace.get(r[8])) for r in rows}
+    trk: dict = {}
+    for r in rows:
+        if r[7] not in trk:
+            trk[r[7]] = group(r[7], "Hurdle")
+    styled = [r for r in rows if r[1] and su.get(r[8])]
+    out = ["PACE OF THE RACE × RUNNING STYLE · jumps 2024-26 · pace = how many habitual front-runners line up",
+           "(known before the off from each runner's previous races) · at BSP, 2% commission", ""]
+    for st in ("F", "P", "H"):
+        out.append(f"{STYLE[st].upper()} by pace setup:")
+        for s_ in SETUPS:
+            out.append(f"  {s_:31} " + _stats([r for r in styled if r[1] == st and su[r[8]] == s_], rate))
+    out += ["", "HELD UP + BACKED 15%+ from 60 → 10 min (bettable) by pace setup:"]
+    for s_ in SETUPS:
+        out.append(f"  {s_:31} " + _stats([r for r in styled if r[1] == "H" and su[r[8]] == s_
+                                          and r[3] is not None and r[3] <= -0.15], rate))
+    out += ["", "HELD UP + BACKED 10%+ (10 min → BSP, upper-bound proxy) by pace setup:"]
+    for s_ in SETUPS:
+        out.append(f"  {s_:31} " + _stats([r for r in styled if r[1] == "H" and su[r[8]] == s_
+                                          and r[5] / r[4] - 1 <= -0.10], rate))
+    strong = ("2 front-runners", "3+ front-runners (strong pace)")
+    out += ["", "COMBINED: held up · 2+ front-runners in the race · not a stiff track:"]
+    out.append("  all of them               " + _stats([r for r in styled if r[1] == "H" and su[r[8]] in strong
+                                                       and trk[r[7]] != "stiff"], rate))
+    out.append("  backed 15%+ 60 → 10 min   " + _stats([r for r in styled if r[1] == "H" and su[r[8]] in strong
+                                                       and trk[r[7]] != "stiff" and r[3] is not None
+                                                       and r[3] <= -0.15], rate))
+    out.append("  backed 10%+ 10 min → BSP  " + _stats([r for r in styled if r[1] == "H" and su[r[8]] in strong
+                                                       and trk[r[7]] != "stiff" and r[5] / r[4] - 1 <= -0.10], rate))
     return "\n".join(out)

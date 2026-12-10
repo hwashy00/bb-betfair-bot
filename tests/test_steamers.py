@@ -30,6 +30,8 @@ def test_market_moves_report():
     txt = steamers.run(SimpleNamespace(db=db))
     assert "MARKET MOVES TEST" in txt and "steamed 30%+" in txt and "NOT front-runner" in txt
     assert "2024-26" in txt and "vs same price" in txt
+    t5 = steamers.run_pace(SimpleNamespace(db=db))
+    assert "PACE OF THE RACE" in t5 and "3+ front-runners" in t5 and "COMBINED" in t5
     t4 = steamers.run_tracks(SimpleNamespace(db=db))
     assert "TRACKS × RUNNING STYLE" in t4 and "LAY AT BSP" in t4 and "front-runner tracks" in t4
     t3 = steamers.run_proxy(SimpleNamespace(db=db))
