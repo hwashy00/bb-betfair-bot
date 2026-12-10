@@ -678,3 +678,121 @@ def run_favdrift(hist, codes: str = "HCB") -> str:
         for i, (name, _a, _b) in enumerate(PERIODS):
             out.append(f"    drifted 10%+ {name} " + block([r for r in g if mv(r) >= 0.10 and r[0] == i]))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ plot jobs
+def collect_plot(hist, codes: str = "HCB") -> list[tuple]:
+    """Every GB/IRE handicap runner from 2016 with the classic 'plot' markers, built from the horse's own earlier
+    runs only, plus the Betfair move 10am -> 10 min (known 10 min before the off, so a bot could bet it):
+    (period, hcap debut, poor of last 3, layoff 90d+, first-time headgear, mark drop lbs over last 3, move,
+     p10, bsp, won, code)."""
+    from datetime import date as _date
+
+    from .factors import _bfnorm, _clean_course, code
+
+    db = hist.db
+    bf = {}
+    for day, venue, name, p10am, a10am, p10, a10, bsp, won in db.execute(
+            "SELECT day, venue, name, p10am, a10am, p10, a10, bsp, won FROM bfhist"):
+        p10, bsp, e = _num(p10), _num(bsp), _num(p10am)
+        if not bsp or bsp <= 1 or not p10 or p10 <= 1 or not (_num(a10) is not None and a10 <= 10):
+            continue
+        e = e if e and e > 1 and _num(a10am) is not None and a10am <= 60 else None
+        bf[(day, _bfnorm(venue), _bfnorm(name))] = (e, p10, bsp, int(won or 0))
+    have = {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+    hg = "r.headgear" if "headgear" in have else "''"
+    q = db.execute(f"SELECT r.horse_id, r.horse, ra.date, ra.course, ra.type, ra.hcap, r.pos, r.nf, r.ovr, {hg},"
+                   " r.rating, ra.region FROM runs r JOIN races2 ra USING(race_id) ORDER BY r.horse_id, ra.date")
+    out, cur, st = [], None, {}
+    for hid, horse, day, course, typ, hcap, pos, nf, ovr, gear, rating, region in q:
+        if hid != cur:
+            cur, st = hid, {"n": 0, "nh": 0, "last": [], "prev": None, "gear": False, "marks": []}
+        c = code(str(typ or ""))
+        if (hcap and day >= "2016-01-01" and c in codes and region in ("GB", "IRE")):
+            hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
+            per = next((i for i, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
+            if hit and per is not None:
+                e, p10, bsp, won = hit
+                last3 = st["last"][-3:]
+                poor = sum(1 for p_, nf_, o_ in last3 if nf_ or (p_ is None or p_ >= 4) and (o_ is None or o_ >= 15))
+                try:
+                    gap = (_date.fromisoformat(day[:10]) - _date.fromisoformat(st["prev"][:10])).days if st["prev"] else 0
+                except ValueError:
+                    gap = 0
+                first_gear = bool(str(gear or "").strip()) and not st["gear"]
+                marks = [m for m in st["marks"][-3:] if m]
+                drop = (max(marks) - rating) if marks and rating else 0
+                out.append((per, st["n"] >= 3 and st["nh"] == 0, poor, gap >= 90, first_gear, drop,
+                            (p10 / e - 1) if e else None, p10, bsp, won, c))
+        st["n"] += 1
+        st["nh"] += int(bool(hcap))
+        st["last"].append((pos, nf, ovr))
+        st["prev"] = day
+        st["gear"] = st["gear"] or bool(str(gear or "").strip())
+        st["marks"].append(rating)
+    return out
+
+
+def run_plot(hist, codes: str = "HCB") -> str:
+    rows = [r for r in collect_plot(hist, codes) if r[8] <= 50]
+    if not rows:
+        return "No Betfair history matched to handicap runs - run bfhistdl first."
+    agg: dict = {}
+    for r in rows:
+        k = (r[0], _band(r[8]))
+        a = agg.setdefault(k, [0, 0.0])
+        a[0] += r[9]
+        a[1] += 1 / r[8]
+    rate = {k: w / e for k, (w, e) in agg.items() if e}
+
+    def block(g):
+        n = len(g)
+        if n < 40:
+            return f"n{n} (too few)"
+        w = sum(r[9] for r in g)
+        adj = sum(rate.get((r[0], _band(r[8])), 1.0) / r[8] for r in g)
+        r10 = sum(((r[7] - 1) * 0.98) if r[9] else -1 for r in g) / n
+        rb = sum(((r[8] - 1) * 0.98) if r[9] else -1 for r in g) / n
+        z = (w - adj) / math.sqrt(max(sum(rate.get((r[0], _band(r[8])), 1.0) / r[8] * (1 - 1 / r[8]) for r in g), 1e-9))
+        return (f"n{n:<6} won {w:<4} vs same price {w / adj:.2f} (z{z:+.1f}) · ROI at 10-min {r10:+.1%}"
+                f" · at BSP {rb:+.1%}")
+    moves = ((-9.0, -0.30, "steamed 30%+"), (-0.30, -0.15, "steamed 15-30%"), (-0.15, -0.05, "backed 5-15%"),
+             (-0.05, 0.05, "steady"), (0.05, 99.0, "drifted"))
+
+    def by_move(g, pad="    "):
+        res = []
+        for lo, hi, lab in moves:
+            res.append(f"{pad}{lab:15} " + block([r for r in g if r[6] is not None and lo <= r[6] < hi]))
+        return res
+    debut = [r for r in rows if r[1]]
+    poor = [r for r in debut if r[2] >= 2]
+    lab = "FLAT/AW" if codes == "F" else "JUMPS"
+    out = [f"PLOT JOBS · {lab} HANDICAPS 2016-26 · markers from the horse's EARLIER runs only · move = Betfair 10am → "
+           "10 min before the off", "ROI at the 10-min price (a bot could take it) and at BSP, 2% commission, BSP>50 "
+           "ignored. 'vs same price' >1 = wins more than its price says", "",
+           "EVERY HANDICAP RUNNER  " + block(rows), "  by market move:"] + by_move(rows) + [
+           "", "HANDICAP DEBUT (3+ runs, first handicap)  " + block(debut)]
+    for k, lab2 in ((3, "all 3 qualifiers poor (unplaced, 15L+)"), (2, "2 of 3 poor"), (0, "0-1 poor")):
+        g = [r for r in debut if (r[2] == 3 if k == 3 else r[2] == 2 if k == 2 else r[2] <= 1)]
+        out.append(f"  {lab2:38} " + block(g))
+    out += ["  hcap debut, 2+ qualifiers poor, by market move:"] + by_move(poor)
+    out += ["", "EXTRA MARKERS on a handicap debut with 2+ poor qualifiers:"]
+    for lab2, f in (("first-time headgear", lambda r: r[4]), ("90+ days off", lambda r: r[3]),
+                    ("headgear or 90+ days", lambda r: r[3] or r[4])):
+        g = [r for r in poor if f(r)]
+        out.append(f"  {lab2:22} " + block(g))
+        out.append(f"    + steamed 15%+    " + block([r for r in g if r[6] is not None and r[6] < -0.15]))
+    out += ["", "NOT A DEBUT - mark dropped 7+ lbs over the last 3 runs:"]
+    dropped = [r for r in rows if not r[1] and r[5] >= 7]
+    out.append("  all              " + block(dropped))
+    out += by_move(dropped, "  ")
+    out.append("  + first-time headgear, steamed 15%+ " + block([r for r in dropped if r[4] and r[6] is not None
+                                                                   and r[6] < -0.15]))
+    out += ["", "THE CLASSIC PLOT (hcap debut, 2+ poor qualifiers, steamed 15%+) BY PERIOD:"]
+    plot = [r for r in poor if r[6] is not None and r[6] < -0.15]
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        out.append(f"  {name}  " + block([r for r in plot if r[0] == i]))
+    if codes != "F":
+        out.append("  by race: hurdles " + block([r for r in plot if r[10] == "H"]))
+        out.append("           chases  " + block([r for r in plot if r[10] == "C"]))
+    return "\n".join(out)

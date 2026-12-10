@@ -122,3 +122,37 @@ def test_grade_of():
     assert grade_of({"race_name": "Betfair Tingle Creek Chase (Grade 1) (GBB Race)"}) == "Grade 1"
     assert grade_of({"race_name": "Listed Mares' Hurdle"}) == "Listed"
     assert grade_of({"race_name": "Handicap Chase (Class 3)"}) == ""
+
+
+def test_plot_jobs():
+    import itertools
+    import string
+    rng = random.Random(6)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT, hcap INTEGER)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, ovr REAL,"
+               " headgear TEXT, rating REAL)")
+    db.execute("CREATE TABLE bfhist (day TEXT, venue TEXT, name TEXT, p10am REAL, a10am REAL, p10 REAL, a10 REAL,"
+               " bsp REAL, won INTEGER)")
+    tags = ["".join(t) for t in itertools.product(string.ascii_lowercase, repeat=3)]
+    k = 0
+    for hz in range(1200):
+        name = f"{tags[hz]} horse"
+        base = ["2017", "2021", "2025"][hz % 3]
+        for j, (mm, hcap) in enumerate((("01", 0), ("03", 0), ("05", 0), ("08", 1))):
+            day = f"{base}-{mm}-10"
+            rid = f"r{k}"
+            k += 1
+            db.execute("INSERT INTO races2 VALUES (?,?,?,?,?,?)", (rid, day, "Kelso", "Hurdle", "GB", hcap))
+            plot = hz % 4 == 0
+            pos = 9 if plot and j < 3 else rng.randint(1, 8)
+            db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)", (rid, f"h{hz}", name, pos, 0,
+                                                                     25.0 if pos > 3 else 2.0,
+                                                                     "p" if plot and j == 3 else "", 100 - j))
+            if hcap:
+                bsp = 6.0 if plot else 10.0
+                db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?,?,?,?,?)",
+                           (day, "Kelso", name, 12.0 if plot else 10.0, 5, bsp, 1, bsp, int(rng.random() < (0.3 if plot else 0.08))))
+    t = steamers.run_plot(SimpleNamespace(db=db))
+    assert "PLOT JOBS" in t and "HANDICAP DEBUT" in t and "all 3 qualifiers poor" in t
+    assert "steamed 30%+" in t and "first-time headgear" in t and "2024-26" in t
