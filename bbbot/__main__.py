@@ -1443,7 +1443,13 @@ def cmd_inplayscan(cfg: Config) -> None:
         inplay.COMM = comm
     base = Path(cfg.db_path).resolve().parent
     t = time.time()
-    text = inplay.run(connect(str(base / "football.sqlite"))) + f"\n({time.time() - t:.0f}s)"
+    db = connect(str(base / "football.sqlite"))
+    for a in sys.argv:  # --det=up,down,eq,window  (from --tune)
+        if a.startswith("--det="):
+            u, d_, e, w = a.split("=")[1].split(",")
+            inplay.DET.update(up=float(u), down=float(d_), eq_down=float(e), win=int(w))
+    fn = inplay.tune if "--tune" in sys.argv else inplay.run
+    text = fn(db) + f"\n({time.time() - t:.0f}s)"
     print(text)
     if "--quiet" not in sys.argv:
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
@@ -1476,6 +1482,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
+    ap.add_argument("--tune", action="store_true", help="inplayscan: tune the goal detector on real scores")
+    ap.add_argument("--det", default=None, help="inplayscan: detector up,down,eq,window e.g. 0.06,0.03,0.10,3")
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle")
     ap.add_argument("--link", action="store_true", help="bffbdl: only re-link")
     ap.add_argument("--comm", default=None, help="formscan: Betfair commission, e.g. 0.02")

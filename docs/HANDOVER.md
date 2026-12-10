@@ -73,6 +73,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   likely gone after spread / delay. 'Lay dog' ★ rows = artefact of laying at LTP (BASIC has no spread).
   Added: every goal tracked from price jumps (lead + equaliser rules), score check vs real FT scores, and
   'favourite level late on' (70' / 80', 0-0 vs score draw, fav bands) - priced vs actual + bets.
+- Fav level late (10 Dec): where states are plausible (fav 1.5-2.5) priced ≈ actual within 1-2 pts at 70' and 80'
+  -> efficient. '<1.5 at 0-0' rows are mis-detected (fav already ahead; FT score exact only 45%).
+  `inplayscan --tune` grid-searches the detector against real HT/FT scores; `--det=up,down,eq,window` to use one.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

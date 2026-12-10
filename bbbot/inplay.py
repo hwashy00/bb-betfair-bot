@@ -48,24 +48,31 @@ def first_goal(path):
     return None
 
 
-def goals(path):
+DET = {"up": 0.08, "down": 0.05, "eq_down": 0.15, "eq_up": 0.02, "win": 2}
+
+
+def goals(path, det=None):
     """Every goal detected from price jumps: [(path minute, side 0/2)]. Within 2 minutes either
       - taking the lead: the scorer's win chance rises 8+ points and the other team's falls 5+, or
       - an equaliser: the other (leading) team's chance crashes 15+ points while the scorer's rises
     (most of an equaliser's move goes to the draw). Red cards usually move less than both."""
+    d = det or DET
+    w = d["win"]
     probs = [implied(r) for r in path]
-    out, t = [], 2
+    out, t = [], w
     while t < len(probs):
-        a, b = probs[t - 2], probs[t]
+        a, b = probs[t - w], probs[t]
         hit = None
         if a and b:
             for side in (0, 2):
                 up, down = b[side] - a[side], a[2 - side] - b[2 - side]
-                if (up >= 0.08 and down >= 0.05) or (down >= 0.15 and up >= 0.02):
+                # a goal also makes the draw less likely unless it's an equaliser - use the draw as a third clue
+                if (up >= d["up"] and down >= d["down"]) or (down >= d["eq_down"] and up >= d["eq_up"]) \
+                        or (up >= d["up"] and b[1] < a[1] - d["down"]):
                     hit = side
         if hit is not None:
             mid_ = probs[t - 1]
-            t0 = t - 1 if mid_ and (mid_[hit] - a[hit] >= 0.04 or a[2 - hit] - mid_[2 - hit] >= 0.08) else t
+            t0 = t - 1 if mid_ and (mid_[hit] - a[hit] >= d["up"] / 2 or a[2 - hit] - mid_[2 - hit] >= d["eq_down"] / 2) else t
             out.append((t0, hit))
             t += 4  # don't count the same goal twice while the market settles
         else:
@@ -302,3 +309,61 @@ def _score_check(db) -> str:
         return "Score check: no linked matches yet."
     return (f"Score check on {n} linked matches: full-time score exactly right {exact / n:.0%} · "
             f"level-or-not right {level_ok / n:.0%}")
+
+
+def tune(db, limit: int = 15000) -> str:
+    """Try detector settings on linked matches with real scores; rank by exact full-time score + level-at-HT."""
+    import itertools
+    q = ("SELECT f.hthg, f.htag, f.fthg, f.ftag, i.path FROM bf_link l JOIN fb f ON f.div=l.div AND f.date=l.date "
+         "AND f.home=l.home AND f.away=l.away JOIN bf_ip i ON i.market_id=l.market_id WHERE i.path IS NOT NULL "
+         f"AND f.hthg IS NOT NULL LIMIT {int(limit)}")
+    data = [(ht_h, ht_a, ft_h, ft_a, [implied(r) for r in json.loads(zlib.decompress(b))])
+            for ht_h, ht_a, ft_h, ft_a, b in db.execute(q)]
+    if not data:
+        return "tune: no linked matches with in-play prices yet."
+    res = []
+    for up, down, eq, w in itertools.product((0.05, 0.06, 0.08, 0.10), (0.02, 0.03, 0.05), (0.08, 0.10, 0.15), (2, 3)):
+        det = {"up": up, "down": down, "eq_down": eq, "eq_up": 0.02, "win": w}
+        exact = level_ft = level_ht = 0
+        for ht_h, ht_a, ft_h, ft_a, probs in data:
+            gl = _goals_from_probs(probs, det)
+            h, a = sum(s == 0 for _, s in gl), sum(s == 2 for _, s in gl)
+            exact += (h, a) == (ft_h, ft_a)
+            level_ft += (h == a) == (ft_h == ft_a)
+            hh = sum(1 for m, s in gl if m <= 47 and s == 0)
+            ha = sum(1 for m, s in gl if m <= 47 and s == 2)
+            level_ht += (hh == ha) == (ht_h == ht_a)
+        n = len(data)
+        res.append((exact / n, level_ft / n, level_ht / n, det))
+    res.sort(key=lambda x: -(x[0] + x[1] + x[2]))
+    out = [f"🔧 GOAL DETECTOR TUNING on {len(data)} linked matches (exact FT score · level-or-not FT · at HT)",
+           f"current: {_fmt(next(r for r in res if r[3] == {**DET}), True) if any(r[3] == DET for r in res) else DET}"]
+    out += [_fmt(r) for r in res[:8]]
+    return "\n".join(out)
+
+
+def _fmt(r, _cur=False):
+    e, lf, lh, d = r
+    return (f"exact {e:.0%} · level FT {lf:.0%} · level HT {lh:.0%} · up {d['up']} down {d['down']} "
+            f"eq {d['eq_down']} window {d['win']}")
+
+
+def _goals_from_probs(probs, det):
+    """goals() on already-converted probabilities (for tuning speed)."""
+    d, w = det, det["win"]
+    out, t = [], w
+    while t < len(probs):
+        a, b = probs[t - w], probs[t]
+        hit = None
+        if a and b:
+            for side in (0, 2):
+                up, down = b[side] - a[side], a[2 - side] - b[2 - side]
+                if (up >= d["up"] and down >= d["down"]) or (down >= d["eq_down"] and up >= d["eq_up"]) \
+                        or (up >= d["up"] and b[1] < a[1] - d["down"]):
+                    hit = side
+        if hit is not None:
+            out.append((t, hit))
+            t += 4
+        else:
+            t += 1
+    return out

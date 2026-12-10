@@ -88,3 +88,18 @@ def test_late_level_section(tmp_path):
     bffb._flush(db, mo, [], ips)
     txt = "\n".join(ip._late_level(db))
     assert "AT 70' LEVEL" in txt and "fav <1.5" in txt and "won 25%" in txt
+
+
+def test_tune_runs(tmp_path):
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    bffb._ensure(db)
+    path = _two_goal_path()
+    bffb._flush(db, [("1.1", "2023-03-04", "x", "A v B", "A", "B", "GB", 1, *([2.0] * 9))], [],
+                [("1.1", "x", len(path), zlib.compress(json.dumps(path).encode()))])
+    db.execute("INSERT INTO bf_link VALUES ('E0','2023-03-04','A','B','1.1')")
+    row = dict.fromkeys(fb.FIELDS)
+    row.update(season="2223", div="E0", date="2023-03-04", home="A", away="B", fthg=1, ftag=1, hthg=0, htag=1)
+    db.execute(f"INSERT INTO fb VALUES ({','.join('?' * len(fb.FIELDS))})", tuple(row[f] for f in fb.FIELDS))
+    db.commit()
+    txt = ip.tune(db)
+    assert "GOAL DETECTOR TUNING on 1 linked" in txt and "exact 100%" in txt
