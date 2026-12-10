@@ -341,6 +341,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> 
                 if pick.sum() >= 15:
                     lab = f"{lo:.0%}+" if hi > 5 else f"{lo:.0%}-{hi:.0%}"
                     out.append(f"  edge {lab:8} {slab:6} " + line(pick, exam))
+    out += _moves_section(hist, d, ii, fs, y, exam, samp, pb, line)
     out += ["", "EACH-WAY on the exam (standard terms: 5-7 runners 2 places ¼ · 8+ 3 places ⅕ · handicaps 12-15 "
             "3 places ¼, 16+ 4 places ¼; ≤4 runners win only). ROI on the whole EW stake, BOG on both parts:"]
     pos_ii = np.frombuffer(d.pos, dtype=np.uint16)[ii].astype(int)
@@ -375,6 +376,65 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> 
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
     out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
+    """Value picks split by what the Betfair market did from 10 min before the off to BSP, and by running style.
+    The move is only known at the off, so the 'bet at BSP' column is the one a late bot could actually get
+    (roughly: it would back at ~1 min, which tracked BSP closely in the late-price test)."""
+    from .factors import _bfnorm, _clean_course
+    from .steamers import _num
+    try:
+        db = hist.db
+        bf = {}
+        for day, venue, name, p10, a10, bsp in db.execute(
+                "SELECT day, venue, name, p10, a10, bsp FROM bfhist WHERE day >= ?", (BLEND_END,)):
+            p10, bsp = _num(p10), _num(bsp)
+            if p10 and bsp and p10 > 1 and bsp > 1 and _num(a10) is not None and a10 <= 10:
+                bf[(day, _bfnorm(venue), _bfnorm(name))] = (p10, bsp)
+        sty = {(r, h): s for r, h, s in db.execute("SELECT race_id, horse_id, style FROM pstyle")}
+    except Exception as e:  # noqa: BLE001
+        return ["", f"(market-move split skipped: {e})"]
+    n = len(ii)
+    mv = np.full(n, np.nan)
+    bsp = np.zeros(n)
+    st = np.array(["?"] * n, dtype=object)
+    for j, i in enumerate(ii):
+        day, course, horse = d.key[i]
+        hit = bf.get((day, _bfnorm(_clean_course(course)), _bfnorm(horse)))
+        if hit:
+            mv[j] = hit[1] / hit[0] - 1  # negative = backed (BSP shorter than 10 min before)
+            bsp[j] = hit[1]
+        st[j] = sty.get((d.rid[i], d.horse[i])) or "?"
+    has = ~np.isnan(mv)
+    hc = np.array(["handicap" in c and "non-handicap" not in c for c in d.cband])[ii] if d.cband else np.ones(n, bool)
+    value = exam & (pb * fs >= 1.10) & (fs <= 50) & has
+    live = value & hc & (fs >= 5) & (fs <= 20)
+
+    def roi_bsp(pick):
+        if pick.sum() == 0:
+            return ""
+        r = np.where(y[pick] > 0, (bsp[pick] - 1) * 0.98, -1.0).mean()
+        return f" · ROI at BSP {r:+.1%}"
+    groups = (("backed 20%+", mv <= -0.20 / 1.20), ("backed 10%+", mv <= -0.10 / 1.10),
+              ("backed 0-10%", (mv < 0) & (mv > -0.10 / 1.10)), ("steady/drifted", mv >= 0))
+    out = ["", f"VALUE PICKS × WHAT THE MARKET DID FROM 10 MIN BEFORE THE OFF TO BSP (exam, {int(has[exam].sum()):,} "
+           "runs matched to Betfair). 'backed 10%+' = BSP at least 10% shorter than the 10-min price.",
+           "  ROI = at the bookie price taken the night before · ROI at BSP = what a late bot would roughly get"]
+    for lab, base in (("all value picks (10%+)", value), ("THE LIVE RULE (hcap 4/1-19/1)", live)):
+        out.append(f"  {lab}:")
+        out.append(f"    {'everything':15} " + line(base, exam) + roi_bsp(base))
+        for g, m in groups:
+            pick = base & m
+            if pick.sum() >= 15:
+                out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
+    out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
+    for s_ in ("F", "P", "M", "H"):
+        for g, m in (("all", np.ones(n, bool)), ("backed 10%+", mv <= -0.10 / 1.10), ("not backed", mv > -0.10 / 1.10)):
+            pick = value & (st == s_) & m
+            if pick.sum() >= 15:
+                out.append(f"    {s_} {g:12} " + line(pick, exam) + roi_bsp(pick))
+    return out
 
 
 # ------------------------------------------------------------------ live model
