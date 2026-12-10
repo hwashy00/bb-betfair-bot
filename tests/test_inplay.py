@@ -51,3 +51,40 @@ def test_scan_finds_a_planted_overreaction(tmp_path):
     line = next(x for x in txt.split("\n") if x.strip().startswith("2.5-4 31-60'"))
     assert "priced 60%" in line and "actual 3" in line and "gap -" in line   # planted: ~35% actual vs 60% priced
     assert "UNDERDOG SCORED" in txt and "lay dog" in txt
+
+
+def _two_goal_path(n=110):
+    """0-0, away (underdog) scores at 25, home (fav) equalises at 75 (path minute)."""
+    out = []
+    for t in range(n):
+        if t < 25:
+            p = [1.8, 3.6, 5.0]
+        elif t < 75:
+            p = [3.2, 3.0, 2.5]
+        else:
+            p = [2.6, 1.7, 9.0]
+        out.append(p)
+    return out
+
+
+def test_goals_and_score_tracking():
+    gl = ip.goals(_two_goal_path())
+    assert [s for _, s in gl] == [2, 0] and abs(gl[0][0] - 25) <= 1 and abs(gl[1][0] - 75) <= 1
+    assert ip.score_at(gl, 30) == (0, 1) and ip.score_at(gl, 90) == (1, 1)
+    assert ip.path_minute(70) == 85 and ip.path_minute(30) == 30
+
+
+def test_late_level_section(tmp_path):
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    bffb._ensure(db)
+    mo, ips = [], []
+    for k in range(120):
+        mid = f"1.{k}"
+        path = [[1.6, 4.0, 6.5]] * 70 + [[2.4, 1.8, 9.0]] * 40   # 0-0 throughout, draw shortens late
+        winner = 0 if k % 4 == 0 else 1                          # fav wins 25% from level late
+        day = f"20{17 + k % 5}-03-0{1 + k % 9}"
+        mo.append((mid, day, day + "T15:00", "A v B", "A", "B", "GB", winner, 1.5, 4, 7, 1.5, 4, 7, 1.45, 4.2, 7.5))
+        ips.append((mid, day, len(path), zlib.compress(json.dumps(path).encode())))
+    bffb._flush(db, mo, [], ips)
+    txt = "\n".join(ip._late_level(db))
+    assert "AT 70' LEVEL" in txt and "fav <1.5" in txt and "won 25%" in txt

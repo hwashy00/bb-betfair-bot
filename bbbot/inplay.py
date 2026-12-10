@@ -48,6 +48,41 @@ def first_goal(path):
     return None
 
 
+def goals(path):
+    """Every goal detected from price jumps: [(path minute, side 0/2)]. Within 2 minutes either
+      - taking the lead: the scorer's win chance rises 8+ points and the other team's falls 5+, or
+      - an equaliser: the other (leading) team's chance crashes 15+ points while the scorer's rises
+    (most of an equaliser's move goes to the draw). Red cards usually move less than both."""
+    probs = [implied(r) for r in path]
+    out, t = [], 2
+    while t < len(probs):
+        a, b = probs[t - 2], probs[t]
+        hit = None
+        if a and b:
+            for side in (0, 2):
+                up, down = b[side] - a[side], a[2 - side] - b[2 - side]
+                if (up >= 0.08 and down >= 0.05) or (down >= 0.15 and up >= 0.02):
+                    hit = side
+        if hit is not None:
+            mid_ = probs[t - 1]
+            t0 = t - 1 if mid_ and (mid_[hit] - a[hit] >= 0.04 or a[2 - hit] - mid_[2 - hit] >= 0.08) else t
+            out.append((t0, hit))
+            t += 4  # don't count the same goal twice while the market settles
+        else:
+            t += 1
+    return out
+
+
+def score_at(gl, t):
+    """(home, away) goals before path minute t."""
+    return sum(1 for m, s in gl if m < t and s == 0), sum(1 for m, s in gl if m < t and s == 2)
+
+
+def path_minute(match_min):
+    """Match minute -> path minute (second half sits after a ~15 minute half-time break)."""
+    return match_min if match_min <= 45 else match_min + HT_SHIFT
+
+
 def match_minute(t):
     return t if t <= 47 else max(46, t - HT_SHIFT)
 
@@ -166,6 +201,7 @@ def run(db) -> str:
             out.append(f"  dog {band:5} n{n:<5} fav {books[key + ('back fav',)].roi()} · draw "
                        f"{books[key + ('back draw',)].roi()} · lay dog {books[key + ('lay dog',)].roi()} · dog "
                        f"{books[key + ('back dog',)].roi()}")
+    out += _late_level(db)
     out += ["", "Caveats: last-traded prices (no spread), ~5-8s in-play bet delay not modelled, goal minute from "
             "prices (±1 min). A real edge should show in BOTH periods and in the calibration gap."]
     return "\n".join(out)
@@ -193,3 +229,76 @@ def _check(db, goals: dict) -> str:
     return (f"Detection check on {n00 + ng} linked matches: goal found in {found / max(ng, 1):.0%} of games that "
             f"had one · false alarm in {fp / max(n00, 1):.0%} of 0-0s · first-half scorer right "
             f"{ok_fh / max(nfh, 1):.0%} of the time (n{nfh})")
+
+
+def _fav_band(p):
+    return "<1.5" if p < 1.5 else "1.5-2.0" if p < 2.0 else "2.0-2.5"
+
+
+def _late_level(db) -> list[str]:
+    """Favourite level late on: priced win chance vs actual, + bets at Betfair prices."""
+    q = ("SELECT m.market_id, m.day, m.winner, m.h5, m.a5, i.path FROM bf_mo m JOIN bf_ip i ON i.market_id=m.market_id "
+         "WHERE i.path IS NOT NULL AND m.winner IS NOT NULL AND m.h5 AND m.a5")
+    cal = defaultdict(lambda: [0, 0.0, 0, 0.0, 0])  # key -> [n, fav priced, fav won, draw priced, draw won]
+    books = defaultdict(Book)
+    for mid, day, winner, h5, a5, blob in db.execute(q):
+        fav_pre = min(h5, a5)
+        if fav_pre >= 2.5:
+            continue
+        fav = 0 if h5 <= a5 else 2
+        path = json.loads(zlib.decompress(blob))
+        gl = goals(path)
+        late = day >= "2019-01-01"
+        for mm in (70, 80):
+            t = path_minute(mm)
+            if t >= len(path):
+                continue
+            hg, ag = score_at(gl, t)
+            if hg != ag:
+                continue
+            pr = implied(path[t])
+            if not pr:
+                continue
+            state = "0-0" if hg == 0 else "score draw"
+            for key in ((mm, _fav_band(fav_pre), state), (mm, "all", "all")):
+                c = cal[key]
+                c[0] += 1
+                c[1] += pr[fav]
+                c[2] += winner == fav
+                c[3] += pr[1]
+                c[4] += winner == 1
+                row = path[t]
+                books[key + ("back fav",)].add(_back(row[fav], winner == fav), late)
+                books[key + ("back draw",)].add(_back(row[1], winner == 1), late)
+                books[key + ("lay fav",)].add(_lay(row[fav], winner == fav), late)
+    out = ["", "FAVOURITE LEVEL LATE ON (score from price jumps; fav = shorter side 5 min before KO, under 2.5)",
+           "priced vs actual win chance · actual < priced = favourite overrated", _score_check(db)]
+    for mm in (70, 80):
+        out.append(f"AT {mm}' LEVEL")
+        for band in ("all", "<1.5", "1.5-2.0", "2.0-2.5"):
+            for state in (("all",) if band == "all" else ("0-0", "score draw")):
+                key = (mm, band, state)
+                n, fp, fw, dp, dw = cal.get(key, (0, 0, 0, 0, 0))
+                if n < 50:
+                    continue
+                out.append(f"  fav {band:7} {state:10} n{n:<5} fav priced {fp / n:.0%} won {fw / n:.0%} · "
+                           f"draw priced {dp / n:.0%} won {dw / n:.0%}")
+                out.append(f"      back fav {books[key + ('back fav',)].roi()} · back draw "
+                           f"{books[key + ('back draw',)].roi()} · lay fav {books[key + ('lay fav',)].roi()}")
+    return out
+
+
+def _score_check(db) -> str:
+    q = ("SELECT f.fthg, f.ftag, i.path FROM bf_link l JOIN fb f ON f.div=l.div AND f.date=l.date AND "
+         "f.home=l.home AND f.away=l.away JOIN bf_ip i ON i.market_id=l.market_id WHERE i.path IS NOT NULL")
+    n = exact = level_ok = 0
+    for fthg, ftag, blob in db.execute(q):
+        gl = goals(json.loads(zlib.decompress(blob)))
+        h, a = score_at(gl, 10 ** 6)
+        n += 1
+        exact += (h, a) == (fthg, ftag)
+        level_ok += (h == a) == (fthg == ftag)
+    if not n:
+        return "Score check: no linked matches yet."
+    return (f"Score check on {n} linked matches: full-time score exactly right {exact / n:.0%} · "
+            f"level-or-not right {level_ok / n:.0%}")

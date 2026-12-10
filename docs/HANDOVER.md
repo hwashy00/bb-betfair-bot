@@ -68,6 +68,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - `inplayscan`: underdog scores first -> priced win chance 2 min later vs actual, bets (back fav / draw, lay dog,
   back dog) at Betfair LTP after 2% commission; first goal detected from price jumps (draw falls; red cards excluded),
   checked against real HT/FT scores of linked matches.
+- inplayscan result (10 Dec, ~50% of matches linked): NO overreaction when the underdog scores first - the scorer
+  wins 1-4 pts MORE often than priced (slight underreaction, both periods). Back fav after it scores +0.8% at LTP,
+  likely gone after spread / delay. 'Lay dog' ★ rows = artefact of laying at LTP (BASIC has no spread).
+  Added: every goal tracked from price jumps (lead + equaliser rules), score check vs real FT scores, and
+  'favourite level late on' (70' / 80', 0-0 vs score draw, fav bands) - priced vs actual + bets.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
