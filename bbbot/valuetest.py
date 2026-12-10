@@ -342,6 +342,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> 
                     lab = f"{lo:.0%}+" if hi > 5 else f"{lo:.0%}-{hi:.0%}"
                     out.append(f"  edge {lab:8} {slab:6} " + line(pick, exam))
     out += _moves_section(hist, d, ii, fs, y, exam, samp, pb, line)
+    out += _lay_section(fs, bsp_ii, y, exam, samp, pb, line, np.array(d.cband, dtype=object)[ii] if d.cband else None)
     out += ["", "EACH-WAY on the exam (standard terms: 5-7 runners 2 places ¼ · 8+ 3 places ⅕ · handicaps 12-15 "
             "3 places ¼, 16+ 4 places ¼; ≤4 runners win only). ROI on the whole EW stake, BOG on both parts:"]
     pos_ii = np.frombuffer(d.pos, dtype=np.uint16)[ii].astype(int)
@@ -376,6 +377,39 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> 
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
     out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def _lay_section(fs, bsp, y, exam, samp, pb, line, cb) -> list[str]:
+    """Lay at BSP the horses the market rates much higher than we do: ours x price <= 1/(1+gap).
+    Profit per £1 lay stake: +0.98 if it loses, -(BSP-1) if it wins. ROI shown per £1 of liability."""
+    ok = (bsp > 1) & (bsp <= 50)
+
+    def lay(pick):
+        n = int(pick.sum())
+        if n < 30:
+            return f"n{n} (too few)"
+        pl = np.where(y[pick] > 0, -(bsp[pick] - 1), 0.98)
+        liab = (bsp[pick] - 1).sum()
+        return (f"n{n:<5} lost {1 - y[pick].mean():.0%} · P/L per £1 stake {pl.mean():+.3f} · "
+                f"ROI on liability {pl.sum() / liab:+.1%} · {line(pick, exam).split(' · ', 2)[-1]}")
+    out = ["", "LAY AT BSP the horses the market likes much more than we do (exam). 'vs same price' BELOW 1 = good lay.",
+           "  gap = how much bigger OUR price is than the bookie's first-show price"]
+    for gap in (0.20, 0.35, 0.50, 1.00):
+        for slab, mask in (("random", exam & samp), ("all", exam)):
+            pick = mask & ok & (pb * fs <= 1 / (1 + gap))
+            out.append(f"  ours ≥{gap:.0%} bigger {slab:6} " + lay(pick))
+    out.append("  ours ≥35% bigger (all), by BSP - laying short ones keeps the liability small:")
+    for lo, hi, lab in ((1, 2.5, "under 6/4"), (2.5, 4, "6/4-3/1"), (4, 7, "3/1-6/1"), (7, 12, "6/1-11/1"),
+                        (12, 51, "11/1+")):
+        pick = exam & ok & (pb * fs <= 1 / 1.35) & (bsp > lo) & (bsp <= hi)
+        out.append(f"    {lab:9} " + lay(pick))
+    if cb is not None:
+        out.append("  ours ≥35% bigger (all), by class:")
+        for lab in sorted(set(cb)):
+            pick = exam & ok & (pb * fs <= 1 / 1.35) & (cb == lab)
+            if pick.sum() >= 30:
+                out.append(f"    {lab:26} " + lay(pick))
+    return out
 
 
 def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
