@@ -1,0 +1,115 @@
+"""Market moves test, 2016-26, jumps only: are horses that get BACKED before the off (price shortening on the
+Betfair exchange) still worth backing - and does it depend on running style (front-runners vs the rest)?
+
+Prices: Betfair historic files (10am, 60 and 10 min before the off, BSP). Style: each horse's usual early
+position from its previous race comments (F front-runner, P prominent, M midfield, H held up).
+You can only act on a steam once it has happened, so bets are settled at the 10-min price and at BSP
+(2% commission), never at the earlier price."""
+from __future__ import annotations
+
+import math
+
+PERIODS = (("2016-19", "2016-01-01", "2019-12-31"), ("2020-23", "2020-01-01", "2023-12-31"),
+           ("2024-26", "2024-01-01", "2099-12-31"))
+MOVES = ((-9.0, -0.30, "steamed 30%+"), (-0.30, -0.15, "steamed 15-30%"), (-0.15, -0.05, "shortened 5-15%"),
+         (-0.05, 0.05, "about the same"), (0.05, 0.25, "drifted 5-25%"), (0.25, 99.0, "drifted 25%+"))
+STYLE = {"F": "front-runner", "P": "prominent", "M": "midfield", "H": "held up", None: "style unknown"}
+BANDS = (3.0, 5.0, 10.0, 20.0, 50.0)
+
+
+def _num(x):
+    return x if isinstance(x, (int, float)) and math.isfinite(x) else None
+
+
+def _band(p: float) -> int:
+    return sum(p >= b for b in BANDS)
+
+
+def collect(hist) -> list[tuple]:
+    """(period, style, move 10am->10min or None, move 60->10min or None, p10, bsp, won) per jumps runner."""
+    from .factors import _bfnorm, _clean_course, code
+
+    db = hist.db
+    bf = {}
+    for day, venue, name, p10am, a10am, p60, a60, p10, a10, bsp, won in db.execute(
+            "SELECT day, venue, name, p10am, a10am, p60, a60, p10, a10, bsp, won FROM bfhist"):
+        bsp, p10 = _num(bsp), _num(p10)
+        if not bsp or bsp <= 1 or not p10 or p10 <= 1 or not (_num(a10) is not None and a10 <= 10):
+            continue
+        e = _num(p10am) if _num(a10am) is not None and a10am <= 60 else None
+        s = _num(p60) if _num(a60) is not None and a60 <= 30 else None
+        bf[(day, _bfnorm(venue), _bfnorm(name))] = (e, s, p10, bsp, int(won or 0))
+    out = []
+    for day, course, typ, horse, style in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, ps.style FROM runs r JOIN races2 ra USING(race_id)"
+            " LEFT JOIN pstyle ps ON ps.race_id = r.race_id AND ps.horse_id = r.horse_id"
+            " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
+        if code(str(typ or "")) not in "HCB":
+            continue
+        hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
+        if not hit:
+            continue
+        e, s, p10, bsp, won = hit
+        per = next((i for i, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
+        if per is None:
+            continue
+        m1 = p10 / e - 1 if e and e > 1 else None
+        m2 = p10 / s - 1 if s and s > 1 else None
+        out.append((per, style, m1, m2, p10, bsp, won))
+    return out
+
+
+def _stats(rows: list[tuple], rate: dict) -> str:
+    rows = [r for r in rows if r[5] <= 50]
+    n = len(rows)
+    if n < 30:
+        return f"n{n} (too few)"
+    w = sum(r[6] for r in rows)
+    e = sum(1 / r[5] for r in rows)
+    adj = sum(rate.get((r[0], _band(r[5])), 1.0) / r[5] for r in rows)
+    roi_b = sum(((r[5] - 1) * 0.98) if r[6] else -1 for r in rows) / n
+    roi_p = sum(((r[4] - 1) * 0.98) if r[6] else -1 for r in rows) / n
+    z = (w - adj) / math.sqrt(max(sum(rate.get((r[0], _band(r[5])), 1.0) / r[5] * (1 - 1 / r[5]) for r in rows), 1e-9))
+    return (f"n{n:<6} won {w:<5} A/E vs BSP {w / e:.2f} · vs same price {w / adj:.2f} (z{z:+.1f}) · "
+            f"ROI at BSP {roi_b:+.1%} · at 10-min price {roi_p:+.1%}")
+
+
+def run(hist) -> str:
+    rows = collect(hist)
+    if not rows:
+        return "No Betfair history matched to jumps runs - run bfhistdl first."
+    # same-price expectation: every runner's win rate per period and BSP band
+    agg: dict = {}
+    for r in rows:
+        if r[5] <= 50:
+            k = (r[0], _band(r[5]))
+            a = agg.setdefault(k, [0, 0.0])
+            a[0] += r[6]
+            a[1] += 1 / r[5]
+    rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
+    out = [f"MARKET MOVES TEST · jumps 2016-26 · {len(rows):,} runners matched to Betfair history",
+           "Bets settled at BSP and at the price 10 min before the off (2% commission, BSP over 50 ignored).",
+           "'vs same price' = wins vs horses at the same BSP in the same years: above 1 = still underpriced.", ""]
+    for idx, lab in ((2, "10am → 10 min before"), (3, "60 min → 10 min before")):
+        out.append(f"PRICE MOVE {lab}")
+        for lo, hi, name in MOVES:
+            g = [r for r in rows if r[idx] is not None and lo <= r[idx] < hi]
+            out.append(f"  {name:16} " + _stats(g, rate))
+        out.append("")
+    for idx, lab in ((2, "10am → 10 min"), (3, "60 → 10 min")):
+        out.append(f"BACKED 15%+ ({lab}) BY RUNNING STYLE")
+        for st in ("F", "P", "M", "H", None):
+            g = [r for r in rows if r[idx] is not None and r[idx] <= -0.15 and r[1] == st]
+            out.append(f"  {STYLE[st]:14} " + _stats(g, rate))
+        g = [r for r in rows if r[idx] is not None and r[idx] <= -0.15 and r[1] in ("P", "M", "H")]
+        out.append(f"  NOT front-runner (P/M/H) " + _stats(g, rate))
+        out.append("")
+    out.append("BACKED 15%+ (60 → 10 min), NOT front-runner, by period (an edge should show in all three):")
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        g = [r for r in rows if r[0] == i and r[3] is not None and r[3] <= -0.15 and r[1] in ("P", "M", "H")]
+        out.append(f"  {name} " + _stats(g, rate))
+    out.append("  (front-runners, same moves) ")
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        g = [r for r in rows if r[0] == i and r[3] is not None and r[3] <= -0.15 and r[1] == "F"]
+        out.append(f"  {name} " + _stats(g, rate))
+    return "\n".join(out)

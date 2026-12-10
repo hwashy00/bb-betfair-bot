@@ -1,0 +1,32 @@
+import random
+import sqlite3
+from types import SimpleNamespace
+
+from bbbot import steamers
+
+
+def test_market_moves_report():
+    rng = random.Random(3)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT, horse TEXT)")
+    db.execute("CREATE TABLE pstyle (race_id TEXT, horse_id TEXT, style TEXT)")
+    db.execute("CREATE TABLE bfhist (day TEXT, venue TEXT, name TEXT, p10am REAL, a10am REAL, p60 REAL, a60 REAL,"
+               " p10 REAL, a10 REAL, bsp REAL, won INTEGER)")
+    for r in range(900):
+        day = ["2017-03-01", "2021-03-01", "2025-03-01"][r % 3]
+        rid = f"r{r}"
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)", (rid, day, "Kelso", "Hurdle", "GB"))
+        winner = rng.randrange(8)
+        for h in range(8):
+            name = f"horse {chr(97 + h)} {r}"
+            bsp = rng.choice([3.0, 6.0, 11.0, 21.0])
+            steam = rng.random() < 0.3
+            db.execute("INSERT INTO runs VALUES (?,?,?)", (rid, f"h{r}{h}", name))
+            db.execute("INSERT INTO pstyle VALUES (?,?,?)", (rid, f"h{r}{h}", rng.choice("FPMH")))
+            db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (day, "Kelso", name, bsp * (1.5 if steam else 1.0), 5, bsp * (1.4 if steam else 1.0), 5,
+                        bsp, 1, bsp, int(h == winner)))
+    txt = steamers.run(SimpleNamespace(db=db))
+    assert "MARKET MOVES TEST" in txt and "steamed 30%+" in txt and "NOT front-runner" in txt
+    assert "2024-26" in txt and "vs same price" in txt
