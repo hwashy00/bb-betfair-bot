@@ -61,3 +61,4 @@ def test_late_money_report():
                        ("m", h, day, "Kelso", name, bsp, int(h == winner), 2.0, *vals))
     txt = steamers.run_late(SimpleNamespace(db=db))
     assert "LATE MONEY TEST" in txt and "10 → 5 min" in txt and "NOT front-runner" in txt and "2024-26" in txt
+    assert "the bot rule" in txt and "held up" in txt
