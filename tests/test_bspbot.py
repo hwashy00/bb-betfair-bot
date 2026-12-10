@@ -62,4 +62,36 @@ def test_match_decide_and_step(tmp_path):
     h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", ("r2", "2026-12-11", json.dumps(rc)))
     h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", ("r1", "2026-12-11", json.dumps(rc1)))
     rep = bspbot.report(h)
-    assert "paper bets: 1 · 1 won · +20.6pt" in rep and "skipped (would have been): 1 · 0 won" in rep
+    assert "value paper bets: 1 · 1 won · +20.6pt" in rep and "skipped: 1 · 0 won" in rep
+
+
+def test_holdup_rule(tmp_path):
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    h.db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT)")
+    h.db.execute("CREATE TABLE runs (race_id TEXT, horse TEXT, style TEXT)")
+    today = datetime.now(timezone.utc).date()
+    for i in range(4):
+        d = (today - timedelta(days=30 * (i + 1))).isoformat()
+        h.db.execute("INSERT INTO races2 VALUES (?,?)", (f"x{i}", d))
+        h.db.execute("INSERT INTO runs VALUES (?,?,?)", (f"x{i}", "Slow Coach (IRE)", "H"))
+        h.db.execute("INSERT INTO runs VALUES (?,?,?)", (f"x{i}", "Pace Setter", "F"))
+    t0 = datetime(2026, 12, 11, 13, 0, tzinfo=timezone.utc)
+    mk = [{"market_id": "1.5", "name": "2m4f Hcap Hrd", "venue": "Ludlow", "start": t0,
+           "runners": {5: "Slow Coach", 6: "Pace Setter"}},
+          {"market_id": "1.6", "name": "6f Hcap", "venue": "Wolverhampton", "start": t0,
+           "runners": {7: "Slow Coach"}}]
+    c = bspbot.holdup_candidates(h.db, mk)
+    assert [(p["horse"], p["market_id"]) for p in c] == [("Slow Coach", "1.5")]
+    assert bspbot.decide_holdup(10.0, 8.8) == "bet" and bspbot.decide_holdup(10.0, 9.5) == "pass"
+    note = FakeNote()
+    bot = bspbot.Bot(SimpleNamespace(), h.db, note, "2026-12-11")
+    seq = iter([10.0, 8.5])
+    bot.prices = lambda ids: {"1.5": {"inplay": False, "runners": {5: (next(seq), 9.0)}}}
+    bot.bsps = lambda ids: {("1.5", 5): 8.0}
+    for p in c:
+        p.update(p10=None, p1=None, decision=None, bsp=None)
+    bot.step(c, t0 - timedelta(minutes=10))
+    bot.step(c, t0 - timedelta(seconds=60))
+    assert "HELD-UP + LATE MONEY" in note.sent[-1] and "Slow Coach" in note.sent[-1]
+    assert h.db.execute("SELECT decision FROM holdpaper").fetchone()[0] == "bet"

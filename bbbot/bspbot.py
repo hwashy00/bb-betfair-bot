@@ -6,6 +6,10 @@ before the off lost (-5%), the rest made about +21%. The bot watches each pick o
   ~1 min before                     -> shortened 10%+ ? SKIP : BET at BSP (paper - no money)
 then stores the actual BSP once the race has gone off. Results settle from the nightly results.
 Every decision goes to Telegram. Runs once a day from cron and exits after the last pick.
+
+Second paper rule (jumps only): HELD-UP horses (usual running style from their recent race comments) that
+shorten 10%+ from 10 min to 1 min before the off -> paper bet at BSP. In the 2016-26 test, held-up jumpers
+backed 10%+ late made about +8% at BSP (+12% when backed 20%+). Only the bets are sent to Telegram.
 """
 from __future__ import annotations
 
@@ -17,6 +21,11 @@ from datetime import datetime, timedelta, timezone
 log = logging.getLogger(__name__)
 
 HORSE_RACING = "7"
+try:
+    from zoneinfo import ZoneInfo
+    _LONDON = ZoneInfo("Europe/London")
+except Exception:  # noqa: BLE001
+    _LONDON = None
 SHORTEN = 1.10  # skip if the 1-min price is 10%+ shorter than the 10-min price
 AT_10 = timedelta(minutes=10, seconds=30)
 AT_1 = timedelta(seconds=75)
@@ -27,11 +36,53 @@ def norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(name or "").lower()))
 
 
+TABLES = {"value": "bsppaper", "holdup": "holdpaper"}
+JUMPS = re.compile(r"\b(hrd|hurdle|chs|chase|nhf|inhf|bumper)\b", re.I)
+
+
 def ensure(db) -> None:
-    db.execute("CREATE TABLE IF NOT EXISTS bsppaper (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
-               " market_id TEXT, sel INTEGER, start TEXT, p10 REAL, p1 REAL, decision TEXT, bsp REAL,"
-               " PRIMARY KEY (day, horse_id))")
+    for t in TABLES.values():
+        db.execute(f"CREATE TABLE IF NOT EXISTS {t} (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
+                   " market_id TEXT, sel INTEGER, start TEXT, p10 REAL, p1 REAL, decision TEXT, bsp REAL,"
+                   " PRIMARY KEY (day, horse_id))")
     db.commit()
+
+
+def usual_styles(db, names: set[str]) -> dict[str, str]:
+    """norm(horse name) -> usual running style F/P/M/H from its last 6 race comments (2+ needed)."""
+    from datetime import date as _d, timedelta as _td
+
+    from .pace import SCORE
+    since = (_d.today() - _td(days=730)).isoformat()
+    seen: dict[str, list] = {}
+    for horse, style in db.execute("SELECT r.horse, r.style FROM runs r JOIN races2 ra USING(race_id)"
+                                   " WHERE ra.date >= ? AND r.style IS NOT NULL ORDER BY ra.date DESC", (since,)):
+        k = norm(horse)
+        if k in names and len(seen.setdefault(k, [])) < 6:
+            seen[k].append(style)
+    out = {}
+    for k, codes in seen.items():
+        codes = [c for c in codes if c in SCORE]
+        if len(codes) >= 2:
+            avg = sum(SCORE[c] for c in codes) / len(codes)
+            out[k] = "F" if avg < 1.6 else "P" if avg < 2.5 else "M" if avg < 3.3 else "H"
+    return out
+
+
+def holdup_candidates(db, markets: list[dict]) -> list[dict]:
+    """Every held-up runner in today's GB/IRE jumps WIN markets."""
+    jumps = [m for m in markets if JUMPS.search(m.get("name") or "")]
+    names = {norm(nm) for m in jumps for nm in m["runners"].values()}
+    sty = usual_styles(db, names)
+    out = []
+    for m in jumps:
+        hhmm = m["start"].astimezone(_LONDON).strftime("%H:%M") if _LONDON else m["start"].strftime("%H:%M")
+        for sel, nm in m["runners"].items():
+            if sty.get(norm(nm)) == "H":
+                out.append({"kind": "holdup", "race_id": m["market_id"], "horse_id": f"bf{sel}", "horse": nm,
+                            "race": f"{m['venue']} {hhmm}", "market_id": m["market_id"], "sel": int(sel),
+                            "start": m["start"]})
+    return out
 
 
 def picks_for(db, day: str) -> list[dict]:
@@ -71,7 +122,17 @@ def decide(p10: float | None, p1: float | None) -> str:
     return "bet"
 
 
+def decide_holdup(p10: float | None, p1: float | None) -> str:
+    """Held-up horse: paper bet only if the money came - 10%+ shorter at 1 min than at 10 min."""
+    if not p1 or not p10:
+        return "missed"
+    return "bet" if p1 * SHORTEN <= p10 else "pass"
+
+
 def message(p: dict) -> str:
+    if p.get("kind") == "holdup":
+        return (f"🐢 HELD-UP + LATE MONEY · PAPER BET at BSP · {p['race']} {p['horse']} · 10m {p['p10']:.2f} → "
+                f"1m {p['p1']:.2f} ({p['p1'] / p['p10'] - 1:+.0%})")
     p10 = f"{p['p10']:.2f}" if p.get("p10") else "-"
     p1 = f"{p['p1']:.2f}" if p.get("p1") else "-"
     head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "missed": "⚠️ missed (no price)"}
@@ -101,7 +162,8 @@ class Bot:
             st = c.market_start_time
             if st.tzinfo is None:
                 st = st.replace(tzinfo=timezone.utc)
-            out.append({"market_id": c.market_id, "venue": (c.event.venue or c.event.name) if c.event else "",
+            out.append({"market_id": c.market_id, "name": getattr(c, "market_name", "") or "",
+                        "venue": (c.event.venue or c.event.name) if c.event else "",
                         "start": st, "runners": {r.selection_id: r.runner_name for r in c.runners or []}})
         return out
 
@@ -122,16 +184,24 @@ class Bot:
         return out
 
     def load(self) -> list[dict]:
-        saved = {r[0]: r for r in self.db.execute(
-            "SELECT horse_id, p10, p1, decision, bsp FROM bsppaper WHERE day=?", (self.day,))}
-        picks = match(picks_for(self.db, self.day), self.markets())
-        for p in picks:
-            s = saved.get(p["horse_id"])
-            p["p10"], p["p1"], p["decision"], p["bsp"] = (s[1], s[2], s[3], s[4]) if s else (None, None, None, None)
+        markets = self.markets()
+        picks = [{**p, "kind": "value"} for p in match(picks_for(self.db, self.day), markets)]
+        try:
+            picks += holdup_candidates(self.db, markets)
+        except Exception:  # noqa: BLE001 - the value rule must run even if styles fail
+            log.exception("bspbot: held-up candidates")
+        for kind, table in TABLES.items():
+            saved = {r[0]: r for r in self.db.execute(
+                f"SELECT horse_id, p10, p1, decision, bsp FROM {table} WHERE day=?", (self.day,))}
+            for p in picks:
+                if p["kind"] != kind:
+                    continue
+                s = saved.get(p["horse_id"])
+                p["p10"], p["p1"], p["decision"], p["bsp"] = (s[1], s[2], s[3], s[4]) if s else (None,) * 4
         return picks
 
     def save(self, p: dict) -> None:
-        self.db.execute("INSERT OR REPLACE INTO bsppaper VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        self.db.execute(f"INSERT OR REPLACE INTO {TABLES[p.get('kind', 'value')]} VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                         (self.day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["market_id"], p["sel"],
                          p["start"].isoformat(), p["p10"], p["p1"], p["decision"], p["bsp"]))
         self.db.commit()
@@ -152,9 +222,11 @@ class Bot:
             b = books.get(p["market_id"]) or {}
             px = None if b.get("inplay") else (b.get("runners") or {}).get(p["sel"])
             p["p1"] = px[0] if px else None
-            p["decision"] = decide(p["p10"], p["p1"])
+            hold = p.get("kind") == "holdup"
+            p["decision"] = decide_holdup(p["p10"], p["p1"]) if hold else decide(p["p10"], p["p1"])
             self.save(p)
-            self.note.send(message(p))
+            if not hold or p["decision"] == "bet":
+                self.note.send(message(p))
         want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
                     and now < p["start"] + GIVE_UP_BSP]
         if want_bsp:
@@ -171,8 +243,11 @@ class Bot:
         if not picks:
             log.info("bspbot: nothing on the value list for %s", self.day)
             return
-        self.note.send(f"🤖 BSP paper bot on: watching {len(picks)} value picks today. Rule: back at BSP unless "
-                       f"it shortens 10%+ from 10 min to 1 min before the off. No money involved.")
+        nv = sum(p["kind"] == "value" for p in picks)
+        nh = len(picks) - nv
+        self.note.send(f"🤖 Paper bots on (no money): {nv} value picks – back at BSP unless it shortens 10%+ from "
+                       f"10 min to 1 min before the off · 🐢 {nh} held-up jumpers watched – paper bet at BSP only if "
+                       f"it shortens 10%+ in those 9 minutes.")
         while True:
             now = datetime.now(timezone.utc)
             if now.hour >= stop_hour_utc:
@@ -184,30 +259,28 @@ class Bot:
             except Exception:  # noqa: BLE001
                 log.exception("bspbot step")
             time.sleep(poll)
-        bets = [p for p in picks if p["decision"] == "bet"]
+        bets = [p for p in picks if p["decision"] == "bet" and p["kind"] == "value"]
         skips = [p for p in picks if p["decision"] == "skip"]
-        self.note.send(f"🤖 BSP paper bot done for {self.day}: {len(bets)} paper bets, {len(skips)} skipped. "
-                       f"Results tomorrow at 17:30.")
+        hb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "holdup"]
+        self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
+                       f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
 
 
-def report(hist) -> str:
-    """Settled paper bets (and the skips, to see if skipping helps), from the stored BSP + results."""
-    ensure(hist.db)
-    rows = hist.db.execute("SELECT day, race_id, horse_id, horse, decision, bsp FROM bsppaper"
-                           " WHERE decision IN ('bet', 'skip')").fetchall()
-    if not rows:
-        return "🤖 BSP paper bot: nothing yet"
+def _settle(hist, table: str, decisions: tuple) -> dict:
+    rows = hist.db.execute(f"SELECT day, race_id, horse_id, horse, decision, bsp FROM {table}"
+                           f" WHERE decision IN ({','.join('?' * len(decisions))})", decisions).fetchall()
     days = {r[0] for r in rows}
     won, by_name = {}, {}
-    for d, rc in hist.races():
-        if d not in days:
-            continue
-        for rn in rc.get("runners") or []:
-            pos = str(rn.get("position") or "").strip()
-            if pos:
-                won[(rc.get("race_id"), rn.get("horse_id"))] = pos == "1"
-                by_name[(d, norm(rn.get("horse")))] = pos == "1"
-    agg = {"bet": [0, 0, 0.0], "skip": [0, 0, 0.0]}
+    if days:
+        for d, rc in hist.races():
+            if d not in days:
+                continue
+            for rn in rc.get("runners") or []:
+                pos = str(rn.get("position") or "").strip()
+                if pos:
+                    won[(rc.get("race_id"), rn.get("horse_id"))] = pos == "1"
+                    by_name[(d, norm(rn.get("horse")))] = pos == "1"
+    agg = {d: [0, 0, 0.0] for d in decisions}
     for day, rid, hid, horse, dec, bsp in rows:
         w = won.get((rid, hid), by_name.get((day, norm(horse))))
         if w is None or not bsp:
@@ -216,9 +289,18 @@ def report(hist) -> str:
         a[0] += 1
         a[1] += w
         a[2] += (bsp - 1) * 0.98 if w else -1.0
+    return agg
+
+
+def report(hist) -> str:
+    """Settled paper bets (and the skips/passes, to see whether the filter helps), from stored BSP + results."""
+    ensure(hist.db)
     parts = []
-    for dec, lab in (("bet", "paper bets"), ("skip", "skipped (would have been)")):
-        n, w, pl = agg[dec]
-        if n:
-            parts.append(f"{lab}: {n} · {w} won · {pl:+.1f}pt (ROI {pl / n:+.0%})")
-    return "🤖 BSP paper bot so far (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "none settled yet")
+    for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"))),
+                          ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed")))):
+        agg = _settle(hist, table, tuple(k for k, _ in labels))
+        for dec, lab in labels:
+            n, w, pl = agg[dec]
+            if n:
+                parts.append(f"{lab}: {n} · {w} won · {pl:+.1f}pt (ROI {pl / n:+.0%})")
+    return "Paper bots so far (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "nothing settled yet")
