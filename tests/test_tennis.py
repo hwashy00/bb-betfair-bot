@@ -69,3 +69,12 @@ def test_run_on_simulated_tour(tmp_path):
     n = int(txt.split("TENNIS · ")[1].split(" ")[0])
     assert n > 3900 and f"{n} with point stats" in txt
     assert "UNLUCKY LOSER (≥50% PTS)" in txt and "Pinnacle" in txt and " p=" in txt
+
+
+def test_odds_links_follow_the_page():
+    html = ('<a HREF="hrjk-85Hyt/2026/2026.xlsx">2026</a> <a HREF="hrjk-85Hyt/2012/2012.xls">2012</a> '
+            '<a href=\'hrjk-85Hyt/2025w/2025.xlsx\'>WTA</a>')
+    links = tn.parse_links(html, "https://www.tennis-data.co.uk/alldata.php")
+    assert (2026, "ATP", "https://www.tennis-data.co.uk/hrjk-85Hyt/2026/2026.xlsx") in links
+    assert (2025, "WTA", "https://www.tennis-data.co.uk/hrjk-85Hyt/2025w/2025.xlsx") in links
+    assert all(y != 2012 for y, _, _ in links)  # old .xls years skipped

@@ -99,6 +99,22 @@ def odds_rows(content: bytes, tour: str) -> list[tuple]:
     return out
 
 
+def odds_links(s) -> list[tuple[int, str, str]]:
+    """(year, 'ATP'/'WTA', absolute url) read from the data page each time - the site moved its files under a
+    changing folder name in 2026, so links are never hard-coded."""
+    r = s.get(f"{TD}/alldata.php", timeout=30)
+    r.raise_for_status()
+    return parse_links(r.text, r.url)
+
+
+def parse_links(html: str, base: str) -> list[tuple[int, str, str]]:
+    from urllib.parse import urljoin
+    out = []
+    for href, year, w in re.findall(r'href=["\']?([^"\' >]*?(\d{4})(w?)/\d{4}\.xlsx)', html, re.I):
+        out.append((int(year), "WTA" if w else "ATP", urljoin(base, href)))
+    return sorted(set(out))
+
+
 def download(path: str) -> str:
     import requests
     db = connect(path)
@@ -128,23 +144,30 @@ def download(path: str) -> str:
         db.commit()
         got[tour] += len(rows)
     out.append("stats: " + ", ".join(f"{k} {v} matches" for k, v in sorted(got.items())) if got else "stats: none")
-    this_year = date.today().year
     ogot = defaultdict(int)
-    for year in range(FIRST_YEAR, this_year + 1):
-        for tour, url in (("ATP", f"{TD}/{year}/{year}.xlsx"), ("WTA", f"{TD}/{year}w/{year}.xlsx")):
-            try:
-                r = s.get(url, timeout=60)
-                if r.status_code != 200:
-                    out.append(f"odds {tour} {year}: HTTP {r.status_code}")
-                    continue
-                rows = odds_rows(r.content, tour)
-            except Exception as e:  # noqa: BLE001
-                out.append(f"odds {tour} {year}: {str(e)[:80]}")
+    try:
+        links = odds_links(s)
+    except Exception as e:  # noqa: BLE001
+        links = []
+        out.append(f"odds page failed: {str(e)[:120]}")
+    if not links:
+        out.append("odds: no file links found on tennis-data.co.uk/alldata.php - the page layout has changed")
+    for year, tour, url in links:
+        if year < FIRST_YEAR:
+            continue
+        try:
+            r = s.get(url, timeout=60)
+            if r.status_code != 200:
+                out.append(f"odds {tour} {year}: HTTP {r.status_code}")
                 continue
-            db.executemany("INSERT OR REPLACE INTO todds VALUES (" + ",".join("?" * 17) + ")", rows)
-            db.commit()
-            ogot[tour] += len(rows)
-            time.sleep(0.5)
+            rows = odds_rows(r.content, tour)
+        except Exception as e:  # noqa: BLE001
+            out.append(f"odds {tour} {year}: {str(e)[:80]}")
+            continue
+        db.executemany("INSERT OR REPLACE INTO todds VALUES (" + ",".join("?" * 17) + ")", rows)
+        db.commit()
+        ogot[tour] += len(rows)
+        time.sleep(0.5)
     out.append("odds: " + ", ".join(f"{k} {v} matches" for k, v in sorted(ogot.items())))
     return "\n".join(out)
 
