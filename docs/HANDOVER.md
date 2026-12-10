@@ -95,6 +95,12 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   Needs aces: ts got EXTRA columns (aces, df, 1st in, svc games, height, hand, rank, minutes) - re-run tennisdl.
   `tennisdl --copy` = snapshot + link Betfair + download stats into tennis_copy.sqlite; `bftennisdl --markets` lists
   the tennis market types in Betfair's free files (for games-line prices).
+- `tennismodel [--copy]` (bbbot/tennismodel.py): our own tennis price - Elo overall + surface, serve/return point
+  model -> match chance (game/tiebreak/set maths), unlucky last result, aces/return x court speed, lefty, fatigue
+  (minutes 3d, matches 14d, rest), h2h. Logistic per tour, walk-forward from 2016: own alone + blend with market
+  (Benter). Bets at 5%+ value, fav/dog apart, Pinnacle/best/BF; log loss vs market; blend weights as z-scores.
+- bftennisdl: NO country filter since 10 Dec - from 2024 most tennis markets have a blank country and were skipped
+  (probe: 41 of 103 files on 12 Nov 2026). `bftennisdl --probe` compares. Re-run --from=2023-01-01 fills the gap.
 - `bftennisdl [--from=] [--link]` (bbbot/bftennis.py): Betfair BASIC tennis MATCH_ODDS, singles, PRE-MATCH ONLY
   (no in-play kept) -> tbf (LTP 2h before scheduled start + last trade before in-play, pre-match tick count, winner),
   linked to todds -> tbf_link (bf_ok=0 when Betfair has no/different winner, e.g. walkovers void). Countries asked
