@@ -211,6 +211,60 @@ def report(hist) -> str:
             f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}" + moved)
 
 
+def results(hist, day: str) -> str:
+    """Every value-list horse for `day`, settled: where it finished, the price logged vs BSP/SP, and the P/L
+    to 1pt win at the logged price (each-way rows also show what 1pt EW returned, standard terms)."""
+    _ensure(hist.db)
+    from .valuetest import ew_terms
+    rows = hist.db.execute("SELECT race_id, horse_id, horse, race, price, bookie, COALESCE(watch, 0) FROM valuepicks"
+                           " WHERE day=? ORDER BY race", (day,)).fetchall()
+    if not rows:
+        return f"Nothing logged for {day}."
+    races = {}
+    for d, rc in hist.races():
+        if d == day:
+            races[rc.get("race_id")] = rc
+    lines, tot_w, tot_ew, n_w, n_ew, wins, places, unsettled = [f"💷 Value list results {day} (1pt each)"], 0.0, 0.0, 0, 0, 0, 0, 0
+    for rid, hid, horse, race, px, bk, watch in rows:
+        rc = races.get(rid)
+        rn = next((r for r in (rc or {}).get("runners") or [] if r.get("horse_id") == hid), None)
+        pos = str((rn or {}).get("position") or "").strip()
+        if not rn or not pos:
+            unsettled += 1
+            lines.append(f"  ⏳ {race} {horse} {px:.2f} – no result yet")
+            continue
+        name = str(rc.get("race_name") or "").lower()
+        hcap = "handicap" in name or "h'cap" in name
+        field = sum(str(r.get("position") or "").strip() not in ("", "NR") for r in rc.get("runners") or []) or len(rc["runners"])
+        pl, fr = ew_terms([field], [hcap])
+        pl, fr = int(pl[0]), float(fr[0])
+        won = pos == "1"
+        placed = pos.isdigit() and int(pos) <= pl
+        win_pl = (px - 1) if won else -1.0
+        bsp, sp = _f(rn.get("bsp")), _f(rn.get("sp_dec"))
+        mark = "🏆" if won else "🥈" if placed else "❌"
+        extra = ""
+        if not watch:
+            tot_w += win_pl
+            n_w += 1
+            wins += won
+            places += placed
+            if field >= 8:
+                ew = win_pl + (((px - 1) * fr) if placed else -1.0)
+                tot_ew += ew
+                n_ew += 1
+                extra = f" · EW {ew:+.2f}"
+        tag = " (watch)" if watch else ""
+        lines.append(f"  {mark} {race} {horse}{tag}: {pos}/{field} · took {px:.2f} {bk} · SP {sp or '-'} · BSP "
+                     f"{bsp or '-'} · win {win_pl:+.2f}{extra}")
+    if n_w:
+        lines.append(f"\nBetting list: {n_w} bets · {wins} won · {places} placed · win P/L {tot_w:+.2f}pt "
+                     f"(ROI {tot_w / n_w:+.0%})" + (f" · EW ones ({n_ew}) {tot_ew:+.2f}pt" if n_ew else ""))
+    if unsettled:
+        lines.append(f"{unsettled} without a result yet – results download at 17:30, or run again later")
+    return "\n".join(lines)
+
+
 def moves(hist, api, model: dict | None, day: str) -> str:
     """Every horse on the value list for `day`: our price, the price we logged, and the best bookie price now."""
     _ensure(hist.db)

@@ -196,3 +196,23 @@ def test_t24_and_slip_dedupes_across_time_formats():
              "star": True}]
     out = slip(vp, core)
     assert out.count("Supreme George") == 1 and "💷🎯" in out
+
+
+def test_results_for_a_day(tmp_path):
+    import json
+
+    from bbbot import values
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    rc = {"race_id": "r1", "race_name": "Handicap Chase", "course": "Bangor",
+          "runners": [{"horse_id": f"h{i}", "horse": f"H{i}", "position": str(i + 1), "bsp": "9.0", "sp_dec": "8.0"}
+                      for i in range(10)]}
+    h.db.execute("INSERT INTO races (day, race_id, raw) VALUES (?,?,?)", ("2026-12-10", "r1", json.dumps(rc)))
+    values.log(h, [{"race_id": "r1", "horse_id": "h0", "horse": "H0", "race": "Bangor 13:00", "ours": 0.2, "price": 10.0,
+                    "bookie": "Hill"},
+                   {"race_id": "r1", "horse_id": "h2", "horse": "H2", "race": "Bangor 13:00", "ours": 0.1, "price": 15.0,
+                    "bookie": "Sky"}], "2026-12-10")
+    out = values.results(h, "2026-12-10")
+    assert "🏆" in out and "H0" in out and "win +9.00" in out and "🥈" in out and "2 bets · 1 won · 2 placed" in out
+    assert "win P/L +8.00pt" in out
+    assert "Nothing logged" in values.results(h, "2026-12-11")
