@@ -277,9 +277,52 @@ def _points_share(st, for_winner: bool):
     return share if for_winner else 1 - share
 
 
+SET_RE = re.compile(r"(\d+)-(\d+)(?:\(\d+\))?")
+
+
+def features(st, is_w: bool) -> dict:
+    """What happened to one player in a stats row (Sackmann scores are from the winner's side):
+    tiebreaks won/lost, games for/against, break points created/conceded, close deciding-set loss, retirement."""
+    score = (st[9] or "").upper()
+    retired = any(x in score for x in ("RET", "W/O", "DEF", "ABD", "UNK"))
+    sets = [(int(a), int(b)) for a, b in SET_RE.findall(score)]
+    if not is_w:
+        sets = [(b, a) for a, b in sets]
+    tb_won = sum(1 for a, b in sets if (a, b) == (7, 6))
+    tb_lost = sum(1 for a, b in sets if (a, b) == (6, 7))
+    gf, ga = sum(a for a, _ in sets), sum(b for _, b in sets)
+    # break points the player CREATED = break points the opponent FACED
+    w_bpf, l_bpf = st[16], st[18]
+    bp_for, bp_against = (l_bpf, w_bpf) if is_w else (w_bpf, l_bpf)
+    best_of = st[6] or 3
+    decider = len(sets) == best_of and not retired
+    a, b = sets[-1] if sets else (0, 0)
+    close_decider_loss = decider and b > a and (b - a <= 2)
+    return {"retired": retired, "tb_won": tb_won, "tb_lost": tb_lost, "gf": gf, "ga": ga,
+            "bp_for": bp_for, "bp_against": bp_against, "close_decider_loss": close_decider_loss}
+
+
+# more ways to lose unluckily (Harry, 10 Dec) - back the LOSER next match; a retirement/walkover never counts
+UNLUCKY = (
+    ("lost 2+ tiebreaks", lambda f, sh: f["tb_lost"] >= 2),
+    ("lost 2+ tiebreaks, ≥50% pts", lambda f, sh: f["tb_lost"] >= 2 and sh is not None and sh >= 0.50),
+    ("made more break points than winner", lambda f, sh: f["bp_for"] is not None and f["bp_against"] is not None
+     and f["bp_for"] > f["bp_against"]),
+    ("made 3+ more break points", lambda f, sh: f["bp_for"] is not None and f["bp_against"] is not None
+     and f["bp_for"] >= f["bp_against"] + 3),
+    ("won more games but lost", lambda f, sh: f["gf"] > f["ga"]),
+    ("lost a close deciding set (≤2 games/TB)", lambda f, sh: f["close_decider_loss"]),
+    ("lost close decider, ≥50% pts", lambda f, sh: f["close_decider_loss"] and sh is not None and sh >= 0.50),
+    ("any unlucky sign + ≥50% pts", lambda f, sh: sh is not None and sh >= 0.50 and (
+        f["tb_lost"] >= 2 or f["gf"] > f["ga"] or f["close_decider_loss"]
+        or (f["bp_for"] or 0) > (f["bp_against"] or 0))),
+    ("unlucky loser ≥52% pts, no retirements", lambda f, sh: sh is not None and sh >= 0.52),
+)
+
+
 def run(path: str, seed: int = 9) -> str:
     db = connect(path)
-    hist = defaultdict(lambda: deque(maxlen=3))      # player key -> (won, pts share, surface)
+    hist = defaultdict(lambda: deque(maxlen=3))      # player key -> (won, pts share, surface, features)
     surf = defaultdict(lambda: defaultdict(lambda: [0, 0]))  # player -> surface -> [wins, matches]
     tot = defaultdict(lambda: [0, 0])
     pools = defaultdict(list)                         # (book, band, late) -> P/L of every possible bet
@@ -289,7 +332,7 @@ def run(path: str, seed: int = 9) -> str:
     tk = sorted(t for (t,) in db.execute("SELECT ticks FROM tbf_link WHERE bf_ok=1 AND ticks IS NOT NULL"))
     busy = tk[len(tk) // 2] if tk else None
     angles = ("unlucky loser (≥50% pts)", "unlucky loser (≥52% pts)", "bad run, ok points",
-              "wrong-surface slump, now on best surface", "fade lucky winner (<48% pts)")
+              "wrong-surface slump, now on best surface", "fade lucky winner (<48% pts)") + tuple(a for a, _ in UNLUCKY)
     for m in matched(db):
         n_all += 1
         late = m["mdate"] >= SPLIT
@@ -325,19 +368,21 @@ def run(path: str, seed: int = 9) -> str:
             opp = players[1][0] if key == players[0][0] else players[0][0]
             fired = []
             if h:
-                lw, ls, _ = h[-1]
+                lw, ls, _, lf = h[-1]
                 if not lw and ls is not None and ls >= 0.50:
                     fired.append(("unlucky loser (≥50% pts)", key))
                 if not lw and ls is not None and ls >= 0.52:
                     fired.append(("unlucky loser (≥52% pts)", key))
                 if lw and ls is not None and ls < 0.48:
                     fired.append(("fade lucky winner (<48% pts)", opp))
+                if not lw and lf and not lf["retired"]:
+                    fired += [(ang, key) for ang, test in UNLUCKY if test(lf, ls)]
             if len(h) == 3:
-                losses = sum(1 for w, _, _ in h if not w)
-                shares = [x for _, x, _ in h if x is not None]
+                losses = sum(1 for w, *_ in h if not w)
+                shares = [x for _, x, *_ in h if x is not None]
                 if losses >= 2 and len(shares) == 3 and sum(shares) / 3 >= 0.49:
                     fired.append(("bad run, ok points", key))
-                if losses >= 2 and all(sf != s_ for w, _, sf in h if not w) and s_:
+                if losses >= 2 and all(sf != s_ for w, _, sf, _ in h if not w) and s_:
                     t, sv = tot[key], surf[key][s_]
                     if t[1] >= 20 and sv[1] >= 10 and sv[0] / sv[1] >= t[0] / t[1] + 0.08:
                         fired.append(("wrong-surface slump, now on best surface", key))
@@ -353,7 +398,7 @@ def run(path: str, seed: int = 9) -> str:
             n_stats += 1
         for key, is_w in players:
             share = _points_share(st, is_w) if st else None
-            hist[key].append((is_w, share, s_))
+            hist[key].append((is_w, share, s_, features(st, is_w) if st else None))
             tot[key][1] += 1
             tot[key][0] += is_w
             if s_:

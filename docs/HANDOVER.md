@@ -84,6 +84,10 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   best surface, fade lucky winner (<48% points) - ROI at Pinnacle / best / avg / B365, random p, 2013-18 | 2019+.
   First result: unlucky loser ≥52% points n434: Pinnacle +8.0%±5.6 [+9.6|+6.8] p .034, B365 +5.7%, avg +4.7% p .014
   (≥50% ≈ breakeven - a gradient). Fade lucky winner +3.7% Pinnacle p .09. Wrong-surface slump: nothing.
+- tennisscan extra unlucky-loser types (UNLUCKY in tennis.py, from the Sackmann score + break points): lost 2+
+  tiebreaks (± ≥50% pts), made more / 3+ more break points than the winner, won more games but lost, lost a close
+  deciding set (≤2 games/TB, ± ≥50% pts), any sign + ≥50% pts, ≥52% pts without retirements. Retirements/walkovers
+  never count. `tennisscan --copy [--link]` = run on a snapshot (safe during bftennisdl; --link links Betfair so far).
 - `bftennisdl [--from=] [--link]` (bbbot/bftennis.py): Betfair BASIC tennis MATCH_ODDS, singles, PRE-MATCH ONLY
   (no in-play kept) -> tbf (LTP 2h before scheduled start + last trade before in-play, pre-match tick count, winner),
   linked to todds -> tbf_link (bf_ok=0 when Betfair has no/different winner, e.g. walkovers void). Countries asked

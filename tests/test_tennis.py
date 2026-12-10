@@ -95,3 +95,24 @@ def test_odds_links_follow_the_page():
     assert (2026, "ATP", "https://www.tennis-data.co.uk/hrjk-85Hyt/2026/2026.xlsx") in links
     assert (2025, "WTA", "https://www.tennis-data.co.uk/hrjk-85Hyt/2025w/2025.xlsx") in links
     assert all(y != 2012 for y, _, _ in links)  # old .xls years skipped
+
+
+def test_features_from_score():
+    # winner won 7-6 6-7 7-6: loser lost 2 tiebreaks, won 1; games 19-20 for the loser
+    st = [None] * 20
+    st[6], st[9], st[16], st[18] = 3, "7-6(4) 6-7(2) 7-6(5)", 9, 4  # winner faced 9 bps, loser faced 4
+    f = tn.features(st, False)
+    assert f["tb_lost"] == 2 and f["tb_won"] == 1 and (f["gf"], f["ga"]) == (19, 20)
+    assert f["bp_for"] == 9 and f["bp_against"] == 4 and f["close_decider_loss"] and not f["retired"]
+    w = tn.features(st, True)
+    assert w["tb_won"] == 2 and w["bp_for"] == 4 and not w["close_decider_loss"]
+    # loser won more games: 0-6 7-6 7-6 from the winner's side
+    st[9] = "0-6 7-6(1) 7-6(3)"
+    assert tn.features(st, False)["gf"] > tn.features(st, False)["ga"]
+    st[9] = "6-3 2-1 RET"
+    assert tn.features(st, False)["retired"]
+    st[6], st[9] = 5, "6-4 4-6 6-3 3-6 9-7"
+    f = tn.features(st, False)
+    assert f["close_decider_loss"] and f["tb_lost"] == 0
+    st[9] = "6-4 4-6 6-1"  # best of 5 but only 3 sets: no decider
+    assert not tn.features(st, False)["close_decider_loss"]

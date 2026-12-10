@@ -1545,13 +1545,26 @@ def cmd_tennisdl(cfg: Config) -> None:
 
 
 def cmd_tennisscan(cfg: Config) -> None:
-    """Tennis unlucky losers / lucky winners / wrong-surface slumps, ROI-first. Printed + Telegram (--quiet)."""
+    """Tennis unlucky losers / lucky winners / wrong-surface slumps, ROI-first. Printed + Telegram (--quiet).
+    --copy = run on a snapshot (safe while bftennisdl downloads); --copy --link also links the Betfair markets so far."""
     from . import dixoncoles, tennis
     from .notify import Notifier
 
     base = Path(cfg.db_path).resolve().parent
     t = time.time()
-    text = tennis.run(str(base / "tennis.sqlite")) + f"\n({time.time() - t:.0f}s)"
+    path = str(base / "tennis.sqlite")
+    if "--copy" in sys.argv:  # snapshot first, so a running bftennisdl isn't blocked by the scan's reads
+        import sqlite3 as _sq
+        cp = str(base / "tennis_copy.sqlite")
+        src, dst = _sq.connect(path, timeout=300), _sq.connect(cp)
+        src.backup(dst)
+        src.close()
+        dst.close()
+        path = cp
+        if "--link" in sys.argv:  # Betfair markets downloaded so far -> link them in the copy
+            from . import bftennis
+            print(bftennis.link(tennis.connect(cp)))
+    text = tennis.run(path) + f"\n({time.time() - t:.0f}s)"
     print(text)
     if "--quiet" not in sys.argv:
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
@@ -1684,7 +1697,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tune", action="store_true", help="inplayscan: tune the goal detector on real scores")
     ap.add_argument("--det", default=None, help="inplayscan: detector up,down,eq,window e.g. 0.06,0.03,0.10,3")
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle")
-    ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link")
+    ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
+    ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
     ap.add_argument("--markets", action="store_true", help="bfcricketdl: list cricket market types and stop")
     ap.add_argument("--comm", default=None, help="formscan: Betfair commission, e.g. 0.02")
     ap.add_argument("--odds", action="store_true", help="statsprobe: check historical corner / card odds instead")
