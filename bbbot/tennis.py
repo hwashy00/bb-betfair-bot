@@ -43,6 +43,8 @@ def connect(path: str) -> sqlite3.Connection:
     db.execute("""CREATE TABLE IF NOT EXISTS todds (tour TEXT, mdate TEXT, tournament TEXT, surface TEXT,
                   series TEXT, round TEXT, winner TEXT, loser TEXT, comment TEXT, b365w REAL, b365l REAL, psw REAL,
                   psl REAL, maxw REAL, maxl REAL, avgw REAL, avgl REAL, PRIMARY KEY (tour, mdate, winner, loser))""")
+    from .bftennis import ensure
+    ensure(db)  # Betfair tables (bftennisdl), empty until downloaded
     db.commit()
     return db
 
@@ -236,6 +238,12 @@ class Roi:
 
 
 BOOKS = (("Pinnacle", "ps"), ("best", "max"), ("average", "avg"), ("Bet365", "b365"))
+# Betfair (bftennisdl + link), after commission on winnings. "Pin same" = Pinnacle on exactly the Betfair-linked
+# matches, so the two can be compared like for like; "BF busy" = pre-off price, only markets with at least the
+# median number of pre-match price changes (thin markets' last trade may not be a price you'd get)
+BF_BOOKS = ("BF early (-2h)", "BF pre-off", "BF busy", "Pin same")
+ALL_BOOKS = tuple(b for b, _ in BOOKS) + BF_BOOKS
+COMM = 0.02
 SPLIT = "2019-01-01"
 
 
@@ -246,9 +254,11 @@ def matched(db):
         for wk in sk_keys(r[7]):
             for lk in sk_keys(r[8]):
                 idx[(r[0], wk, lk)].append(r)
-    q = "SELECT * FROM todds ORDER BY mdate"
-    cols = [c[1] for c in db.execute("PRAGMA table_info(todds)")]
-    for o in db.execute(q):
+    q = ("SELECT o.*, l.ew, l.el, l.prew, l.prel, l.ticks, l.bf_ok FROM todds o "
+         "LEFT JOIN tbf_link l USING (tour, mdate, winner, loser) ORDER BY o.mdate")
+    cur = db.execute(q)
+    cols = [c[0] for c in cur.description]
+    for o in cur:
         m = dict(zip(cols, o))
         cands = idx.get((m["tour"], td_key(m["winner"]), td_key(m["loser"])), [])
         md = date.fromisoformat(m["mdate"])
@@ -275,7 +285,9 @@ def run(path: str, seed: int = 9) -> str:
     pools = defaultdict(list)                         # (book, band, late) -> P/L of every possible bet
     picks = defaultdict(lambda: defaultdict(list))
     roi = defaultdict(Roi)
-    n_all = n_stats = 0
+    n_all = n_stats = n_bf = 0
+    tk = sorted(t for (t,) in db.execute("SELECT ticks FROM tbf_link WHERE bf_ok=1 AND ticks IS NOT NULL"))
+    busy = tk[len(tk) // 2] if tk else None
     angles = ("unlucky loser (≥50% pts)", "unlucky loser (≥52% pts)", "bad run, ok points",
               "wrong-surface slump, now on best surface", "fade lucky winner (<48% pts)")
     for m in matched(db):
@@ -286,6 +298,15 @@ def run(path: str, seed: int = 9) -> str:
         if players[0][0] == players[1][0]:  # can't tell the two apart (same surname + initial) - skip
             continue
         prices = {bk: (m[f"{c}w"], m[f"{c}l"]) for bk, c in BOOKS}
+        net = {}  # Betfair books: commission on winnings
+        if m.get("bf_ok"):
+            n_bf += 1
+            prices["BF early (-2h)"] = (m["ew"], m["el"])
+            prices["BF pre-off"] = (m["prew"], m["prel"])
+            if busy is not None and (m["ticks"] or 0) >= busy:
+                prices["BF busy"] = (m["prew"], m["prel"])
+            prices["Pin same"] = (m["psw"], m["psl"])
+            net = {"BF early (-2h)", "BF pre-off", "BF busy"}
         band_ref = {True: m["avgw"] or m["maxw"], False: m["avgl"] or m["maxl"]}
         bet_pl = {}
         for key, is_w in players:
@@ -295,7 +316,7 @@ def run(path: str, seed: int = 9) -> str:
             for bk, (pw, plo) in prices.items():
                 pr = pw if is_w else plo
                 if pr and pr > 1:
-                    v = pr - 1 if is_w else -1.0
+                    v = (pr - 1) * ((1 - COMM) if bk in net else 1) if is_w else -1.0
                     bet_pl[(key, bk)] = (v, band)
                     pools[(bk, band, late)].append(v)
         # angles fire from history BEFORE this match
@@ -321,7 +342,7 @@ def run(path: str, seed: int = 9) -> str:
                     if t[1] >= 20 and sv[1] >= 10 and sv[0] / sv[1] >= t[0] / t[1] + 0.08:
                         fired.append(("wrong-surface slump, now on best surface", key))
             for ang, who in fired:
-                for bk, _ in BOOKS:
+                for bk in ALL_BOOKS:
                     if (who, bk) in bet_pl:
                         v, band = bet_pl[(who, bk)]
                         roi[(ang, bk)].add(v, late)
@@ -354,10 +375,15 @@ def run(path: str, seed: int = 9) -> str:
     for ang in angles:
         n = max((roi[(ang, bk)].n for bk, _ in BOOKS), default=0)
         out.append(f"{ang.upper()}  (n{n})")
-        for bk, _ in BOOKS:
+        for bk in ALL_BOOKS:
             r = roi.get((ang, bk))
             if r and r.n:
-                out.append(f"   {bk:9} n{r.n:<5} {r.text(pv.get((ang, bk)))}")
+                out.append(f"   {bk:14} n{r.n:<5} {r.text(pv.get((ang, bk)))}")
+    if n_bf:
+        out.insert(2, f"Betfair: {n_bf} matches with exchange prices (2% commission; BF busy = ≥{busy} pre-match "
+                      "price changes; Pin same = Pinnacle on those same matches)")
+    else:
+        out.insert(2, "Betfair: no exchange prices yet (run bftennisdl)")
     if n_stats < 0.5 * max(n_all, 1):
         out.append(f"\n⚠ only {n_stats}/{n_all} odds rows matched to point stats - name matching needs a look")
     return "\n".join(out)

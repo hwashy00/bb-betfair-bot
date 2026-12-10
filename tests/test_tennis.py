@@ -69,6 +69,23 @@ def test_run_on_simulated_tour(tmp_path):
     n = int(txt.split("TENNIS · ")[1].split(" ")[0])
     assert n > 3900 and f"{n} with point stats" in txt
     assert "UNLUCKY LOSER (≥50% PTS)" in txt and "Pinnacle" in txt and " p=" in txt
+    assert "no exchange prices yet" in txt
+
+    # Betfair prices = Pinnacle's on every match from 2016: BF rows appear, "Pin same" covers the same bets and the
+    # exchange ROI is lower by the 2% commission on winnings
+    db.execute("INSERT INTO tbf_link SELECT tour, mdate, winner, loser, 'm' || rowid, psw, psl, psw, psl, rowid % 50, "
+               "1 FROM todds WHERE mdate >= '2016-01-01'")
+    db.commit()
+    txt = tn.run(str(tmp_path / "t.sqlite"))
+    assert "Betfair: " in txt and "matches with exchange prices" in txt
+    sec = txt.split("UNLUCKY LOSER (≥50% PTS)")[1].split("\n\n")[0].split("UNLUCKY LOSER (≥52%")[0]
+    line = {ln.split()[0] + (" " + ln.split()[1] if ln.split()[0] in ("BF", "Pin") else ""): ln
+            for ln in sec.strip().splitlines()[1:]}
+    assert "BF pre-off" in line and "Pin same" in line and "BF busy" in line
+    n_bf = int(line["BF pre-off"].split(" n")[1].split()[0])
+    assert n_bf == int(line["Pin same"].split(" n")[1].split()[0])
+    roi = lambda ln: float(ln.split(" n")[1].split()[1].split("±")[0].rstrip("%")) / 100  # noqa: E731
+    assert roi(line["BF pre-off"]) < roi(line["Pin same"])
 
 
 def test_odds_links_follow_the_page():

@@ -82,6 +82,14 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   Aneeshers/tennis-sackmann-archive) + tennis-data.co.uk odds (2013+ xlsx, needs openpyxl). Joined on date + surname
   + initial. `tennisscan`: unlucky loser (lost with ≥50/52% points), bad run ok points, wrong-surface slump now on
   best surface, fade lucky winner (<48% points) - ROI at Pinnacle / best / avg / B365, random p, 2013-18 | 2019+.
+  First result: unlucky loser ≥52% points n434: Pinnacle +8.0%±5.6 [+9.6|+6.8] p .034, B365 +5.7%, avg +4.7% p .014
+  (≥50% ≈ breakeven - a gradient). Fade lucky winner +3.7% Pinnacle p .09. Wrong-surface slump: nothing.
+- `bftennisdl [--from=] [--link]` (bbbot/bftennis.py): Betfair BASIC tennis MATCH_ODDS, singles, PRE-MATCH ONLY
+  (no in-play kept) -> tbf (LTP 2h before scheduled start + last trade before in-play, pre-match tick count, winner),
+  linked to todds -> tbf_link (bf_ok=0 when Betfair has no/different winner, e.g. walkovers void). Countries asked
+  per month (get_collection_options), files listed day by day. Needs Tennis Basic added on historicdata.betfair.com
+  (command warns if missing). `tennisscan` then adds BF early / BF pre-off / BF busy (≥ median ticks) after 2%
+  commission + "Pin same" (Pinnacle on exactly the BF-linked matches) for a like-for-like comparison.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
