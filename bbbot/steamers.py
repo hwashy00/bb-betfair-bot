@@ -146,7 +146,7 @@ def collect_late(hist) -> list[tuple]:
         hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
         per = next((i for i, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
         if hit and per is not None:
-            out.append((per, style) + hit)
+            out.append((per, style) + hit + (course or "",))
     return out
 
 
@@ -197,6 +197,17 @@ def run_late(hist) -> str:
             out.append(f"  {STYLE[st]:14} " + _late_stats(g, rate, P1))
         g = [r for r in rows if r[1] in ("P", "M", "H") and _moved(r, P10, P1, -9, cut)]
         out.append("  NOT front-runner " + _late_stats(g, rate, P1))
+    from .courses import group
+    trk: dict = {}
+    for r in rows:
+        if r[-1] not in trk:
+            trk[r[-1]] = group(r[-1], "Hurdle")
+    out += ["", "THE BOT RULE for HELD-UP horses (backed 10%+ from 10 → 1 min, at the 1-min price) by track type:"]
+    for g in ("sharp", "galloping", "stiff"):
+        out.append(f"  {g:10} " + _late_stats([r for r in rows if r[1] == "H" and trk[r[-1]] == g
+                                               and _moved(r, P10, P1, -9, -0.10)], rate, P1))
+    out.append("  NOT stiff  " + _late_stats([r for r in rows if r[1] == "H" and trk[r[-1]] != "stiff"
+                                             and _moved(r, P10, P1, -9, -0.10)], rate, P1))
     out += ["", "THE BOT RULE (backed 10%+ from 10 → 1 min, at the 1-min price) by period:"]
     for i, (name, _a, _b) in enumerate(PERIODS):
         g = [r for r in rows if r[0] == i and _moved(r, P10, P1, -9, -0.10)]
