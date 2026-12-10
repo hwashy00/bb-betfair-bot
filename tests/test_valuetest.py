@@ -55,7 +55,7 @@ def test_run_end_to_end(monkeypatch):
     assert "good = 1" in txt and "gap ≥10%" in txt
     assert "EACH-WAY" in txt and "EW ROI" in txt
     assert "by class" in txt and "THE LIVE RULE" in txt
-    assert "LAY AT BSP" in txt and "ROI on liability" in txt and "6/4-3/1" in txt
+    assert "LAY AT BSP" in txt and "FORM ODDS ONLY" in txt and "6/4-3/1" in txt
 
 
 def test_fit_live_saves_model(monkeypatch, tmp_path):
