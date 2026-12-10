@@ -7,7 +7,7 @@ cd "$SRC" && git pull --ff-only
 command -v rsync >/dev/null || apt-get install -y -qq rsync >/dev/null
 rsync -a --delete \
   --exclude .git --exclude .env --exclude certs --exclude .venv --exclude dumps \
-  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.log' --exclude tissue.json --exclude last_daily_racing.txt --exclude 'miner_*' --exclude value_model.json --exclude PAUSED --exclude STOP \
+  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.log' --exclude tissue.json --exclude last_daily_racing.txt --exclude 'miner_*' --exclude value_model.json --exclude PAUSED --exclude STOP --exclude 'cricsheet_all.zip*' \
   "$SRC"/ /opt/bbbot/
 /opt/bbbot/.venv/bin/pip install -q -r /opt/bbbot/requirements.txt
 chown -R bbbot:bbbot /opt/bbbot
