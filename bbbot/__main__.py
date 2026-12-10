@@ -1018,9 +1018,11 @@ def cmd_oddsdl(cfg: Config) -> None:
         print(oddshist.test(h))
         return
     t = time.time()
-    n = oddshist.download(h, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"))
+    flat = "--flat" in sys.argv
+    n = oddshist.download(h, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), flat=flat)
     print(f"fetched odds for {n} runners in {time.time() - t:.0f}s")
-    print(oddshist.test(h))
+    if not flat:
+        print(oddshist.test(h))
 
 
 def cmd_oldprobe(cfg: Config) -> None:
@@ -1094,10 +1096,11 @@ def cmd_valuetest(cfg: Config) -> None:
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
         when = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--at=")), None)
+        codes = "F" if "--flat" in sys.argv else "HCB"
         if "--years" in sys.argv:
             text = valuetest.walk(History(str(base / "history.sqlite")), at=when or "60")
         else:
-            text = valuetest.run(History(str(base / "history.sqlite")), when=when or "first")
+            text = valuetest.run(History(str(base / "history.sqlite")), when=when or "first", codes=codes)
         print(text)
         chunk = ""
         for line in text.split("\n"):  # long reports go out as several messages, never cut off

@@ -32,16 +32,23 @@ def _group(f: dict, race_id: str, horse_id: str) -> str | None:
     return "sample" if _z.crc32(f"{race_id}{horse_id}".encode()) % 15 == 0 else None
 
 
-def download(hist, api) -> int:
+def _flat_group(race_id: str, horse_id: str, every: int) -> str | None:
+    """Flat/AW: a random 1-in-`every` sample of all runners (random = fair for testing)."""
+    return "flat" if _z.crc32(f"{race_id}{horse_id}".encode()) % every == 0 else None
+
+
+def download(hist, api, flat: bool = False, every: int = 3) -> int:
+    """NH: core-angle horses + 1-in-15 sample. flat=True: a random 1-in-`every` sample of Flat/AW runners."""
     from .factors import target_rows
     db = hist.db
     _ensure(db)
     have = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM odds_raw")}
     todo = []
-    for f, _bsp, _won, _day, _c, rid, r in target_rows(hist, since=START, with_row=True):
+    rows = target_rows(hist, since=START, with_row=True, codes="F" if flat else "HCB")
+    for f, _bsp, _won, _day, _c, rid, r in rows:
         if r["date"] < START or (rid, r["horse_id"]) in have:
             continue
-        g = _group(f, rid, r["horse_id"])
+        g = _flat_group(rid, r["horse_id"], every) if flat else _group(f, rid, r["horse_id"])
         if g:
             todo.append((rid, r["horse_id"], g))
     log.info("odds: %d stored, %d to fetch", len(have), len(todo))
@@ -54,15 +61,20 @@ def download(hist, api) -> int:
             if "HTTP 401" in str(e) or "HTTP 403" in str(e):
                 raise SystemExit(f"Racing API refused ({str(e)[:60]})")
             continue
-        db.execute("INSERT OR REPLACE INTO odds_raw VALUES (?,?,?,?)",
-                   (rid, hid, g, zlib.compress(json.dumps(data.get("odds") or [], separators=(",", ":")).encode())))
+        blob = zlib.compress(json.dumps(data.get("odds") or [], separators=(",", ":")).encode())
+        _retry(db.execute, "INSERT OR REPLACE INTO odds_raw VALUES (?,?,?,?)", (rid, hid, g, blob))
         got += 1
         if i % 200 == 0:
-            db.commit()
+            _retry(db.commit)
             rate = i / (time.time() - t0)
             log.info("odds: %d/%d (~%.0f min left)", i, len(todo), (len(todo) - i) / rate / 60)
-    db.commit()
+    _retry(db.commit)
     return got
+
+
+def _retry(fn, *a):
+    from .oldraces import _retry as r
+    return r(fn, *a)
 
 
 def _dec(x):

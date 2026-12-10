@@ -85,7 +85,7 @@ SCHEMA = [
     "CREATE TABLE IF NOT EXISTS runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, btn REAL,"
     " ovr REAL, rating REAL, rpr REAL, bsp REAL, wt REAL, age INTEGER, style TEXT, easy INTEGER, err INTEGER,"
     " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, sp REAL,"
-    " claim REAL, PRIMARY KEY (race_id, horse_id))",
+    " claim REAL, draw INTEGER, PRIMARY KEY (race_id, horse_id))",
 ]
 
 
@@ -107,12 +107,12 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
     for r in runners:
         c = r.get("comment") or ""
         p = _pos(r.get("position"))
-        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             rid, r.get("horse_id"), r.get("horse"), p, int(p is None), _num(r.get("btn")), _num(r.get("ovr_btn")),
             _num(r.get("or")), _num(r.get("rpr")), _f(r.get("bsp")), _num(r.get("weight_lbs")), _num(r.get("age")),
             style_of_comment(c), int(bool(EASY.search(c))), int(bool(JUMP_ERR.search(c))),
             int(bool(TRAVEL.search(c))), int(bool(STAYED.search(c))), r.get("trainer_id"), r.get("jockey_id"),
-            r.get("headgear") or "", _f(r.get("sp_dec")), _num(r.get("jockey_claim_lbs"))))
+            r.get("headgear") or "", _f(r.get("sp_dec")), _num(r.get("jockey_claim_lbs")), _num(r.get("draw"))))
 
 
 def build_index(hist) -> dict:
@@ -628,6 +628,15 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             "pace duel/collapse (3+ F)" if fronts >= 3 else "normal")
         f["pace setup × my style"] = f"{setup}, me {mine}"
 
+    # Flat: the draw (third of the field), by course, and with the horse's usual running style
+    dr, fld = t.get("draw"), t.get("field") or 0
+    if code(t.get("type") or "") == "F" and dr and fld >= 6:
+        third = "low" if dr <= fld / 3 else "high" if dr > 2 * fld / 3 else "middle"
+        f["draw third"] = third
+        f["draw × course"] = f"{t.get('course')} {third}"
+        if mine:
+            f["draw × my style"] = f"{third}, me {mine}"
+
     # Irish raider
     if t["region"] == "GB" and last and last["region"] == "IRE":
         f["Irish raider"] = "yes"
@@ -635,14 +644,20 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
 
 
 RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,
-       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, r.claim, r.sp, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
+       r.err, r.trav, r.trainer_id, r.jockey_id, r.headgear, r.claim, r.sp, r.draw, ra.cls, ra.date, ra.course, ra.type, ra.hcap, ra.going, ra.dist, ra.region, ra.field, ra.wmax, ra.wmin,
        ra.in_hist, x.brank, ra.rtype,
        (SELECT w.easy FROM runs w WHERE w.race_id = r.race_id AND w.pos = 1 LIMIT 1) AS easy_winner
 FROM runs r JOIN races2 ra USING(race_id) LEFT JOIN rx x ON x.race_id = r.race_id AND x.horse_id = r.horse_id
 WHERE r.horse_id IS NOT NULL ORDER BY r.horse_id, ra.date, ra.off"""
 COLS = ["race_id", "horse_id", "horse", "pos", "nf", "ovr", "rating", "rpr", "bsp", "wt", "age", "style", "err",
-        "trav", "trainer_id", "jockey_id", "headgear", "claim", "sp", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
+        "trav", "trainer_id", "jockey_id", "headgear", "claim", "sp", "draw", "cls", "date", "course", "type", "hcap", "going", "dist", "region", "field", "wmax", "wmin", "in_hist",
         "brank", "rtype", "easy_winner"]
+
+
+def run_sql(db, sql: str = RUN_SQL) -> str:
+    """RUN_SQL, or with draw = NULL if the index was built before the draw was stored (until the next rebuild)."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(runs)")}
+    return sql if "draw" in cols else sql.replace("r.draw,", "NULL AS draw,")
 
 
 ERA_COVER = {"real": 0, "fair": 0}
@@ -684,7 +699,7 @@ def target_rows(hist, regions=("GB", "IRE"), older: str | None = None, since: st
         real = _real_bsp(db, era)  # ...unless the Betfair historic files gave us the real BSP
     ERA_COVER.update(real=0, fair=0)
     cur_h = None
-    for row in read.execute(RUN_SQL):
+    for row in read.execute(run_sql(db)):
         r = dict(zip(COLS, row))
         if r["horse_id"] != cur_h:
             cur_h, prev = r["horse_id"], []

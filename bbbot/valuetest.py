@@ -58,12 +58,12 @@ class RunData(Data):
         self.hcap.append(1 if hcap else 0)
 
 
-def collect(hist) -> RunData:
+def collect(hist, codes: str = "HCB") -> RunData:
     from .factors import target_rows
 
     d = RunData()
     for f, price, won, day, c, rid, r in target_rows(hist, with_row=True, era=("2016-01-01", "2023-12-31"),
-                                                     bsp_from="2024-01-01"):
+                                                     bsp_from="2024-01-01", codes=codes):
         f = dict(f)
         f.update(_ctx(r, price, c))
         d.add_run(f, price, won, day, rid, r["horse_id"], r.get("sp"), r.get("pos"), r.get("field"), r.get("hcap"))
@@ -206,9 +206,9 @@ def bookie_prices(hist, when: str = "first") -> dict:
     return out
 
 
-def run(hist, min_count: int = 200, when: str = "first") -> str:
+def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> str:
     t0 = time.time()
-    d = collect(hist)
+    d = collect(hist) if codes == "HCB" else collect(hist, codes)
     flat, offs, _per, price, won, race = d.arrays()
     day = np.frombuffer(d.day, dtype=np.uint32)
     sp = np.frombuffer(d.sp, dtype=np.float64)
@@ -255,7 +255,7 @@ def run(hist, min_count: int = 200, when: str = "first") -> str:
     for i in te_idx:
         hit = bk.get((d.rid[i], d.horse[i]))
         if hit and price[i] > 1:
-            rows_m.append((i, hit[0], hit[1] == "sample"))
+            rows_m.append((i, hit[0], hit[1] in ("sample", "flat")))
     if not rows_m:
         return f"Form model fitted ({T} factors) but no bookie price history to test against - run oddsdl."
     ii = np.array([r[0] for r in rows_m])
@@ -266,7 +266,7 @@ def run(hist, min_count: int = 200, when: str = "first") -> str:
     exam = ~blend
     Xm = _logit(1 / fs)[:, None]
     Xb = np.column_stack([_logit(1 / fs), _logit(p_form[ii])])
-    out = [f"OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
+    out = [f"{'FLAT / AW · ' if codes == 'F' else ''}OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
            f"Blend fitted on {int(blend.sum()):,} priced runs (Mar-Dec 2025) · exam on {int(exam.sum()):,} runs from "
            f"{BLEND_END[:7]} the models never saw ({int((exam & samp).sum()):,} in the random sample)", ""]
     if blend.sum() < 200 or exam.sum() < 200:

@@ -56,3 +56,38 @@ def test_model_and_diag(tmp_path):
     txt = model_test(h, min_n=20)
     assert "log-loss" in txt and "market slope" in txt
     assert "runs" in diag(h)
+
+
+def test_flat_draw_factors(tmp_path):
+    import json as _j
+    import random as _r
+
+    from bbbot.factors import build_index, target_rows
+    from bbbot.history import History
+
+    rng = _r.Random(5)
+    h = History(str(tmp_path / "h.sqlite"))
+    horses = [f"h{i}" for i in range(8)]
+    for i, day in enumerate([f"2026-{m:02d}-05" for m in range(1, 10)]):
+        rc = _race(i, day, horses, rng)
+        rc["type"] = "Flat"
+        rc["runners"] += [{"horse_id": f"x{i}{k}", "horse": f"x{i}{k}", "position": str(6 + k), "bsp": "20",
+                           "weight_lbs": "130", "age": "4", "comment": "held up"} for k in range(3)]
+        for k, rn in enumerate(rc["runners"]):
+            rn["draw"] = str(k + 1)
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], day, _j.dumps(rc)))
+    h.db.commit()
+    build_index(h)
+    assert h.db.execute("SELECT COUNT(*) FROM runs WHERE draw IS NOT NULL").fetchone()[0] > 0
+    toks = {f.get("draw third") for f, *_ in target_rows(h, codes="F")}
+    assert {"low", "high"} <= toks
+
+
+def test_old_index_without_draw_column_still_works(tmp_path):
+    from bbbot.factors import run_sql, RUN_SQL
+    from bbbot.history import History
+
+    h = History(str(tmp_path / "h.sqlite"))
+    h.db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT)")
+    assert "NULL AS draw" in run_sql(h.db)
+    assert run_sql(h.db, RUN_SQL) != RUN_SQL

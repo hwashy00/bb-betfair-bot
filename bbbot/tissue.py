@@ -13,7 +13,7 @@ import re
 from datetime import date, datetime, timezone
 
 from .courses import _clean
-from .factors import COLS, RUN_SQL, factors_for, race_type
+from .factors import COLS, RUN_SQL, factors_for, race_type, run_sql
 from .history import stats
 
 log = logging.getLogger(__name__)
@@ -120,7 +120,7 @@ def _num(x):
 
 
 def _prev_runs(db, horse_id: str, before: str) -> list[dict]:
-    sql = RUN_SQL.replace("WHERE r.horse_id IS NOT NULL", "WHERE r.horse_id = ? AND ra.date < ?")
+    sql = run_sql(db, RUN_SQL.replace("WHERE r.horse_id IS NOT NULL", "WHERE r.horse_id = ? AND ra.date < ?"))
     prev = []
     for row in db.execute(sql, (horse_id, before)):
         r = dict(zip(COLS, row))
@@ -144,7 +144,7 @@ def _target(rc: dict, rn: dict, field: int, wts: list[float], day: str | None = 
             "trainer_id": rn.get("trainer_id"), "jockey_id": rn.get("jockey_id"),
             "wmax": max(wts) if wts else None, "wmin": min(wts) if wts else None, "cls": rc.get("race_class"),
             "rtype": race_type(name, "handicap" in name or "h'cap" in name),
-            "claim": _num(rn.get("jockey_claim_lbs") or rn.get("claim"))}
+            "claim": _num(rn.get("jockey_claim_lbs") or rn.get("claim")), "draw": _num(rn.get("draw"))}
 
 
 def betfair_win_books(bf, countries) -> list[dict]:
