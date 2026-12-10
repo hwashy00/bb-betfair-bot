@@ -155,6 +155,26 @@ def _file_list(bf, a: date, b: date, errors: Counter):
     return files
 
 
+def _file_list_daily(bf, a: date, b: date, errors: Counter):
+    """Ask one day at a time: month-sized lists came back silently incomplete from 2017 on (2016 ≈ 3-4k markets a
+    month, 2017+ ≈ 1-1.7k) while a single day returned everything."""
+    files, d = [], a
+    while d <= b:
+        for attempt in range(3):
+            try:
+                files += bf.client.historic.get_file_list(
+                    "Soccer", "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month),
+                    str(d.year), market_types_collection=["MATCH_ODDS"], countries_collection=COUNTRIES,
+                    file_type_collection=["M"])
+                break
+            except Exception as e:  # noqa: BLE001
+                if attempt == 2:
+                    errors["day list: " + str(e)[:160]] += 1
+                time.sleep(SLEEP * (2 + 3 * attempt))
+        d += timedelta(days=1)
+    return sorted(set(files))
+
+
 def download(db, bf, start: date, end: date, errors: Counter | None = None) -> int:
     _ensure(db)
     errors = Counter() if errors is None else errors
@@ -168,7 +188,7 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
     while m <= end:
         nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
         last = min(end, nxt - timedelta(days=1))
-        files = _file_list(bf, m, last, errors)
+        files = _file_list_daily(bf, m, last, errors)
         todo = [f for f in files if f not in done]
         log.info("bffb %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
         batch, paths, ips = [], [], []

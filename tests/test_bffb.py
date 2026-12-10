@@ -150,3 +150,19 @@ def test_2016_files_get_refetched_once_for_inplay(tmp_path):
     got.clear()
     bffb.download(db, bf, date(2023, 3, 1), date(2023, 3, 31))
     assert got == []                                       # now complete - not fetched again
+
+
+def test_daily_lists_catch_what_a_month_list_misses():
+    from collections import Counter
+    from datetime import date
+    bffb.SLEEP = 0
+
+    class H:
+        def get_file_list(self, sport, plan, d1, m1, y1, d2, m2, y2, **k):
+            if d1 != d2:
+                return ["/x/1.bz2"]  # a 'month' answer that silently drops files
+            return [f"/x/{d1}.bz2", "/x/shared.bz2"]
+
+    bf = type("B", (), {"client": type("C", (), {"historic": H()})()})()
+    files = bffb._file_list_daily(bf, date(2023, 3, 1), date(2023, 3, 3), Counter())
+    assert files == sorted({"/x/1.bz2", "/x/2.bz2", "/x/3.bz2", "/x/shared.bz2"})
