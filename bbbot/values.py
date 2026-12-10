@@ -220,14 +220,19 @@ def results(hist, day: str) -> str:
                            " WHERE day=? ORDER BY race", (day,)).fetchall()
     if not rows:
         return f"Nothing logged for {day}."
-    races = {}
+    races, by_name = {}, {}
+    norm = lambda x: "".join(ch for ch in str(x or "").lower().split("(")[0] if ch.isalnum())  # noqa: E731
     for d, rc in hist.races():
         if d == day:
             races[rc.get("race_id")] = rc
+            for r in rc.get("runners") or []:
+                by_name[norm(r.get("horse"))] = (rc, r)
     lines, tot_w, tot_ew, n_w, n_ew, wins, places, unsettled = [f"💷 Value list results {day} (1pt each)"], 0.0, 0.0, 0, 0, 0, 0, 0
     for rid, hid, horse, race, px, bk, watch in rows:
         rc = races.get(rid)
         rn = next((r for r in (rc or {}).get("runners") or [] if r.get("horse_id") == hid), None)
+        if rn is None and norm(horse) in by_name:  # ids can differ between racecard and results feeds
+            rc, rn = by_name[norm(horse)]
         pos = str((rn or {}).get("position") or "").strip()
         if not rn or not pos:
             unsettled += 1

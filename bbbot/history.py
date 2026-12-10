@@ -44,8 +44,12 @@ class History:
     def fetch_day(self, api: RacingApi, d: str, regions=("gb", "ire"), mark: bool = True) -> int:
         """All results for one day. mark=False for a day still in progress (today): it gets fetched again later."""
         n, skip = 0, 0
+        today = d == date.today().isoformat()
         while True:
-            data = api._get("/v1/results", start_date=d, end_date=d, region=list(regions), limit=100, skip=skip)
+            if today:  # the date-range endpoint only has finished days; today's results live here
+                data = api._get("/v1/results/today", region=list(regions), limit=100, skip=skip)
+            else:
+                data = api._get("/v1/results", start_date=d, end_date=d, region=list(regions), limit=100, skip=skip)
             races = data.get("results") or []
             for rc in races:
                 rid = str(rc.get("race_id") or f"{d}-{rc.get('course')}-{rc.get('off') or rc.get('time')}")
