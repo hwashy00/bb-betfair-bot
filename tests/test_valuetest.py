@@ -109,8 +109,12 @@ def test_live_value_list(monkeypatch, tmp_path):
     mv = values.moves(h, api, model, "2026-12-09")
     assert "H0" in mv and "logged 8.00 Bet365" in mv and "now 6.00 ↓25%" in mv and "Shortened 1" in mv
     assert "H0" in values.text(picks, "today", model)
-    slip = values.text(picks, "today", model)
-    assert "BETTING SLIP" in slip and "Bet365 (1)" in slip and "Hexham 1:31 H0 8.00 (min" in slip
+    slip = values.slip(picks, [{"race": "Ayr 2:00", "horse": "Core1", "price": 9.0, "bookie": "Bet365", "band": "Class 4",
+                                "star": True},
+                               {"race": "Navan 1:00", "horse": "Irish1", "price": 6.0, "bookie": "Paddy", "band": "Ireland"},
+                               {"race": "Ayr 3:00", "horse": "Long1", "price": 41.0, "bookie": "Hill", "band": "Class 5-7"}])
+    assert "BETTING SLIP" in slip and "Bet365 (2)" in slip and "Hexham 1:31 H0 8.00 (min" in slip
+    assert "🎯⭐ Ayr 2:00 Core1 9.00 WIN" in slip and "Betfair BSP" in slip and "Irish1" in slip and "Long1" not in slip
     # reasons: a factor only this horse has shows up, shared ones don't
     model["tokens"].append("won LTO = yes")
     model["w"].append(0.5)

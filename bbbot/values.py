@@ -161,16 +161,6 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
                      f" (+{p['edge']:.0%}) → {p.get('how', 'WIN')}")
         for mark, tok, x in p.get("why") or []:
             lines.append(f"    {mark} {tok} (×{x:.2f})")
-    if bet:
-        lines.append("\n🧾 BETTING SLIP by bookie (min price = still 10%+ over ours; below it, skip):")
-        by_bk: dict = {}
-        for p in bet:
-            by_bk.setdefault(p["bookie"] or "?", []).append(p)
-        for bk, ps in sorted(by_bk.items(), key=lambda kv: -len(kv[1])):
-            lines.append(f"{bk} ({len(ps)})")
-            for p in sorted(ps, key=lambda q: q["race"]):
-                how = "WIN" if p.get("how", "").startswith("WIN") else "EW"
-                lines.append(f"  {p['race']} {p['horse']} {p['price']:.2f} (min {1.10 / p['ours']:.2f}) {how}")
     if watch:
         lines.append(f"\n👀 Non-handicaps – WATCH ONLY, the model lost money there in testing ({len(watch)}): "
                      + " · ".join(f"{p['race']} {p['horse']} {p['price']:.2f}" for p in watch))
@@ -245,3 +235,44 @@ def moves(hist, api, model: dict | None, day: str) -> str:
     if short + drift:
         lines.append(f"Shortened {short} · drifted {drift} · (shortening after we log = beating the market)")
     return "\n".join(lines)
+
+
+def slip(value_picks: list[dict], core_picks: list[dict] | None = None) -> str:
+    """Every bet for the night in one place, grouped by bookie: value list (handicaps) + GB core picks up to 20/1.
+    Irish core picks go in a BSP section (Betfair). A horse on both lists appears once."""
+    rows: dict = {}
+    for p in value_picks or []:
+        if p.get("watch"):
+            continue
+        how = "WIN" if p.get("how", "").startswith("WIN") else "EW"
+        rows[(p["race"], p["horse"])] = {"bookie": p["bookie"] or "?", "price": p["price"],
+                                        "min": 1.10 / p["ours"], "how": how, "tag": "💷"}
+    bsp = []
+    for p in core_picks or []:
+        if p.get("band") == "Ireland":
+            bsp.append(f"  {p['race']} {p['horse']}" + (" ⭐" if p.get("star") else ""))
+            continue
+        if not p.get("price") or p["price"] > 21:
+            continue
+        key = (p["race"], p["horse"])
+        if key in rows:
+            rows[key]["tag"] += "🎯"
+        else:
+            rows[key] = {"bookie": p.get("bookie") or "?", "price": p["price"], "min": None, "how": "WIN",
+                         "tag": "🎯⭐" if p.get("star") else "🎯"}
+    if not rows and not bsp:
+        return "🧾 BETTING SLIP: nothing tonight"
+    out = [f"🧾 BETTING SLIP · all tonight's bets by bookie ({len(rows)}) · 💷 value list · 🎯 core pick · "
+           "min = still 10%+ over our price (skip below it)"]
+    by_bk: dict = {}
+    for (race, horse), r in rows.items():
+        by_bk.setdefault(r["bookie"], []).append((race, horse, r))
+    for bk, items in sorted(by_bk.items(), key=lambda kv: -len(kv[1])):
+        out.append(f"{bk} ({len(items)})")
+        for race, horse, r in sorted(items, key=lambda x: x[0]):
+            mn = f" (min {r['min']:.2f})" if r["min"] else ""
+            out.append(f"  {r['tag']} {race} {horse} {r['price']:.2f}{mn} {r['how']}")
+    if bsp:
+        out.append(f"Betfair BSP – Irish core picks ({len(bsp)})")
+        out += bsp
+    return "\n".join(out)

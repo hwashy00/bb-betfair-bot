@@ -898,7 +898,8 @@ def cmd_nightly(cfg: Config) -> None:
             model = values.load(base)
             vp = values.todays(h, api, model, day)
             values.log(h, vp, day)
-            vmsg = values.text(vp, when, model) + "\n\n" + values.report(h)
+            vmsg = (values.text(vp, when, model) + "\n\n" + values.slip(vp, picks) + "\n\n"
+                    + values.report(h))
             print(vmsg)
             chunk = ""
             for line in vmsg.split("\n"):  # a long list goes out as several messages, never cut off
@@ -951,7 +952,7 @@ def cmd_picks(cfg: Config) -> None:
     values.relog(h, vp, day)
     warn = "" if tomorrow else ("\n⚠️ RACE-DAY PRICES: the 10am test found almost no edge once the bookies have "
                                 "tightened - WATCH ONLY. The bettable list is the evening one (first-show prices).")
-    print(warn + "\n" + values.text(vp, when, model))
+    print(warn + "\n" + values.text(vp, when, model) + "\n\n" + values.slip(vp, picks))
 
 
 def cmd_morning(cfg: Config) -> None:
