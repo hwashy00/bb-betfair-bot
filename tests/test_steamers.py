@@ -8,7 +8,8 @@ from bbbot import steamers
 def test_market_moves_report():
     rng = random.Random(3)
     db = sqlite3.connect(":memory:")
-    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT)")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT, hcap INTEGER,"
+               " field INTEGER, cls TEXT)")
     db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT, horse TEXT)")
     db.execute("CREATE TABLE pstyle (race_id TEXT, horse_id TEXT, style TEXT)")
     db.execute("CREATE TABLE bfhist (day TEXT, venue TEXT, name TEXT, p10am REAL, a10am REAL, p60 REAL, a60 REAL,"
@@ -16,7 +17,8 @@ def test_market_moves_report():
     for r in range(900):
         day = ["2017-03-01", "2021-03-01", "2025-03-01"][r % 3]
         rid = f"r{r}"
-        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)", (rid, day, "Kelso", "Hurdle", "GB"))
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?,?,?,?)", (rid, day, "Kelso", "Hurdle", "GB", r % 2, 8,
+                                                                     "Class 4"))
         winner = rng.randrange(8)
         for h in range(8):
             name = f"horse {chr(97 + h)} {r}"
@@ -32,6 +34,7 @@ def test_market_moves_report():
     assert "2024-26" in txt and "vs same price" in txt
     t6 = steamers.run_holdup(SimpleNamespace(db=db))
     assert "HOLD-UP MONEY" in t6 and "BY TRACK TYPE" in t6 and "BY PACE" in t6 and "PUT TOGETHER" in t6
+    assert "BY RACE" in t6 and "hurdles" in t6 and "16+ runners" in t6
     db.execute("UPDATE races2 SET type = 'Flat'")
     tf = steamers.run_holdup(SimpleNamespace(db=db), "F")
     assert "FLAT / ALL-WEATHER" in tf and "won" in tf

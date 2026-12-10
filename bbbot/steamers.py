@@ -40,8 +40,9 @@ def collect(hist, codes: str = "HCB") -> list[tuple]:
         s = _num(p60) if _num(a60) is not None and a60 <= 30 else None
         bf[(day, _bfnorm(venue), _bfnorm(name))] = (e, s, p10, bsp, int(won or 0))
     out = []
-    for day, course, typ, horse, style, rid in db.execute(
-            "SELECT ra.date, ra.course, ra.type, r.horse, ps.style, r.race_id FROM runs r JOIN races2 ra USING(race_id)"
+    for day, course, typ, horse, style, rid, hcap, fld, cls in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, ps.style, r.race_id, ra.hcap, ra.field, ra.cls"
+            " FROM runs r JOIN races2 ra USING(race_id)"
             " LEFT JOIN pstyle ps ON ps.race_id = r.race_id AND ps.horse_id = r.horse_id"
             " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
         if code(str(typ or "")) not in codes:
@@ -55,7 +56,8 @@ def collect(hist, codes: str = "HCB") -> list[tuple]:
             continue
         m1 = p10 / e - 1 if e and e > 1 else None
         m2 = p10 / s - 1 if s and s > 1 else None
-        out.append((per, style, m1, m2, p10, bsp, won, course or "", rid, day))
+        out.append((per, style, m1, m2, p10, bsp, won, course or "", rid, day, code(str(typ or "")), int(hcap or 0),
+                    int(fld or 0), str(cls or "")))
     return out
 
 
@@ -511,6 +513,21 @@ def run_holdup(hist, codes: str = "HCB") -> str:
     for s_ in SETUPS:
         out.append(f"  {s_:31} " + _bsp_line([r for r in held if backed(r, .10)
                                                and _setup(pace.get(r[8])) == s_], rate))
+    out += ["", "5) BACKED 10%+ BY RACE (where does the hold-up money mean most?)"]
+    if not flat:
+        for c, lab in (("H", "hurdles"), ("C", "chases"), ("B", "bumpers")):
+            out.append(f"  {lab:22} " + _bsp_line([r for r in held if backed(r, .10) and r[10] == c], rate))
+    out.append(f"  {'handicaps':22} " + _bsp_line([r for r in held if backed(r, .10) and r[11]], rate))
+    out.append(f"  {'non-handicaps':22} " + _bsp_line([r for r in held if backed(r, .10) and not r[11]], rate))
+    for lo, hi in ((2, 7), (8, 11), (12, 15), (16, 99)):
+        out.append(f"  {f'{lo}-{hi} runners' if hi < 99 else '16+ runners':22} "
+                   + _bsp_line([r for r in held if backed(r, .10) and lo <= r[12] <= hi], rate))
+    for lo, hi, lab in ((1, 3, "BSP under 2/1"), (3, 5, "BSP 2/1-4/1"), (5, 10, "BSP 4/1-9/1"), (10, 21, "BSP 9/1-20/1"),
+                        (21, 51, "BSP 20/1-50/1")):
+        out.append(f"  {lab:22} " + _bsp_line([r for r in held if backed(r, .10) and lo <= r[5] < hi], rate))
+    for lab in ("Class 1", "Class 2", "Class 3", "Class 4", "Class 5"):
+        out.append(f"  {lab:22} " + _bsp_line([r for r in held if backed(r, .10) and r[13].startswith(lab)], rate))
+    out.append(f"  {'Ireland (no class)':22} " + _bsp_line([r for r in held if backed(r, .10) and not r[13]], rate))
     hot = ("2 front-runners", "3+ front-runners (strong pace)")
     out += ["", "4) PUT TOGETHER (backed 10%+)"]
     for lab, f in (("hot pace (2+ front-runners)", lambda r: _setup(pace.get(r[8])) in hot),
