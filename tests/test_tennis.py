@@ -62,7 +62,7 @@ def test_run_on_simulated_tour(tmp_path):
         od.append(("ATP", dd, f"T{k}", ts[-1][3], "ATP250", "1st Round", names[w][1], names[l][1], "Completed",
                    round(0.95 / pw, 2), round(0.95 / (1 - pw), 2), round(0.98 / pw, 2), round(0.98 / (1 - pw), 2),
                    round(1 / pw, 2), round(1 / (1 - pw), 2), round(0.96 / pw, 2), round(0.96 / (1 - pw), 2)))
-    db.executemany("INSERT OR REPLACE INTO ts VALUES (" + ",".join("?" * 20) + ")", ts)
+    db.executemany(f"INSERT OR REPLACE INTO ts ({tn.TS_COLS.split(', l_bps')[0]}, l_bps) VALUES (" + ",".join("?" * 20) + ")", ts)
     db.executemany("INSERT OR REPLACE INTO todds VALUES (" + ",".join("?" * 17) + ")", od)
     db.commit()
     txt = tn.run(str(tmp_path / "t.sqlite"))
@@ -127,7 +127,7 @@ def test_grid_fires_and_reports(tmp_path):
            1.9, 1.9, 1.95, 1.95, 2.0, 2.0, 1.9, 1.9),
           ("ATP", "2020-01-14", "T2", "Hard", "ATP250", "1st Round", "Aye A.", "Cee C.", "Completed",
            2.1, 1.75, 2.2, 1.75, 2.3, 1.8, 2.1, 1.7)]
-    db.executemany("INSERT INTO ts VALUES (" + ",".join("?" * 20) + ")", ts)
+    db.executemany(f"INSERT INTO ts ({tn.TS_COLS.split(', l_bps')[0]}, l_bps) VALUES (" + ",".join("?" * 20) + ")", ts)
     db.executemany("INSERT INTO todds VALUES (" + ",".join("?" * 17) + ")", od)
     db.commit()
     txt = tn.run(str(tmp_path / "t.sqlite"), grid=True)

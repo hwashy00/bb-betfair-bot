@@ -234,3 +234,13 @@ def link(db) -> str:
     return (f"Betfair tennis: linked {len(rows)}/{total} tennis-data matches since {first} "
             f"({len(rows) / max(total, 1):.0%}); Betfair winner differs on {disagree} (walkovers/voids excluded)\n"
             f"linked per year: {yrs}")
+
+
+def market_types(bf, a: date, b: date) -> str:
+    """Which tennis market types the free BASIC files hold (and how many) for a date span - nothing downloaded."""
+    opts = bf.client.historic.get_collection_options(
+        "Tennis", "Basic Plan", str(a.day), str(a.month), str(a.year), str(b.day), str(b.month), str(b.year))
+    mt = sorted(opts.get("marketTypesCollection") or [], key=lambda x: -(x.get("count") or 0))
+    lines = [f"Betfair BASIC tennis market types {a} to {b}:"]
+    lines += [f"  {x.get('name')}: {x.get('count')}" for x in mt]
+    return "\n".join(lines)

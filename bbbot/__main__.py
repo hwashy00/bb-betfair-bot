@@ -1534,13 +1534,29 @@ def cmd_inplayscan(cfg: Config) -> None:
             note.send(part)
 
 
+def _tennis_snapshot(base: Path) -> str:
+    """Copy tennis.sqlite -> tennis_copy.sqlite (safe while bftennisdl writes) and link the Betfair markets so far."""
+    import sqlite3 as _sq
+
+    from . import bftennis, tennis
+    cp = str(base / "tennis_copy.sqlite")
+    src, dst = _sq.connect(str(base / "tennis.sqlite"), timeout=300), _sq.connect(cp)
+    src.backup(dst)
+    src.close()
+    dst.close()
+    print(bftennis.link(tennis.connect(cp)))
+    return cp
+
+
 def cmd_tennisdl(cfg: Config) -> None:
-    """Tennis: ATP/WTA match stats (Sackmann archive mirror) + tennis-data.co.uk odds -> tennis.sqlite."""
+    """Tennis: ATP/WTA match stats (Sackmann archive mirror) + tennis-data.co.uk odds -> tennis.sqlite.
+    --copy = snapshot first (+ link Betfair so far) and download into tennis_copy.sqlite (while bftennisdl runs)."""
     from . import tennis
 
     base = Path(cfg.db_path).resolve().parent
     t = time.time()
-    print(tennis.download(str(base / "tennis.sqlite")))
+    path = _tennis_snapshot(base) if "--copy" in sys.argv else str(base / "tennis.sqlite")
+    print(tennis.download(path))
     print(f"({time.time() - t:.0f}s)")
 
 
@@ -1584,6 +1600,13 @@ def cmd_bftennisdl(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     db = tennis.connect(str(base / "tennis.sqlite"))
     t = time.time()
+    if "--markets" in sys.argv:  # which tennis market types the free files hold (last full month + a 2019 month)
+        bf = _bf(cfg)
+        today = _d.today()
+        last = _d(today.year, today.month, 1) - _td(days=1)
+        for a, b in ((_d(last.year, last.month, 1), last), (_d(2019, 6, 1), _d(2019, 6, 30))):
+            print(bftennis.market_types(bf, a, b))
+        return
     if "--link" not in sys.argv:
         bf = _bf(cfg)
         warn = bftennis.purchased(bf)
@@ -1669,6 +1692,24 @@ def cmd_hotunders(cfg: Config) -> None:
             note.send(part)
 
 
+def cmd_tennisstyle(cfg: Config) -> None:
+    """Tennis style matchups: which playing style beats which on what court, then (walk-forward) back the dog when the
+    favourite is countered; extra games for overs. --copy = use tennis_copy.sqlite as it is (made by tennisdl --copy).
+    Printed + Telegram (--quiet = no Telegram)."""
+    from . import dixoncoles, tennisstyle
+    from .notify import Notifier
+
+    base = Path(cfg.db_path).resolve().parent
+    t = time.time()
+    path = str(base / ("tennis_copy.sqlite" if "--copy" in sys.argv else "tennis.sqlite"))
+    text = tennisstyle.run(path) + f"\n({time.time() - t:.0f}s)"
+    print(text)
+    if "--quiet" not in sys.argv:
+        note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+        for part in dixoncoles.chunks(text):
+            note.send(part)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
     ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
@@ -1700,7 +1741,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle; tennisscan: won-more-games + fade-tiebreak-losers grid")
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
     ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
-    ap.add_argument("--markets", action="store_true", help="bfcricketdl: list cricket market types and stop")
+    ap.add_argument("--markets", action="store_true", help="bfcricketdl / bftennisdl: list market types and stop")
     ap.add_argument("--comm", default=None, help="formscan: Betfair commission, e.g. 0.02")
     ap.add_argument("--odds", action="store_true", help="statsprobe: check historical corner / card odds instead")
     ap.add_argument("--top5", action="store_true", help="gapmodel: only the 5 leagues with Understat xG")
@@ -1720,7 +1761,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot", "cricketdl", "bfcricketdl"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot", "cricketdl", "bfcricketdl"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1729,7 +1770,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "bspbot": cmd_bspbot, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "bspbot": cmd_bspbot, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl}[
         args.command
     ](cfg)
 

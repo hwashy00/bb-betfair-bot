@@ -34,12 +34,24 @@ FIRST_YEAR = 2013  # tennis-data .xlsx (with Pinnacle) from here; older years ar
 SHUFFLES = 500
 
 
+# added 10 Dec for the style-matchup test (aces, first serves in, service games, height, hand, rank, minutes)
+EXTRA = (("w_ace", "REAL"), ("w_df", "REAL"), ("w_1stin", "REAL"), ("w_svgms", "REAL"), ("l_ace", "REAL"),
+         ("l_df", "REAL"), ("l_1stin", "REAL"), ("l_svgms", "REAL"), ("w_ht", "REAL"), ("l_ht", "REAL"),
+         ("w_hand", "TEXT"), ("l_hand", "TEXT"), ("w_rank", "REAL"), ("l_rank", "REAL"), ("minutes", "REAL"))
+TS_COLS = ("tour, tdate, tourney, surface, level, round, best_of, winner, loser, score, w_svpt, w_1won, w_2won, "
+           "l_svpt, l_1won, l_2won, w_bpf, w_bps, l_bpf, l_bps, " + ", ".join(c for c, _ in EXTRA))
+
+
 def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=300)
     db.execute("""CREATE TABLE IF NOT EXISTS ts (tour TEXT, tdate TEXT, tourney TEXT, surface TEXT, level TEXT,
                   round TEXT, best_of INTEGER, winner TEXT, loser TEXT, score TEXT, w_svpt REAL, w_1won REAL,
                   w_2won REAL, l_svpt REAL, l_1won REAL, l_2won REAL, w_bpf REAL, w_bps REAL, l_bpf REAL,
                   l_bps REAL, PRIMARY KEY (tour, tdate, tourney, winner, loser, round))""")
+    have = {c[1] for c in db.execute("PRAGMA table_info(ts)")}
+    for col, typ in EXTRA:
+        if col not in have:
+            db.execute(f"ALTER TABLE ts ADD COLUMN {col} {typ}")
     db.execute("""CREATE TABLE IF NOT EXISTS todds (tour TEXT, mdate TEXT, tournament TEXT, surface TEXT,
                   series TEXT, round TEXT, winner TEXT, loser TEXT, comment TEXT, b365w REAL, b365l REAL, psw REAL,
                   psl REAL, maxw REAL, maxl REAL, avgw REAL, avgl REAL, PRIMARY KEY (tour, mdate, winner, loser))""")
@@ -77,7 +89,12 @@ def stats_rows(text: str, tour: str) -> list[tuple]:
                     m.get("round"), int(_f(m.get("best_of")) or 3), m["winner_name"], m["loser_name"], m.get("score"),
                     _f(m.get("w_svpt")), _f(m.get("w_1stWon")), _f(m.get("w_2ndWon")), _f(m.get("l_svpt")),
                     _f(m.get("l_1stWon")), _f(m.get("l_2ndWon")), _f(m.get("w_bpFaced")), _f(m.get("w_bpSaved")),
-                    _f(m.get("l_bpFaced")), _f(m.get("l_bpSaved"))))
+                    _f(m.get("l_bpFaced")), _f(m.get("l_bpSaved")),
+                    _f(m.get("w_ace")), _f(m.get("w_df")), _f(m.get("w_1stIn")), _f(m.get("w_SvGms")),
+                    _f(m.get("l_ace")), _f(m.get("l_df")), _f(m.get("l_1stIn")), _f(m.get("l_SvGms")),
+                    _f(m.get("winner_ht")), _f(m.get("loser_ht")), (m.get("winner_hand") or "").strip() or None,
+                    (m.get("loser_hand") or "").strip() or None, _f(m.get("winner_rank")), _f(m.get("loser_rank")),
+                    _f(m.get("minutes"))))
     return out
 
 
@@ -142,7 +159,7 @@ def download(path: str) -> str:
         except Exception as e:  # noqa: BLE001
             out.append(f"{p}: {str(e)[:80]}")
             continue
-        db.executemany("INSERT OR REPLACE INTO ts VALUES (" + ",".join("?" * 20) + ")", rows)
+        db.executemany(f"INSERT OR REPLACE INTO ts ({TS_COLS}) VALUES (" + ",".join("?" * 35) + ")", rows)
         db.commit()
         got[tour] += len(rows)
     out.append("stats: " + ", ".join(f"{k} {v} matches" for k, v in sorted(got.items())) if got else "stats: none")

@@ -88,6 +88,13 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   tiebreaks (± ≥50% pts), made more / 3+ more break points than the winner, won more games but lost, lost a close
   deciding set (≤2 games/TB, ± ≥50% pts), any sign + ≥50% pts, ≥52% pts without retirements. Retirements/walkovers
   never count. `tennisscan --copy [--link]` = run on a snapshot (safe during bftennisdl; --link links Betfair so far).
+- `tennisstyle [--copy]` (bbbot/tennisstyle.py, Harry 10 Dec: countered favourites): styles from last-365-day aces
+  per service point x return points won (BIG/RET/ALL/LOW, tour medians monthly), court speed = tournament ace rate of
+  earlier editions (FAST/MID/SLOW). Map of dog wins vs fair chance + extra games per (fav style, dog style, court);
+  walk-forward: bet dogs only in cells that beat the market in earlier years; overs = extra games (no games prices).
+  Needs aces: ts got EXTRA columns (aces, df, 1st in, svc games, height, hand, rank, minutes) - re-run tennisdl.
+  `tennisdl --copy` = snapshot + link Betfair + download stats into tennis_copy.sqlite; `bftennisdl --markets` lists
+  the tennis market types in Betfair's free files (for games-line prices).
 - `bftennisdl [--from=] [--link]` (bbbot/bftennis.py): Betfair BASIC tennis MATCH_ODDS, singles, PRE-MATCH ONLY
   (no in-play kept) -> tbf (LTP 2h before scheduled start + last trade before in-play, pre-match tick count, winner),
   linked to todds -> tbf_link (bf_ok=0 when Betfair has no/different winner, e.g. walkovers void). Countries asked
