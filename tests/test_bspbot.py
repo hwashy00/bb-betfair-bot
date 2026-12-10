@@ -1,0 +1,65 @@
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from bbbot import bspbot
+
+
+class FakeNote:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, m):
+        self.sent.append(m)
+
+
+def test_match_decide_and_step(tmp_path):
+    from bbbot.history import History
+    from bbbot import values
+    h = History(str(tmp_path / "h.sqlite"))
+    values.log(h, [{"race_id": "r1", "horse_id": "h1", "horse": "Supreme George (IRE)", "race": "Doncaster 13:25",
+                    "ours": .2, "price": 8.0, "bookie": "Bet365"},
+                   {"race_id": "r2", "horse_id": "h2", "horse": "Premier Tenor", "race": "Doncaster 14:35",
+                    "ours": .1, "price": 19.0, "bookie": "Sky"}], "2026-12-11")
+    t0 = datetime(2026, 12, 11, 13, 25, tzinfo=timezone.utc)
+    mk = [{"market_id": "1.1", "venue": "Doncaster", "start": t0, "runners": {11: "Supreme George", 12: "Other"}},
+          {"market_id": "1.2", "venue": "Doncaster", "start": t0 + timedelta(minutes=70), "runners": {21: "Premier Tenor"}}]
+    picks = bspbot.match(bspbot.picks_for(h.db, "2026-12-11"), mk)
+    assert {p["sel"] for p in picks} == {11, 21}
+    assert bspbot.decide(10.0, 8.5) == "skip" and bspbot.decide(10.0, 9.5) == "bet" and bspbot.decide(None, 9) == "bet"
+    assert bspbot.decide(10.0, None) == "missed"
+
+    prices = {"1.1": [10.0, 8.0], "1.2": [20.0, 21.0]}
+    bot = bspbot.Bot(SimpleNamespace(), h.db, FakeNote(), "2026-12-11")
+    calls = {"n": 0}
+
+    def fake_prices(ids):
+        out = {}
+        for m in ids:
+            seq = prices[m]
+            px = seq[0] if calls["n"] == 0 or m == "1.2" and calls["n"] < 2 else seq[-1]
+            out[m] = {"inplay": False, "runners": {11 if m == "1.1" else 21: (px, 50.0)}}
+        calls["n"] += 1
+        return out
+    bot.prices = fake_prices
+    bot.bsps = lambda ids: {("1.1", 11): 7.6, ("1.2", 21): 22.0}
+    for p in picks:
+        p.update(p10=None, p1=None, decision=None, bsp=None)
+    bot.step(picks, t0 - timedelta(minutes=10))      # 10-min price for race 1
+    bot.step(picks, t0 - timedelta(seconds=60))      # decide race 1: 10 -> 8 = backed 20% -> skip
+    assert "SKIP" in bot.note.sent[-1] and "Supreme George" in bot.note.sent[-1]
+    bot.step(picks, t0 + timedelta(minutes=1))       # off: BSP stored
+    t1 = t0 + timedelta(minutes=70)
+    bot.step(picks, t1 - timedelta(minutes=10))
+    more = bot.step(picks, t1 - timedelta(seconds=60))
+    assert "PAPER BET" in bot.note.sent[-1] and "Premier Tenor" in bot.note.sent[-1]
+    assert bot.step(picks, t1 + timedelta(minutes=2)) is False
+    assert more is True
+    # settle: Premier Tenor won at BSP 22
+    rc = {"race_id": "r2", "runners": [{"horse_id": "h2", "horse": "Premier Tenor", "position": "1"}]}
+    rc1 = {"race_id": "r1", "runners": [{"horse_id": "h1", "horse": "Supreme George (IRE)", "position": "4"}]}
+    h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", ("r2", "2026-12-11", json.dumps(rc)))
+    h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", ("r1", "2026-12-11", json.dumps(rc1)))
+    rep = bspbot.report(h)
+    assert "paper bets: 1 · 1 won · +20.6pt" in rep and "skipped (would have been): 1 · 0 won" in rep

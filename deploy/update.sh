@@ -18,6 +18,8 @@ echo '5 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot morning >> /tm
 echo '0 3 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot mine >> /tmp/mine.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # Sunday 04:30 UTC: refit our own odds for the daily value list (after the miner)
 echo '30 4 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# 10:55 UK: paper BSP bot watches today's value list until the last race (flock: never two at once)
+echo '55 10 * * * bbbot cd /opt/bbbot && flock -n /tmp/bspbot.lock .venv/bin/python -m bbbot bspbot >> /tmp/bspbot.log 2>&1' >> /etc/cron.d/bbbot-nightly
 systemctl restart bbbot
 sleep 5
 systemctl is-active bbbot && journalctl -u bbbot -n 8 --no-pager

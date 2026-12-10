@@ -1,0 +1,224 @@
+"""Paper BSP bot: tonight's value list, backed at Betfair SP unless the money arrives late.
+
+From the exam (unseen 2026 races): handicap value picks at BSP +13%; the ones backed 10%+ from 10 min
+before the off lost (-5%), the rest made about +21%. The bot watches each pick on Betfair:
+  ~10 min before the scheduled off  -> notes the best back price
+  ~1 min before                     -> shortened 10%+ ? SKIP : BET at BSP (paper - no money)
+then stores the actual BSP once the race has gone off. Results settle from the nightly results.
+Every decision goes to Telegram. Runs once a day from cron and exits after the last pick.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger(__name__)
+
+HORSE_RACING = "7"
+SHORTEN = 1.10  # skip if the 1-min price is 10%+ shorter than the 10-min price
+AT_10 = timedelta(minutes=10, seconds=30)
+AT_1 = timedelta(seconds=75)
+GIVE_UP_BSP = timedelta(minutes=60)
+
+
+def norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(name or "").lower()))
+
+
+def ensure(db) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS bsppaper (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
+               " market_id TEXT, sel INTEGER, start TEXT, p10 REAL, p1 REAL, decision TEXT, bsp REAL,"
+               " PRIMARY KEY (day, horse_id))")
+    db.commit()
+
+
+def picks_for(db, day: str) -> list[dict]:
+    from .values import _ensure
+    _ensure(db)
+    rows = db.execute("SELECT race_id, horse_id, horse, race FROM valuepicks WHERE day=? AND COALESCE(watch, 0)=0",
+                      (day,)).fetchall()
+    return [{"race_id": r, "horse_id": h, "horse": n, "race": rc} for r, h, n, rc in rows]
+
+
+def match(picks: list[dict], markets: list[dict]) -> list[dict]:
+    """markets: [{market_id, venue, start (aware UTC), runners {sel: name}}]. A horse runs once a day,
+    so its name finds it; the venue breaks the rare tie."""
+    by_name: dict[str, list] = {}
+    for m in markets:
+        for sel, nm in m["runners"].items():
+            by_name.setdefault(norm(nm), []).append((m, sel))
+    out = []
+    for p in picks:
+        hits = by_name.get(norm(p["horse"]), [])
+        if len(hits) > 1:
+            course = norm(p["race"].rsplit(" ", 1)[0])
+            hits = [h for h in hits if norm(h[0]["venue"])[:5] == course[:5]] or hits[:1]
+        if hits:
+            m, sel = hits[0]
+            out.append({**p, "market_id": m["market_id"], "sel": int(sel), "start": m["start"]})
+        else:
+            log.warning("bspbot: %s not found on Betfair", p["horse"])
+    return out
+
+
+def decide(p10: float | None, p1: float | None) -> str:
+    if not p1:
+        return "missed"
+    if p10 and p1 * SHORTEN <= p10:
+        return "skip"
+    return "bet"
+
+
+def message(p: dict) -> str:
+    p10 = f"{p['p10']:.2f}" if p.get("p10") else "-"
+    p1 = f"{p['p1']:.2f}" if p.get("p1") else "-"
+    head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "missed": "⚠️ missed (no price)"}
+    mv = ""
+    if p.get("p10") and p.get("p1"):
+        mv = f" ({p['p1'] / p['p10'] - 1:+.0%})"
+    return f"{head[p['decision']]} · {p['race']} {p['horse']} · 10m {p10} → 1m {p1}{mv}"
+
+
+class Bot:
+    def __init__(self, bf, db, note, day: str):
+        self.bf, self.db, self.note, self.day = bf, db, note, day
+        ensure(db)
+
+    def markets(self) -> list[dict]:
+        f = self.bf.filters
+        now = datetime.now(timezone.utc)
+        cats = self.bf.client.betting.list_market_catalogue(
+            filter=f.market_filter(event_type_ids=[HORSE_RACING], market_countries=["GB", "IE"],
+                                   market_type_codes=["WIN"],
+                                   market_start_time=f.time_range(
+                                       from_=(now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                       to=(now + timedelta(hours=14)).strftime("%Y-%m-%dT%H:%M:%SZ"))),
+            market_projection=["RUNNER_DESCRIPTION", "EVENT", "MARKET_START_TIME"], max_results=1000)
+        out = []
+        for c in cats:
+            st = c.market_start_time
+            if st.tzinfo is None:
+                st = st.replace(tzinfo=timezone.utc)
+            out.append({"market_id": c.market_id, "venue": (c.event.venue or c.event.name) if c.event else "",
+                        "start": st, "runners": {r.selection_id: r.runner_name for r in c.runners or []}})
+        return out
+
+    def prices(self, market_ids: list[str]) -> dict:
+        return self.bf.best_backs(market_ids) if market_ids else {}
+
+    def bsps(self, market_ids: list[str]) -> dict:
+        f = self.bf.filters
+        out = {}
+        for i in range(0, len(market_ids), 10):
+            for b in self.bf.client.betting.list_market_book(
+                    market_ids=market_ids[i:i + 10],
+                    price_projection=f.price_projection(price_data=f.price_data(sp_available=True))):
+                for r in b.runners:
+                    sp = getattr(getattr(r, "sp", None), "actual_sp", None)
+                    if sp and sp > 1:
+                        out[(b.market_id, r.selection_id)] = float(sp)
+        return out
+
+    def load(self) -> list[dict]:
+        saved = {r[0]: r for r in self.db.execute(
+            "SELECT horse_id, p10, p1, decision, bsp FROM bsppaper WHERE day=?", (self.day,))}
+        picks = match(picks_for(self.db, self.day), self.markets())
+        for p in picks:
+            s = saved.get(p["horse_id"])
+            p["p10"], p["p1"], p["decision"], p["bsp"] = (s[1], s[2], s[3], s[4]) if s else (None, None, None, None)
+        return picks
+
+    def save(self, p: dict) -> None:
+        self.db.execute("INSERT OR REPLACE INTO bsppaper VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (self.day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["market_id"], p["sel"],
+                         p["start"].isoformat(), p["p10"], p["p1"], p["decision"], p["bsp"]))
+        self.db.commit()
+
+    def step(self, picks: list[dict], now: datetime) -> bool:
+        """One pass. Returns True while there is still something to do."""
+        due10 = [p for p in picks if p["p10"] is None and p["decision"] is None and now >= p["start"] - AT_10]
+        due1 = [p for p in picks if p["decision"] is None and now >= p["start"] - AT_1]
+        need = sorted({p["market_id"] for p in due10 + due1})
+        books = self.prices(need)
+        for p in due10:
+            b = books.get(p["market_id"]) or {}
+            if not b.get("inplay"):
+                px = (b.get("runners") or {}).get(p["sel"])
+                p["p10"] = px[0] if px else None
+                self.save(p)
+        for p in due1:
+            b = books.get(p["market_id"]) or {}
+            px = None if b.get("inplay") else (b.get("runners") or {}).get(p["sel"])
+            p["p1"] = px[0] if px else None
+            p["decision"] = decide(p["p10"], p["p1"])
+            self.save(p)
+            self.note.send(message(p))
+        want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
+                    and now < p["start"] + GIVE_UP_BSP]
+        if want_bsp:
+            sps = self.bsps(sorted({p["market_id"] for p in want_bsp}))
+            for p in want_bsp:
+                sp = sps.get((p["market_id"], p["sel"]))
+                if sp:
+                    p["bsp"] = sp
+                    self.save(p)
+        return any(p["decision"] is None or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP) for p in picks)
+
+    def run(self, poll: float = 20.0, stop_hour_utc: int = 22) -> None:
+        picks = self.load()
+        if not picks:
+            log.info("bspbot: nothing on the value list for %s", self.day)
+            return
+        self.note.send(f"🤖 BSP paper bot on: watching {len(picks)} value picks today. Rule: back at BSP unless "
+                       f"it shortens 10%+ from 10 min to 1 min before the off. No money involved.")
+        while True:
+            now = datetime.now(timezone.utc)
+            if now.hour >= stop_hour_utc:
+                break
+            try:
+                self.bf.keep_alive()
+                if not self.step(picks, now):
+                    break
+            except Exception:  # noqa: BLE001
+                log.exception("bspbot step")
+            time.sleep(poll)
+        bets = [p for p in picks if p["decision"] == "bet"]
+        skips = [p for p in picks if p["decision"] == "skip"]
+        self.note.send(f"🤖 BSP paper bot done for {self.day}: {len(bets)} paper bets, {len(skips)} skipped. "
+                       f"Results tomorrow at 17:30.")
+
+
+def report(hist) -> str:
+    """Settled paper bets (and the skips, to see if skipping helps), from the stored BSP + results."""
+    ensure(hist.db)
+    rows = hist.db.execute("SELECT day, race_id, horse_id, horse, decision, bsp FROM bsppaper"
+                           " WHERE decision IN ('bet', 'skip')").fetchall()
+    if not rows:
+        return "🤖 BSP paper bot: nothing yet"
+    days = {r[0] for r in rows}
+    won, by_name = {}, {}
+    for d, rc in hist.races():
+        if d not in days:
+            continue
+        for rn in rc.get("runners") or []:
+            pos = str(rn.get("position") or "").strip()
+            if pos:
+                won[(rc.get("race_id"), rn.get("horse_id"))] = pos == "1"
+                by_name[(d, norm(rn.get("horse")))] = pos == "1"
+    agg = {"bet": [0, 0, 0.0], "skip": [0, 0, 0.0]}
+    for day, rid, hid, horse, dec, bsp in rows:
+        w = won.get((rid, hid), by_name.get((day, norm(horse))))
+        if w is None or not bsp:
+            continue
+        a = agg[dec]
+        a[0] += 1
+        a[1] += w
+        a[2] += (bsp - 1) * 0.98 if w else -1.0
+    parts = []
+    for dec, lab in (("bet", "paper bets"), ("skip", "skipped (would have been)")):
+        n, w, pl = agg[dec]
+        if n:
+            parts.append(f"{lab}: {n} · {w} won · {pl:+.1f}pt (ROI {pl / n:+.0%})")
+    return "🤖 BSP paper bot so far (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "none settled yet")
