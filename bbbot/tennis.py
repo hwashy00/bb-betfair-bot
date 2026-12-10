@@ -299,6 +299,7 @@ def features(st, is_w: bool) -> dict:
     a, b = sets[-1] if sets else (0, 0)
     close_decider_loss = decider and b > a and (b - a <= 2)
     return {"retired": retired, "tb_won": tb_won, "tb_lost": tb_lost, "gf": gf, "ga": ga,
+            "sets_lost": sum(1 for a, b in sets if b > a),
             "bp_for": bp_for, "bp_against": bp_against, "close_decider_loss": close_decider_loss}
 
 
@@ -320,7 +321,43 @@ UNLUCKY = (
 )
 
 
-def run(path: str, seed: int = 9) -> str:
+# --grid (Harry, 10 Dec): robustness of "won more games but lost" + fading players who lost 2+ tiebreaks.
+# Each test sees (features of the player's last match, their points share, the tour of the NEXT match).
+WMG = "WON MORE GAMES BUT LOST - back the loser next match"
+FADE = "LOST 2+ TIEBREAKS - back their NEXT OPPONENT"
+GRID = (
+    (WMG, "all", lambda f, sh, tour: True),
+    (WMG, "by 1 game", lambda f, sh, tour: f["gf"] - f["ga"] == 1),
+    (WMG, "by 2 games", lambda f, sh, tour: f["gf"] - f["ga"] == 2),
+    (WMG, "by 3+ games", lambda f, sh, tour: f["gf"] - f["ga"] >= 3),
+    (WMG, "and ≥50% pts", lambda f, sh, tour: sh is not None and sh >= 0.50),
+    (WMG, "but <50% pts", lambda f, sh, tour: sh is not None and sh < 0.50),
+    (WMG, "ATP", lambda f, sh, tour: tour == "ATP"),
+    (WMG, "WTA", lambda f, sh, tour: tour == "WTA"),
+    (FADE, "all", lambda f, sh, tour: True),
+    (FADE, "they had ≥50% pts", lambda f, sh, tour: sh is not None and sh >= 0.50),
+    (FADE, "they had <50% pts", lambda f, sh, tour: sh is not None and sh < 0.50),
+    (FADE, "every set they lost was a TB", lambda f, sh, tour: f["tb_lost"] == f["sets_lost"]),
+    (FADE, "3+ tiebreaks lost", lambda f, sh, tour: f["tb_lost"] >= 3),
+    (FADE, "ATP", lambda f, sh, tour: tour == "ATP"),
+    (FADE, "WTA", lambda f, sh, tour: tour == "WTA"),
+)
+GRID_BOOKS = ("Pinnacle", "best", "BF pre-off", "Pin same")
+
+
+def _grid_fired(lf, ls, tour, year, key, opp):
+    """(angle label, who to back) for the --grid tests, incl. one '· year' label per angle family."""
+    out = []
+    if lf["gf"] > lf["ga"]:
+        out += [(f"{WMG}|{v}", key) for fam, v, t in GRID if fam == WMG and t(lf, ls, tour)]
+        out.append((f"{WMG}|· {year}", key))
+    if lf["tb_lost"] >= 2:
+        out += [(f"{FADE}|{v}", opp) for fam, v, t in GRID if fam == FADE and t(lf, ls, tour)]
+        out.append((f"{FADE}|· {year}", opp))
+    return out
+
+
+def run(path: str, seed: int = 9, grid: bool = False) -> str:
     db = connect(path)
     hist = defaultdict(lambda: deque(maxlen=3))      # player key -> (won, pts share, surface, features)
     surf = defaultdict(lambda: defaultdict(lambda: [0, 0]))  # player -> surface -> [wins, matches]
@@ -369,6 +406,9 @@ def run(path: str, seed: int = 9) -> str:
             fired = []
             if h:
                 lw, ls, _, lf = h[-1]
+                if grid and (lw or not lf or lf["retired"]):
+                    h = []  # grid tests only fire after a (non-retirement) loss
+            if h:
                 if not lw and ls is not None and ls >= 0.50:
                     fired.append(("unlucky loser (≥50% pts)", key))
                 if not lw and ls is not None and ls >= 0.52:
@@ -377,7 +417,9 @@ def run(path: str, seed: int = 9) -> str:
                     fired.append(("fade lucky winner (<48% pts)", opp))
                 if not lw and lf and not lf["retired"]:
                     fired += [(ang, key) for ang, test in UNLUCKY if test(lf, ls)]
-            if len(h) == 3:
+                    if grid:
+                        fired = _grid_fired(lf, ls, m["tour"], m["mdate"][:4], key, opp)
+            if len(h) == 3 and not grid:
                 losses = sum(1 for w, *_ in h if not w)
                 shares = [x for _, x, *_ in h if x is not None]
                 if losses >= 2 and len(shares) == 3 and sum(shares) / 3 >= 0.49:
@@ -417,6 +459,9 @@ def run(path: str, seed: int = 9) -> str:
     out = [f"🎾 TENNIS · {n_all} ATP+WTA main-tour matches with odds ({FIRST_YEAR} on), {n_stats} with point stats",
            f"Back the player next match. ROI ± SE [{FIRST_YEAR}-18|2019+] · p = share of {SHUFFLES} random same-odds "
            "bet sets doing as well (low = not luck) · ★ ROI > 2.5 SE", ""]
+    if grid:
+        out += _grid_text(roi, pv)
+        angles = ()
     for ang in angles:
         n = max((roi[(ang, bk)].n for bk, _ in BOOKS), default=0)
         out.append(f"{ang.upper()}  (n{n})")
@@ -429,6 +474,33 @@ def run(path: str, seed: int = 9) -> str:
                       "price changes; Pin same = Pinnacle on those same matches)")
     else:
         out.insert(2, "Betfair: no exchange prices yet (run bftennisdl)")
-    if n_stats < 0.5 * max(n_all, 1):
+    if n_stats < 0.5 * max(n_all, 1) and not grid:
         out.append(f"\n⚠ only {n_stats}/{n_all} odds rows matched to point stats - name matching needs a look")
     return "\n".join(out)
+
+
+def _grid_text(roi, pv) -> list[str]:
+    out = []
+    for fam in (WMG, FADE):
+        out.append(fam)
+        for f2, v, _ in GRID:
+            if f2 != fam:
+                continue
+            ang = f"{fam}|{v}"
+            n = max((roi[(ang, bk)].n for bk in GRID_BOOKS if (ang, bk) in roi), default=0)
+            out.append(f" {v.upper()}  (n{n})")
+            for bk in GRID_BOOKS:
+                r = roi.get((ang, bk))
+                if r and r.n:
+                    out.append(f"   {bk:10} n{r.n:<5} {r.text(pv.get((ang, bk)))}")
+        out.append(" BY YEAR    Pinnacle          BF pre-off (2% comm)")
+        years = sorted({a.split("|· ")[1] for (a, _) in roi if a.startswith(fam + "|· ")})
+        for y in years:
+            ang = f"{fam}|· {y}"
+            cells = []
+            for bk in ("Pinnacle", "BF pre-off"):
+                r = roi.get((ang, bk))
+                cells.append(f"n{r.n:<4} {r.pl / r.n:+6.1%}" if r and r.n else f"{'-':12}")
+            out.append(f"   {y}    {cells[0]:16}  {cells[1]}")
+        out.append("")
+    return out

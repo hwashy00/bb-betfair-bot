@@ -116,3 +116,26 @@ def test_features_from_score():
     assert f["close_decider_loss"] and f["tb_lost"] == 0
     st[9] = "6-4 4-6 6-1"  # best of 5 but only 3 sets: no decider
     assert not tn.features(st, False)["close_decider_loss"]
+
+
+def test_grid_fires_and_reports(tmp_path):
+    """A loses 6-1 6-7 6-7 (more games, 2 TBs) then plays C: WMG backs A, FADE backs C. Prices fair-ish."""
+    db = tn.connect(str(tmp_path / "t.sqlite"))
+    ts = [("ATP", "2020-01-06", "T1", "Hard", "A", "R32", 3, "Bob Bee", "Al Aye", "1-6 7-6(3) 7-6(5)",
+           80, 40, 10, 80, 45, 12, 5, 2, 3, 1)]
+    od = [("ATP", "2020-01-07", "T1", "Hard", "ATP250", "1st Round", "Bee B.", "Aye A.", "Completed",
+           1.9, 1.9, 1.95, 1.95, 2.0, 2.0, 1.9, 1.9),
+          ("ATP", "2020-01-14", "T2", "Hard", "ATP250", "1st Round", "Aye A.", "Cee C.", "Completed",
+           2.1, 1.75, 2.2, 1.75, 2.3, 1.8, 2.1, 1.7)]
+    db.executemany("INSERT INTO ts VALUES (" + ",".join("?" * 20) + ")", ts)
+    db.executemany("INSERT INTO todds VALUES (" + ",".join("?" * 17) + ")", od)
+    db.commit()
+    txt = tn.run(str(tmp_path / "t.sqlite"), grid=True)
+    wmg = txt.split(tn.WMG)[1].split(tn.FADE)[0]
+    fade = txt.split(tn.FADE)[1]
+    # Aye won next match at Pinnacle 2.2 -> +120%; Cee lost -> -100%
+    assert " ALL  (n1)" in wmg and "+120.0%" in wmg and " BY 3+ GAMES  (n1)" in wmg and " ATP  (n1)" in wmg
+    assert " WTA  (n0)" in wmg and "2020" in wmg
+    assert " EVERY SET THEY LOST WAS A TB  (n1)" in fade and " 3+ TIEBREAKS LOST  (n0)" in fade  # Aye won set 1 6-1
+    assert " ALL  (n1)" in fade and "-100.0%" in fade
+    assert "UNLUCKY LOSER" not in txt
