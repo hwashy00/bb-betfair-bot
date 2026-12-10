@@ -553,10 +553,16 @@ def collect_favs(hist, codes: str = "HCB") -> list[tuple]:
 
     db = hist.db
     race_of = {}
-    for day, course, typ, horse, hcap in db.execute(
+    try:
+        q = db.execute("SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap, ra.cls, ra.region FROM runs r"
+                       " JOIN races2 ra USING(race_id) WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')")
+    except Exception:  # noqa: BLE001 - older index without class/region columns
+        q = ((*r, "", "GB") for r in db.execute(
             "SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap FROM runs r JOIN races2 ra USING(race_id)"
-            " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
-        race_of[(day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or ""))] = (code(str(typ or "")), int(hcap or 0))
+            " WHERE ra.date >= '2016-01-01'"))
+    for day, course, typ, horse, hcap, cls, region in q:
+        race_of[(day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or ""))] = (
+            code(str(typ or "")), int(hcap or 0), _cls_group(cls, region))
     mk: dict = {}
     for mid, day, venue, name, p10am, a10am, p10, a10, bsp, won in db.execute(
             "SELECT market_id, day, venue, name, p10am, a10am, p10, a10, bsp, won FROM bfhist"):
@@ -581,8 +587,16 @@ def collect_favs(hist, codes: str = "HCB") -> list[tuple]:
             continue
         at10 = [r[5] for r in runners if r[5] and r[5] > 1 and r[6] is not None and r[6] <= 10]
         still = p10 <= min(at10) if at10 else True
-        out.append((per, p10am, p10, bsp, won, still, info[0], info[1]))
+        out.append((per, p10am, p10, bsp, won, still, info[0], info[1], info[2]))
     return out
+
+
+def _cls_group(cls, region) -> str:
+    if region == "IRE":
+        return "Ireland"
+    c = str(cls or "")
+    return {"1": "Class 1", "2": "Class 2", "3": "Class 3", "4": "Class 4"}.get(c.replace("Class", "").strip()[:1],
+                                                                            "Class 5-7" if c else "class ?")
 
 
 def run_favdrift(hist, codes: str = "HCB") -> str:
@@ -639,4 +653,15 @@ def run_favdrift(hist, codes: str = "HCB") -> str:
         out.append(f"  {name:9} " + block([r for r in d if r[6] == c]))
     out.append("  handicap  " + block([r for r in d if r[7]]))
     out.append("  non-hcap  " + block([r for r in d if not r[7]]))
+    out += ["", "BY CLASS - every morning favourite / drifted 10%+ / not drifted:"]
+    for c in ("Class 1", "Class 2", "Class 3", "Class 4", "Class 5-7", "Ireland"):
+        g = [r for r in rows if r[8] == c]
+        if not g:
+            continue
+        out.append(f"  {c}")
+        out.append("    all            " + block(g))
+        out.append("    drifted 10%+   " + block([r for r in g if mv(r) >= 0.10]))
+        out.append("    not drifted    " + block([r for r in g if mv(r) < 0.10]))
+        for hc, lab in ((1, "hcap, drifted"), (0, "non-hcap, drifted")):
+            out.append(f"    {lab:14} " + block([r for r in g if mv(r) >= 0.10 and r[7] == hc]))
     return "\n".join(out)
