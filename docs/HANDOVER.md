@@ -90,6 +90,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   per month (get_collection_options), files listed day by day. Needs Tennis Basic added on historicdata.betfair.com
   (command warns if missing). `tennisscan` then adds BF early / BF pre-off / BF busy (≥ median ticks) after 2%
   commission + "Pin same" (Pinnacle on exactly the BF-linked matches) for a like-for-like comparison.
+- `hotunders` (bbbot/hotunders.py, Harry's idea 10 Dec): back UNDER 2.5 when the market expects a hot match - bands
+  by average OVER 2.5 price (<1.40 … 2.00+ cold) at opening and closing prices; under/BTTS-no hit rates vs Pinnacle fair;
+  ROI at Pinnacle / B365 / avg / best; hot (<1.60) split top 5 vs other 17 leagues.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
