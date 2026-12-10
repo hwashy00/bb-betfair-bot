@@ -1126,7 +1126,7 @@ def cmd_steamers(cfg: Config) -> None:
                 steamers.run_bsp10(h) if "--bsp10" in sys.argv else
                 steamers.run_proxy(h) if "--proxy" in sys.argv else
                 steamers.run_tracks(h) if "--tracks" in sys.argv else
-                steamers.run_pace(h) if "--pace" in sys.argv else
+                steamers.run_pace(h, "F" if "--flat" in sys.argv else "HCB") if "--pace" in sys.argv else
                 steamers.run_holdup(h, "F" if "--flat" in sys.argv else "HCB") if "--holdup" in sys.argv else
                 steamers.run(h))
     except Exception as e:  # noqa: BLE001

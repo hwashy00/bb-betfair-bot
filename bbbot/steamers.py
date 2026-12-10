@@ -378,12 +378,13 @@ def _setup(pc) -> str | None:
 SETUPS = ("no front-runner", "1 front-runner", "2 front-runners", "3+ front-runners (strong pace)")
 
 
-def run_pace(hist) -> str:
+def run_pace(hist, codes: str = "HCB") -> str:
     """Pace of the race (how many habitual front-runners line up, known before the off) × running style,
-    and whether money for hold-up horses means more when a strong pace is likely."""
+    and whether money for hold-up horses means more when a strong pace is likely. codes="F": Flat/AW."""
     from .courses import group
 
-    rows = [r for r in collect(hist) if r[5] <= 50]
+    flat = codes == "F"
+    rows = [r for r in collect(hist, codes) if r[5] <= 50]
     if not rows:
         return "No Betfair history matched - run bfhistdl first."
     agg: dict = {}
@@ -397,9 +398,11 @@ def run_pace(hist) -> str:
     trk: dict = {}
     for r in rows:
         if r[7] not in trk:
-            trk[r[7]] = group(r[7], "Hurdle")
+            trk[r[7]] = group(r[7], "Flat" if flat else "Hurdle")
     styled = [r for r in rows if r[1] and su.get(r[8])]
-    out = ["PACE OF THE RACE × RUNNING STYLE · jumps 2024-26 · pace = how many habitual front-runners line up",
+    out = [f"PACE OF THE RACE × RUNNING STYLE · {'FLAT / ALL-WEATHER' if flat else 'jumps'} 2024-26 · pace = how many "
+           "habitual front-runners line up",
+           "  (front-runner + '1 front-runner' = it is the LONE front-runner: the classic Flat angle)",
            "(known before the off from each runner's previous races) · at BSP, 2% commission", ""]
     for st in ("F", "P", "H"):
         out.append(f"{STYLE[st].upper()} by pace setup:")
@@ -422,6 +425,17 @@ def run_pace(hist) -> str:
                                                        and r[3] <= -0.15], rate))
     out.append("  backed 10%+ 10 min → BSP  " + _stats([r for r in styled if r[1] == "H" and su[r[8]] in strong
                                                        and trk[r[7]] != "stiff" and r[5] / r[4] - 1 <= -0.10], rate))
+    if flat:
+        out += ["", "FLAT EXTRAS · the lone front-runner and hot pace by track type:"]
+        for g in ("sharp", "galloping", "stiff"):
+            out.append(f"  lone front-runner, {g:9} " + _stats([r for r in styled if r[1] == "F" and trk[r[7]] == g
+                                                               and su[r[8]] == "1 front-runner"], rate))
+        for g in ("sharp", "galloping", "stiff"):
+            out.append(f"  held up, hot pace, {g:9} " + _stats([r for r in styled if r[1] == "H" and trk[r[7]] == g
+                                                               and su[r[8]] in strong], rate))
+        out.append("  lone front-runner BACKED 10%+ (10 min → BSP) " + _stats(
+            [r for r in styled if r[1] == "F" and su[r[8]] == "1 front-runner" and r[4] and r[5] / r[4] - 1 <= -0.10],
+            rate))
     return "\n".join(out)
 
 

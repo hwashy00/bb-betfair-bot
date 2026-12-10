@@ -35,6 +35,8 @@ def test_market_moves_report():
     db.execute("UPDATE races2 SET type = 'Flat'")
     tf = steamers.run_holdup(SimpleNamespace(db=db), "F")
     assert "FLAT / ALL-WEATHER" in tf and "won" in tf
+    tp = steamers.run_pace(SimpleNamespace(db=db), "F")
+    assert "FLAT EXTRAS" in tp and "lone front-runner" in tp
     assert "No Betfair" in steamers.run_holdup(SimpleNamespace(db=db), "HCB")
     db.execute("UPDATE races2 SET type = 'Hurdle'")
     t5 = steamers.run_pace(SimpleNamespace(db=db))
