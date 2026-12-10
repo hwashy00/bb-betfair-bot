@@ -76,6 +76,12 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - Fav level late (10 Dec): where states are plausible (fav 1.5-2.5) priced ≈ actual within 1-2 pts at 70' and 80'
   -> efficient. '<1.5 at 0-0' rows are mis-detected (fav already ahead; FT score exact only 45%).
   `inplayscan --tune` grid-searches the detector against real HT/FT scores; `--det=up,down,eq,window` to use one.
+- Football unlucky-loser model: Harry wants xG, not SOT. Understat still down (10 Dec); asking Sportmonks /
+  FootyStats / StatsBomb how far back lower-league match xG goes before paying.
+- TENNIS (10 Dec): `tennisdl` -> tennis.sqlite: Sackmann ATP/WTA stats (GitHub repo gone; Hugging Face mirror
+  Aneeshers/tennis-sackmann-archive) + tennis-data.co.uk odds (2013+ xlsx, needs openpyxl). Joined on date + surname
+  + initial. `tennisscan`: unlucky loser (lost with ≥50/52% points), bad run ok points, wrong-surface slump now on
+  best surface, fade lucky winner (<48% points) - ROI at Pinnacle / best / avg / B365, random p, 2013-18 | 2019+.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 

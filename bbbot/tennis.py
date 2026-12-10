@@ -1,0 +1,340 @@
+"""Tennis: unlucky losers / lucky winners and form on the wrong surface, ATP + WTA main tour.
+
+Data (free), into tennis.sqlite next to the bot's other databases:
+  ts   - per-match serve/return stats: Jeff Sackmann's ATP/WTA files (GitHub original taken down; archived mirror on
+         Hugging Face). Points won by each player = service points won + return points won.
+  todds - tennis-data.co.uk: every ATP/WTA main-tour match with Bet365 / Pinnacle / best / average prices.
+  The two are joined by date (Sackmann dates are the tournament start) + both players' surname and first initial.
+
+Angles (back the player in his/her NEXT match, ROI at Pinnacle / best / average / Bet365, random-bet p, periods):
+  unlucky loser   - lost the last match but won ≥50% (or ≥52%) of the points
+  bad run, ok pts - lost 2+ of the last 3 but averaged ≥49% of points
+  wrong-surface slump - lost 2+ of the last 3 on OTHER surfaces, now on their best surface (career win rate on it
+                    beats their overall rate by 8+ points)
+  fade lucky winner - won the last match with <48% of points won -> back the opponent next time"""
+from __future__ import annotations
+
+import io
+import logging
+import math
+import re
+import sqlite3
+import time
+import unicodedata
+from collections import defaultdict, deque
+from datetime import date, timedelta
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+HF = "https://huggingface.co"
+HF_DATASET = "Aneeshers/tennis-sackmann-archive"
+TD = "http://www.tennis-data.co.uk"
+FIRST_YEAR = 2013  # tennis-data .xlsx (with Pinnacle) from here; older years are .xls
+SHUFFLES = 500
+
+
+def connect(path: str) -> sqlite3.Connection:
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE IF NOT EXISTS ts (tour TEXT, tdate TEXT, tourney TEXT, surface TEXT, level TEXT,
+                  round TEXT, best_of INTEGER, winner TEXT, loser TEXT, score TEXT, w_svpt REAL, w_1won REAL,
+                  w_2won REAL, l_svpt REAL, l_1won REAL, l_2won REAL, w_bpf REAL, w_bps REAL, l_bpf REAL,
+                  l_bps REAL, PRIMARY KEY (tour, tdate, tourney, winner, loser, round))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS todds (tour TEXT, mdate TEXT, tournament TEXT, surface TEXT,
+                  series TEXT, round TEXT, winner TEXT, loser TEXT, comment TEXT, b365w REAL, b365l REAL, psw REAL,
+                  psl REAL, maxw REAL, maxl REAL, avgw REAL, avgl REAL, PRIMARY KEY (tour, mdate, winner, loser))""")
+    db.commit()
+    return db
+
+
+def _f(x):
+    try:
+        v = float(x)
+        return v if math.isfinite(v) else None
+    except (TypeError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------------ download
+
+def _hf_files(s) -> list[str]:
+    """Every CSV path in the mirror (recursive tree listing)."""
+    r = s.get(f"{HF}/api/datasets/{HF_DATASET}/tree/main", params={"recursive": "true"}, timeout=60)
+    r.raise_for_status()
+    return [x["path"] for x in r.json() if x.get("type") == "file" and x["path"].endswith(".csv")]
+
+
+def stats_rows(text: str, tour: str) -> list[tuple]:
+    import csv
+    out = []
+    for m in csv.DictReader(io.StringIO(text)):
+        d = (m.get("tourney_date") or "").strip()
+        if len(d) != 8 or not m.get("winner_name") or not m.get("loser_name"):
+            continue
+        out.append((tour, f"{d[:4]}-{d[4:6]}-{d[6:]}", m.get("tourney_name"), m.get("surface"), m.get("tourney_level"),
+                    m.get("round"), int(_f(m.get("best_of")) or 3), m["winner_name"], m["loser_name"], m.get("score"),
+                    _f(m.get("w_svpt")), _f(m.get("w_1stWon")), _f(m.get("w_2ndWon")), _f(m.get("l_svpt")),
+                    _f(m.get("l_1stWon")), _f(m.get("l_2ndWon")), _f(m.get("w_bpFaced")), _f(m.get("w_bpSaved")),
+                    _f(m.get("l_bpFaced")), _f(m.get("l_bpSaved"))))
+    return out
+
+
+def odds_rows(content: bytes, tour: str) -> list[tuple]:
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    ws = wb.worksheets[0]
+    rows = ws.iter_rows(values_only=True)
+    head = [str(h).strip() if h is not None else "" for h in next(rows)]
+    ix = {h: i for i, h in enumerate(head)}
+    out = []
+    for r in rows:
+        g = lambda k: r[ix[k]] if k in ix and ix[k] < len(r) else None  # noqa: E731
+        d = g("Date")
+        if not d or not g("Winner") or not g("Loser"):
+            continue
+        ds = d.date().isoformat() if hasattr(d, "date") else str(d)[:10]
+        out.append((tour, ds, g("Tournament"), g("Surface"), g("Series") or g("Tier"), g("Round"),
+                    str(g("Winner")).strip(), str(g("Loser")).strip(), g("Comment"), _f(g("B365W")), _f(g("B365L")),
+                    _f(g("PSW")), _f(g("PSL")), _f(g("MaxW")), _f(g("MaxL")), _f(g("AvgW")), _f(g("AvgL"))))
+    return out
+
+
+def download(path: str) -> str:
+    import requests
+    db = connect(path)
+    s = requests.Session()
+    s.headers["User-Agent"] = "bbbot-research/1.0"
+    out = []
+    try:
+        files = _hf_files(s)
+    except Exception as e:  # noqa: BLE001
+        files = []
+        out.append(f"stats mirror listing failed: {str(e)[:120]}")
+    pat = re.compile(r"(atp|wta)_matches_(\d{4})\.csv$")
+    got = defaultdict(int)
+    for p in files:
+        m = pat.search(p)
+        if not m or int(m.group(2)) < FIRST_YEAR - 1:
+            continue
+        tour = m.group(1).upper()
+        try:
+            r = s.get(f"{HF}/datasets/{HF_DATASET}/resolve/main/{p}", timeout=60)
+            r.raise_for_status()
+            rows = stats_rows(r.text, tour)
+        except Exception as e:  # noqa: BLE001
+            out.append(f"{p}: {str(e)[:80]}")
+            continue
+        db.executemany("INSERT OR REPLACE INTO ts VALUES (" + ",".join("?" * 20) + ")", rows)
+        db.commit()
+        got[tour] += len(rows)
+    out.append("stats: " + ", ".join(f"{k} {v} matches" for k, v in sorted(got.items())) if got else "stats: none")
+    this_year = date.today().year
+    ogot = defaultdict(int)
+    for year in range(FIRST_YEAR, this_year + 1):
+        for tour, url in (("ATP", f"{TD}/{year}/{year}.xlsx"), ("WTA", f"{TD}/{year}w/{year}.xlsx")):
+            try:
+                r = s.get(url, timeout=60)
+                if r.status_code != 200:
+                    out.append(f"odds {tour} {year}: HTTP {r.status_code}")
+                    continue
+                rows = odds_rows(r.content, tour)
+            except Exception as e:  # noqa: BLE001
+                out.append(f"odds {tour} {year}: {str(e)[:80]}")
+                continue
+            db.executemany("INSERT OR REPLACE INTO todds VALUES (" + ",".join("?" * 17) + ")", rows)
+            db.commit()
+            ogot[tour] += len(rows)
+            time.sleep(0.5)
+    out.append("odds: " + ", ".join(f"{k} {v} matches" for k, v in sorted(ogot.items())))
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ names
+
+def _ascii(s: str) -> str:
+    return unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+
+
+def td_key(name: str) -> str:
+    """tennis-data 'Carreno Busta P.' / 'Auger-Aliassime F.' -> 'carrenobusta p'."""
+    toks = _ascii(name).split()
+    if len(toks) >= 2 and ("." in toks[-1] or len(toks[-1]) <= 2):
+        sur, ini = "".join(toks[:-1]), toks[-1][0]
+    else:
+        sur, ini = "".join(toks), ""
+    return re.sub(r"[^a-z]", "", sur) + " " + ini
+
+
+def sk_keys(name: str) -> set[str]:
+    """Sackmann 'Pablo Carreno Busta' -> {'carrenobusta p', 'busta p'} (every surname split)."""
+    toks = _ascii(name).replace("-", " ").split()
+    if len(toks) < 2:
+        return {re.sub(r"[^a-z]", "", "".join(toks)) + " "}
+    return {re.sub(r"[^a-z]", "", "".join(toks[k:])) + " " + toks[0][0] for k in range(1, len(toks))}
+
+
+# ------------------------------------------------------------------ analysis
+
+def _band(p):
+    for i, b in enumerate((1.3, 1.6, 2.0, 2.6, 3.5, 6.0)):
+        if p < b:
+            return i
+    return 6
+
+
+class Roi:
+    __slots__ = ("n", "pl", "pl2", "n1", "p1", "n2", "p2")
+
+    def __init__(self):
+        self.n = self.n1 = self.n2 = 0
+        self.pl = self.pl2 = self.p1 = self.p2 = 0.0
+
+    def add(self, v, late):
+        self.n += 1
+        self.pl += v
+        self.pl2 += v * v
+        if late:
+            self.n2 += 1
+            self.p2 += v
+        else:
+            self.n1 += 1
+            self.p1 += v
+
+    def text(self, p=None):
+        if not self.n:
+            return "-"
+        r = self.pl / self.n
+        se = math.sqrt(max(self.pl2 / self.n - r * r, 0) / self.n)
+        a = f"{self.p1 / self.n1:+.1%}" if self.n1 >= 30 else "-"
+        b = f"{self.p2 / self.n2:+.1%}" if self.n2 >= 30 else "-"
+        pv = f" p={p:.3f}" if p is not None else ""
+        star = " ★" if self.n >= 200 and r > 2.5 * se else ""
+        return f"{r:+.1%}±{se:.1%} [{a}|{b}]{pv}{star}"
+
+
+BOOKS = (("Pinnacle", "ps"), ("best", "max"), ("average", "avg"), ("Bet365", "b365"))
+SPLIT = "2019-01-01"
+
+
+def matched(db):
+    """Odds rows joined to stats rows: yields dicts in date order with both players' stats when available."""
+    idx = defaultdict(list)  # (tour, winner key, loser key) -> [(tdate, stats row)]
+    for r in db.execute("SELECT * FROM ts"):
+        for wk in sk_keys(r[7]):
+            for lk in sk_keys(r[8]):
+                idx[(r[0], wk, lk)].append(r)
+    q = "SELECT * FROM todds ORDER BY mdate"
+    cols = [c[1] for c in db.execute("PRAGMA table_info(todds)")]
+    for o in db.execute(q):
+        m = dict(zip(cols, o))
+        cands = idx.get((m["tour"], td_key(m["winner"]), td_key(m["loser"])), [])
+        md = date.fromisoformat(m["mdate"])
+        st = next((c for c in cands if timedelta(days=-3) <= md - date.fromisoformat(c[1]) <= timedelta(days=21)), None)
+        m["stats"] = st
+        yield m
+
+
+def _points_share(st, for_winner: bool):
+    """Share of all points won by the winner (or loser) in a stats row; None if stats missing."""
+    w_sv, w1, w2, l_sv, l1, l2 = st[10], st[11], st[12], st[13], st[14], st[15]
+    if not all(x is not None for x in (w_sv, w1, w2, l_sv, l1, l2)) or not (w_sv + l_sv):
+        return None
+    w_pts = (w1 + w2) + (l_sv - l1 - l2)
+    share = w_pts / (w_sv + l_sv)
+    return share if for_winner else 1 - share
+
+
+def run(path: str, seed: int = 9) -> str:
+    db = connect(path)
+    hist = defaultdict(lambda: deque(maxlen=3))      # player key -> (won, pts share, surface)
+    surf = defaultdict(lambda: defaultdict(lambda: [0, 0]))  # player -> surface -> [wins, matches]
+    tot = defaultdict(lambda: [0, 0])
+    pools = defaultdict(list)                         # (book, band, late) -> P/L of every possible bet
+    picks = defaultdict(lambda: defaultdict(list))
+    roi = defaultdict(Roi)
+    n_all = n_stats = 0
+    angles = ("unlucky loser (≥50% pts)", "unlucky loser (≥52% pts)", "bad run, ok points",
+              "wrong-surface slump, now on best surface", "fade lucky winner (<48% pts)")
+    for m in matched(db):
+        n_all += 1
+        late = m["mdate"] >= SPLIT
+        s_ = (m["surface"] or "").strip()
+        players = ((td_key(m["winner"]), True), (td_key(m["loser"]), False))
+        if players[0][0] == players[1][0]:  # can't tell the two apart (same surname + initial) - skip
+            continue
+        prices = {bk: (m[f"{c}w"], m[f"{c}l"]) for bk, c in BOOKS}
+        band_ref = {True: m["avgw"] or m["maxw"], False: m["avgl"] or m["maxl"]}
+        bet_pl = {}
+        for key, is_w in players:
+            if not band_ref[is_w]:
+                continue
+            band = _band(band_ref[is_w])
+            for bk, (pw, plo) in prices.items():
+                pr = pw if is_w else plo
+                if pr and pr > 1:
+                    v = pr - 1 if is_w else -1.0
+                    bet_pl[(key, bk)] = (v, band)
+                    pools[(bk, band, late)].append(v)
+        # angles fire from history BEFORE this match
+        for key, is_w in players:
+            h = list(hist[key])
+            opp = players[1][0] if key == players[0][0] else players[0][0]
+            fired = []
+            if h:
+                lw, ls, _ = h[-1]
+                if not lw and ls is not None and ls >= 0.50:
+                    fired.append(("unlucky loser (≥50% pts)", key))
+                if not lw and ls is not None and ls >= 0.52:
+                    fired.append(("unlucky loser (≥52% pts)", key))
+                if lw and ls is not None and ls < 0.48:
+                    fired.append(("fade lucky winner (<48% pts)", opp))
+            if len(h) == 3:
+                losses = sum(1 for w, _, _ in h if not w)
+                shares = [x for _, x, _ in h if x is not None]
+                if losses >= 2 and len(shares) == 3 and sum(shares) / 3 >= 0.49:
+                    fired.append(("bad run, ok points", key))
+                if losses >= 2 and all(sf != s_ for w, _, sf in h if not w) and s_:
+                    t, sv = tot[key], surf[key][s_]
+                    if t[1] >= 20 and sv[1] >= 10 and sv[0] / sv[1] >= t[0] / t[1] + 0.08:
+                        fired.append(("wrong-surface slump, now on best surface", key))
+            for ang, who in fired:
+                for bk, _ in BOOKS:
+                    if (who, bk) in bet_pl:
+                        v, band = bet_pl[(who, bk)]
+                        roi[(ang, bk)].add(v, late)
+                        picks[(ang, bk)][(band, late)].append(v)
+        # update history after the match
+        st = m["stats"]
+        if st:
+            n_stats += 1
+        for key, is_w in players:
+            share = _points_share(st, is_w) if st else None
+            hist[key].append((is_w, share, s_))
+            tot[key][1] += 1
+            tot[key][0] += is_w
+            if s_:
+                surf[key][s_][1] += 1
+                surf[key][s_][0] += is_w
+    rng = np.random.default_rng(seed)
+    pv = {}
+    for key, cells in picks.items():
+        actual = sum(sum(v) for v in cells.values())
+        sims = np.zeros(SHUFFLES)
+        for (band, late), v in cells.items():
+            pool = np.asarray(pools.get((key[1], band, late), []), dtype=np.float32)
+            if len(pool):
+                sims += pool[rng.integers(0, len(pool), size=(SHUFFLES, len(v)))].sum(axis=1)
+        pv[key] = float(np.mean(sims >= actual))
+    out = [f"🎾 TENNIS · {n_all} ATP+WTA main-tour matches with odds ({FIRST_YEAR} on), {n_stats} with point stats",
+           f"Back the player next match. ROI ± SE [{FIRST_YEAR}-18|2019+] · p = share of {SHUFFLES} random same-odds "
+           "bet sets doing as well (low = not luck) · ★ ROI > 2.5 SE", ""]
+    for ang in angles:
+        n = max((roi[(ang, bk)].n for bk, _ in BOOKS), default=0)
+        out.append(f"{ang.upper()}  (n{n})")
+        for bk, _ in BOOKS:
+            r = roi.get((ang, bk))
+            if r and r.n:
+                out.append(f"   {bk:9} n{r.n:<5} {r.text(pv.get((ang, bk)))}")
+    if n_stats < 0.5 * max(n_all, 1):
+        out.append(f"\n⚠ only {n_stats}/{n_all} odds rows matched to point stats - name matching needs a look")
+    return "\n".join(out)
