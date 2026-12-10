@@ -113,3 +113,86 @@ def run(hist) -> str:
         g = [r for r in rows if r[0] == i and r[3] is not None and r[3] <= -0.15 and r[1] == "F"]
         out.append(f"  {name} " + _stats(g, rate))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ the last 10 minutes (needs bfhistdl --late)
+def collect_late(hist) -> list[tuple]:
+    """(period, style, p10, p5, p2, plast, bsp, won) per jumps runner; minutes are before the ACTUAL off and a
+    price only counts if it traded recently (10m: within 5 min, 5m: 3, 2m and last: 2)."""
+    from .factors import _bfnorm, _clean_course, code
+
+    db = hist.db
+    bf = {}
+    for day, venue, name, p10, a10, p5, a5, p2, a2, pl, al, bsp, won in db.execute(
+            "SELECT day, venue, name, p10, a10, p5, a5, p2, a2, plast, alast, bsp, won FROM bflate"):
+        bsp = _num(bsp)
+        if not bsp or bsp <= 1:
+            continue
+
+        def ok(p, a, lim):
+            return _num(p) if _num(p) and p > 1 and _num(a) is not None and a <= lim else None
+        bf[(day, _bfnorm(venue), _bfnorm(name))] = (ok(p10, a10, 5), ok(p5, a5, 3), ok(p2, a2, 2), ok(pl, al, 2),
+                                                    bsp, int(won or 0))
+    out = []
+    for day, course, typ, horse, style in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, ps.style FROM runs r JOIN races2 ra USING(race_id)"
+            " LEFT JOIN pstyle ps ON ps.race_id = r.race_id AND ps.horse_id = r.horse_id"
+            " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
+        if code(str(typ or "")) not in "HCB":
+            continue
+        hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
+        per = next((i for i, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
+        if hit and per is not None:
+            out.append((per, style) + hit)
+    return out
+
+
+def _late_stats(rows, rate, price_idx: int) -> str:
+    """ROI backing at the price in column price_idx (5-min / 2-min / last) and at BSP; vs same BSP."""
+    rows = [r for r in rows if r[6] <= 50 and r[price_idx]]
+    n = len(rows)
+    if n < 30:
+        return f"n{n} (too few)"
+    w = sum(r[7] for r in rows)
+    adj = sum(rate.get((r[0], _band(r[6])), 1.0) / r[6] for r in rows)
+    var = sum(rate.get((r[0], _band(r[6])), 1.0) / r[6] * (1 - 1 / r[6]) for r in rows)
+    roi_p = sum(((r[price_idx] - 1) * 0.98) if r[7] else -1 for r in rows) / n
+    roi_b = sum(((r[6] - 1) * 0.98) if r[7] else -1 for r in rows) / n
+    return (f"n{n:<6} won {w:<5} vs same price {w / adj:.2f} (z{(w - adj) / math.sqrt(max(var, 1e-9)):+.1f}) · "
+            f"ROI at that price {roi_p:+.1%} · at BSP {roi_b:+.1%}")
+
+
+def run_late(hist) -> str:
+    rows = collect_late(hist)
+    if not rows:
+        return "No last-10-minutes data yet - run: bfhistdl --late --from=2016-01-01"
+    agg: dict = {}
+    for r in rows:
+        if r[6] <= 50:
+            a = agg.setdefault((r[0], _band(r[6])), [0, 0.0])
+            a[0] += r[7]
+            a[1] += 1 / r[6]
+    rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
+    out = [f"LATE MONEY TEST · jumps 2016-26 · {len(rows):,} runners · minutes before the ACTUAL off",
+           "Bet placed at the price shown when the move is seen (2% commission), or at BSP. BSP over 50 ignored.", ""]
+    # 1) does a move from 10 -> 5 min carry on? back at the 5-min price
+    for a_i, b_i, lab, bet_i in ((2, 3, "10 → 5 min, then back at the 5-min price", 3),
+                                 (3, 4, "5 → 2 min, then back at the 2-min price", 4),
+                                 (2, 4, "10 → 2 min, then back at the 2-min price", 4)):
+        out.append(f"MOVE {lab}")
+        for lo, hi, name in MOVES:
+            g = [r for r in rows if r[a_i] and r[b_i] and lo <= r[b_i] / r[a_i] - 1 < hi]
+            out.append(f"  {name:16} " + _late_stats(g, rate, bet_i))
+        out.append("")
+    # 2) by running style (2024-26 only - styles come from race comments)
+    out.append("BACKED 10%+ from 10 → 2 min, back at the 2-min price, BY RUNNING STYLE (2024-26):")
+    for st in ("F", "P", "M", "H"):
+        g = [r for r in rows if r[1] == st and r[2] and r[4] and r[4] / r[2] - 1 <= -0.10]
+        out.append(f"  {STYLE[st]:14} " + _late_stats(g, rate, 4))
+    g = [r for r in rows if r[1] in ("P", "M", "H") and r[2] and r[4] and r[4] / r[2] - 1 <= -0.10]
+    out.append("  NOT front-runner " + _late_stats(g, rate, 4))
+    out += ["", "BACKED 10%+ from 10 → 2 min, by period (an edge should show in all three):"]
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        g = [r for r in rows if r[0] == i and r[2] and r[4] and r[4] / r[2] - 1 <= -0.10]
+        out.append(f"  {name} " + _late_stats(g, rate, 4))
+    return "\n".join(out)

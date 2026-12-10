@@ -30,3 +30,32 @@ def test_market_moves_report():
     txt = steamers.run(SimpleNamespace(db=db))
     assert "MARKET MOVES TEST" in txt and "steamed 30%+" in txt and "NOT front-runner" in txt
     assert "2024-26" in txt and "vs same price" in txt
+
+
+def test_late_money_report():
+    from bbbot.bfhist import LATE
+
+    rng = random.Random(4)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT, horse TEXT)")
+    db.execute("CREATE TABLE pstyle (race_id TEXT, horse_id TEXT, style TEXT)")
+    cols = ", ".join(f"p{m} REAL, a{m} REAL" for m in LATE)
+    db.execute(f"CREATE TABLE bflate (market_id TEXT, sel INTEGER, day TEXT, venue TEXT, name TEXT, bsp REAL,"
+               f" won INTEGER, late_by REAL, {cols}, plast REAL, alast REAL)")
+    for r in range(900):
+        day = ["2017-03-01", "2021-03-01", "2025-03-01"][r % 3]
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)", (f"r{r}", day, "Kelso", "Chase", "GB"))
+        winner = rng.randrange(8)
+        for h in range(8):
+            name = f"horse {chr(97 + h)} {r}"
+            bsp = rng.choice([3.0, 6.0, 11.0])
+            steam = rng.random() < 0.3
+            p10 = bsp * (1.4 if steam else 1.0)
+            vals = [p10, 1, bsp * (1.2 if steam else 1.0), 1, bsp, 1, bsp, 1, bsp, 1, bsp, 1, bsp, 0.5]
+            db.execute("INSERT INTO runs VALUES (?,?,?)", (f"r{r}", f"h{r}{h}", name))
+            db.execute("INSERT INTO pstyle VALUES (?,?,?)", (f"r{r}", f"h{r}{h}", rng.choice("FPMH")))
+            db.execute(f"INSERT INTO bflate VALUES (?,?,?,?,?,?,?,?,{','.join('?' * 14)})",
+                       ("m", h, day, "Kelso", name, bsp, int(h == winner), 2.0, *vals))
+    txt = steamers.run_late(SimpleNamespace(db=db))
+    assert "LATE MONEY TEST" in txt and "10 → 5 min" in txt and "NOT front-runner" in txt and "2024-26" in txt

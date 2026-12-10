@@ -70,6 +70,68 @@ def parse(lines) -> list[tuple]:
     return rows
 
 
+LATE = (10, 5, 4, 3, 2, 1)  # minutes before the ACTUAL off (when Betfair turned the market in-play)
+
+
+def _ensure_late(db) -> None:
+    cols = ", ".join(f"p{m} REAL, a{m} REAL" for m in LATE)
+    db.execute("CREATE TABLE IF NOT EXISTS bflate (market_id TEXT, sel INTEGER, day TEXT, venue TEXT, name TEXT,"
+               f" bsp REAL, won INTEGER, late_by REAL, {cols}, plast REAL, alast REAL, PRIMARY KEY (market_id, sel))")
+    db.execute("CREATE TABLE IF NOT EXISTS bflate_files (path TEXT PRIMARY KEY)")
+    db.commit()
+
+
+def parse_late(lines) -> list[tuple]:
+    """Stream-file lines -> one row per runner: last traded price 10, 5, 4, 3, 2 and 1 minute before the race
+    actually went in-play, and the very last price before it did (+ minutes since that trade). late_by = how
+    many minutes after the scheduled time the race really started."""
+    defn: dict = {}
+    mid = None
+    ticks: dict[int, list] = {}
+    inplay = None
+    for line in lines:
+        msg = json.loads(line)
+        pt = msg.get("pt")
+        for mc in msg.get("mc") or []:
+            mid = mc.get("id", mid)
+            d = mc.get("marketDefinition")
+            if d:
+                if d.get("inPlay") and inplay is None and pt:
+                    inplay = pt
+                if not d.get("inPlay") or not defn:
+                    defn = d
+                else:  # keep runners' final status/BSP from the later definitions
+                    defn = {**defn, "runners": d.get("runners") or defn.get("runners")}
+            if inplay is None:
+                for rc in mc.get("rc") or []:
+                    if "ltp" in rc and pt:
+                        ticks.setdefault(rc["id"], []).append((pt, rc["ltp"]))
+    if not defn or defn.get("marketType") != "WIN" or not mid:
+        return []
+    try:
+        sched = datetime.fromisoformat(defn["marketTime"].replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return []
+    off_ms = inplay or sched.timestamp() * 1000
+    late_by = round((off_ms - sched.timestamp() * 1000) / 60000, 1) if inplay else None
+    local = sched.astimezone(UK)
+    rows = []
+    for r in defn.get("runners") or []:
+        if r.get("status") == "REMOVED":
+            continue
+        tk = ticks.get(r.get("id"), [])
+        snap = []
+        for m in LATE:
+            ms = off_ms - m * 60000
+            before = [(t, p) for t, p in tk if t <= ms]
+            snap += [before[-1][1], round((ms - before[-1][0]) / 60000, 1)] if before else [None, None]
+        last = [(t, p) for t, p in tk if t < off_ms]
+        snap += [last[-1][1], round((off_ms - last[-1][0]) / 60000, 1)] if last else [None, None]
+        rows.append((mid, r.get("id"), local.date().isoformat(), defn.get("venue") or "", r.get("name") or "",
+                     _num(r.get("bsp")), int(r.get("status") == "WINNER"), late_by, *snap))
+    return rows
+
+
 def _num(x):
     """BSP as a real number, or None (Betfair sometimes writes "NaN" / "Infinity")."""
     try:
@@ -79,11 +141,15 @@ def _num(x):
     return v if v == v and v not in (float("inf"), float("-inf")) else None
 
 
-def download(hist, bf, start: date, end: date) -> int:
-    """Fetch the BASIC files month by month (resumable), parse them, keep only the compact rows."""
+def download(hist, bf, start: date, end: date, late: bool = False) -> int:
+    """Fetch the BASIC files month by month (resumable), parse them, keep only the compact rows.
+    late=True: the last-10-minutes version (table bflate), a separate pass over the same files."""
     db = hist.db
     _ensure(db)
-    done = {p for (p,) in db.execute("SELECT path FROM bfhist_files")}
+    _ensure_late(db)
+    table, files_t, parser = ("bflate", "bflate_files", parse_late) if late else ("bfhist", "bfhist_files", parse)
+    ncols = 9 + 2 * len(LATE) if late else 16
+    done = {p for (p,) in db.execute(f"SELECT path FROM {files_t}")}
     tmp = tempfile.mkdtemp(prefix="bfhist")
     n = 0
     m = date(start.year, start.month, 1)
@@ -99,19 +165,19 @@ def download(hist, bf, start: date, end: date) -> int:
             log.warning("bfhist file list %s: %s", m, str(e)[:200])
             files = []
         todo = [f for f in files if f not in done]
-        log.info("bfhist %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
+        log.info("%s %s: %d files (%d new)", table, m.strftime("%Y-%m"), len(files), len(todo))
         for i, path in enumerate(todo, 1):
             try:
                 local = bf.client.historic.download_file(path, store_directory=tmp)
                 with bz2.open(local, "rt") as fh:
-                    rows = parse(fh)
+                    rows = parser(fh)
                 os.remove(local)
             except Exception as e:  # noqa: BLE001
                 log.warning("bfhist %s: %s", path[-40:], str(e)[:120])
                 continue
             def write(rows=rows, path=path):
-                db.executemany("INSERT OR REPLACE INTO bfhist VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-                db.execute("INSERT OR IGNORE INTO bfhist_files VALUES (?)", (path,))
+                db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({','.join('?' * ncols)})", rows)
+                db.execute(f"INSERT OR IGNORE INTO {files_t} VALUES (?)", (path,))
             _retry(write)
             n += 1
             if i % 200 == 0:
