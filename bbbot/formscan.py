@@ -336,3 +336,98 @@ def grid(path: str) -> str:
                            f"w{w} short≥{sh} sot≥{so:.1f}: n{b365.n} -")
         out.append("")
     return "\n".join(out)
+
+
+def _line(label, sel, pools, rng):
+    """One result line for a selection [(side, band, late, bpl)]: B365 ROI (+p vs random), best open, BF -5min."""
+    b365, best, bf5 = Roi(), Roi(), Roi()
+    cells = defaultdict(list)
+    for side, band, late, bpl in sel:
+        if "B365 open" in bpl:
+            b365.add(bpl["B365 open"], late)
+            cells[(side, band, late)].append(bpl["B365 open"])
+        if "best open" in bpl:
+            best.add(bpl["best open"], late)
+        if "BF -5min" in bpl:
+            bf5.add(bpl["BF -5min"], late)
+    if b365.n < 30:
+        return f"{label}: n{b365.n} -"
+    actual = sum(sum(v) for v in cells.values())
+    sims = np.zeros(300)
+    for (side, band, late), v in cells.items():
+        pool = np.asarray(pools.get(("B365 open", side, band, late), []), dtype=np.float32)
+        if len(pool):
+            sims += pool[rng.integers(0, len(pool), size=(300, len(v)))].sum(axis=1)
+    p = float(np.mean(sims >= actual))
+    bfr = f"{bf5.pl / bf5.n:+.1%} n{bf5.n}" if bf5.n >= 30 else "-"
+    bst = f"{best.pl / best.n:+.1%}" if best.n else "-"
+    return f"{label}: n{b365.n:<5} B365 {b365.text(p)} · best {bst} · BF {bfr}"
+
+
+def fadegrid(path: str) -> str:
+    """Robustness of 'fade the lucky winner' + the mirror of Harry's angle + bounce after a heavy defeat."""
+    db = connect(path)
+    recs = []   # (feats of the team, its venue, opponent's (side, band, late, bpl), the team's own (side, band, late, bpl))
+    pools = defaultdict(list)
+    for div in LEAGUES:
+        hist = defaultdict(lambda: deque(maxlen=5))  # (pts, xpts, sotd, won, gd)
+        season = None
+        for r in _rows(db, div):
+            if r["season"] != season:
+                season = r["season"]
+                hist.clear()
+            pc = (r["pch"], r["pcd"], r["pca"])
+            po = (r["ph"], r["pd"], r["pa"])
+            fair = power(list(pc)) if all(pc) else None
+            if fair and all(po):
+                late = r["season"] >= "1920"
+                hg, ag = r["fthg"], r["ftag"]
+                bets = {}
+                for side, i in (("home", 0), ("away", 2)):
+                    won = (hg > ag) if i == 0 else (ag > hg)
+                    bpl = _book_pl(r, i, won)
+                    for bk, v in bpl.items():
+                        pools[(bk, side, _band(po[i]), late)].append(v)
+                    bets[i] = (side, _band(po[i]), late, bpl)
+                for team, i in ((r["home"], 0), (r["away"], 2)):
+                    g = list(hist[team])
+                    if len(g) < 1:
+                        continue
+                    f = {"last_gd": g[-1][4], "last_sot": g[-1][2]}
+                    for w in (3, 4, 5):
+                        if len(g) >= w:
+                            gw = g[-w:]
+                            f[w] = (sum(x[0] for x in gw) - sum(x[1] for x in gw), sum(x[2] for x in gw) / w,
+                                    sum(x[3] for x in gw))
+                    recs.append((f, "home" if i == 0 else "away", bets[2 - i], bets[i]))
+            if fair and r["hst"] is not None and r["ast"] is not None:
+                hg, ag = r["fthg"], r["ftag"]
+                for team, gf, ga, i, sf, sa in ((r["home"], hg, ag, 0, r["hst"], r["ast"]),
+                                                (r["away"], ag, hg, 2, r["ast"], r["hst"])):
+                    pts = 3 if gf > ga else 1 if gf == ga else 0
+                    hist[team].append((pts, 3 * fair[i] + fair[1], sf - sa, int(gf > ga), gf - ga))
+    rng = np.random.default_rng(4)
+    out = ["🎲 FADE-THE-LUCKY ROBUSTNESS · back the OPPONENT of a team whose results beat its shots",
+           f"B365 open ROI ± SE [2012-19|2019+] p vs 300 random same-odds sets · best open · BF -5min ({COMM:.0%} comm)",
+           "", "A) WON k OF LAST n, OUTSHOT (avg SOT diff per game below the bar)"]
+    for k, n in ((2, 3), (3, 3), (3, 4), (4, 5)):
+        for bar in (0.0, -0.5, -1.0):
+            for venue in ("any", "home"):
+                sel = [opp for f, v, opp, _ in recs
+                       if n in f and f[n][2] >= k and f[n][1] < bar and (venue == "any" or v == "home")]
+                tag = "lucky team at home" if venue == "home" else "any venue"
+                out.append(_line(f" won {k}/{n} sot<{bar:+.1f} {tag}", sel, pools, rng))
+    out += ["", "B) POINTS ABOVE MARKET EXPECTATION, OUTSHOT (mirror of Harry's angle)"]
+    for w in (3, 5):
+        for over in (2, 3, 4):
+            for bar in (-0.5, -1.0):
+                for venue in ("any", "home"):
+                    sel = [opp for f, v, opp, _ in recs
+                           if w in f and f[w][0] >= over and f[w][1] <= bar and (venue == "any" or v == "home")]
+                    tag = "at home" if venue == "home" else "any"
+                    out.append(_line(f" +{over} pts/{w} sot≤{bar:+.1f} {tag}", sel, pools, rng))
+    out += ["", "C) BOUNCE AFTER A HEAVY DEFEAT - back the team that just lost heavily but wasn't outshot"]
+    for gd, sot in ((-3, 0), (-2, 2), (-3, 2)):
+        sel = [own for f, v, _, own in recs if f["last_gd"] <= gd and f["last_sot"] >= sot]
+        out.append(_line(f" lost by {-gd}+ with SOT diff ≥{sot:+d}", sel, pools, rng))
+    return "\n".join(out)

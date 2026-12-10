@@ -166,3 +166,11 @@ def test_daily_lists_catch_what_a_month_list_misses():
     bf = type("B", (), {"client": type("C", (), {"historic": H()})()})()
     files = bffb._file_list_daily(bf, date(2023, 3, 1), date(2023, 3, 3), Counter())
     assert files == sorted({"/x/1.bz2", "/x/2.bz2", "/x/3.bz2", "/x/shared.bz2"})
+
+
+def test_fadegrid_runs(tmp_path):
+    from tests.test_formscan import test_run_report
+    test_run_report(tmp_path)
+    txt = fs.fadegrid(str(tmp_path / "f.sqlite"))
+    assert "A) WON k OF LAST n" in txt and "B) POINTS ABOVE" in txt and "C) BOUNCE" in txt
+    assert " won 3/3 sot<+0.0 lucky team at home:" in txt

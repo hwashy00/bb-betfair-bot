@@ -1368,7 +1368,8 @@ def cmd_formscan(cfg: Config) -> None:
     comm = next((float(a.split("=")[1]) for a in sys.argv if a.startswith("--comm=")), None)
     if comm is not None:
         formscan.COMM = comm
-    fn = formscan.grid if "--grid" in sys.argv else formscan.run
+    fn = (formscan.grid if "--grid" in sys.argv else formscan.fadegrid if "--fadegrid" in sys.argv
+          else formscan.run)
     text = fn(str(base / "football.sqlite")) + f"\n({time.time() - t:.0f}s)"
     print(text)
     if "--quiet" not in sys.argv:
@@ -1482,6 +1483,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--limit", default=None, help="careerdl: only the first N horses (test run)")
     ap.add_argument("--bias", action="store_true", help="histreport: how the track rides today -> later races")
     ap.add_argument("--refresh", action="store_true", help="fbdl: re-download finished seasons too")
+    ap.add_argument("--fadegrid", action="store_true", help="formscan: robustness of fade-the-lucky + bounce")
     ap.add_argument("--tune", action="store_true", help="inplayscan: tune the goal detector on real scores")
     ap.add_argument("--det", default=None, help="inplayscan: detector up,down,eq,window e.g. 0.06,0.03,0.10,3")
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle")
