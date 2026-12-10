@@ -1123,7 +1123,8 @@ def cmd_steamers(cfg: Config) -> None:
     try:
         h = History(str(base / "history.sqlite"))
         text = (steamers.run_late(h) if "--late" in sys.argv else
-                steamers.run_bsp10(h) if "--bsp10" in sys.argv else steamers.run(h))
+                steamers.run_bsp10(h) if "--bsp10" in sys.argv else
+                steamers.run_proxy(h) if "--proxy" in sys.argv else steamers.run(h))
     except Exception as e:  # noqa: BLE001
         log.exception("steamers")
         note.send(f"⚠️ market moves test failed: {e}")
@@ -1581,6 +1582,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--years", action="store_true", help="valuetest: year-by-year walk-forward on Betfair prices")
     ap.add_argument("--late", action="store_true", help="bfhistdl: last-10-minutes prices; steamers: late moves test")
     ap.add_argument("--bsp10", action="store_true", help="steamers: 10 minutes before vs BSP")
+    ap.add_argument("--proxy", action="store_true", help="steamers: backed 10 min -> BSP, bet at BSP (upper bound)")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "mine", "picks", "valuetest", "valuefit", "moves", "steamers"])
     ap.add_argument("-v", "--verbose", action="store_true")

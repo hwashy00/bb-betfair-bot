@@ -239,3 +239,34 @@ def run_bsp10(hist) -> str:
     for st in ("F", "P", "M", "H"):
         out.append(f"  {STYLE[st]:13} " + block([r for r in rows if r[1] == st]))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ quick proxy: 10 min -> BSP (slight look-ahead)
+def run_proxy(hist) -> str:
+    """Harry's quick version of the bot rule: treat BSP as 'the price at the off', pick horses whose BSP is
+    shorter than their 10-minute price, back them at BSP. It peeks at the final seconds (BSP is only known at the
+    off), so treat it as an upper bound; the true 1-minute test (bfhistdl --late) will be a bit lower."""
+    rows = [r for r in collect(hist) if r[4] and r[5] <= 50]
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+    agg: dict = {}
+    for r in rows:
+        a = agg.setdefault((r[0], _band(r[5])), [0, 0.0])
+        a[0] += r[6]
+        a[1] += 1 / r[5]
+    rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
+    mv = [(r, r[5] / r[4] - 1) for r in rows]
+    out = ["10 MIN → BSP PROXY · jumps 2016-26 · backed = BSP shorter than the price 10 min before the scheduled off,",
+           "bet at BSP (2% commission). ⚠️ Uses BSP to see the move, so it peeks at the last seconds: an upper bound.",
+           ""]
+    for lo, hi, name in MOVES:
+        out.append(f"  {name:16} " + _stats([r for r, m in mv if lo <= m < hi], rate))
+    for cut, cl in ((-0.05, "5%+"), (-0.10, "10%+"), (-0.20, "20%+")):
+        out += ["", f"BACKED {cl} (10 min → BSP) BY RUNNING STYLE (2024-26):"]
+        for st in ("F", "P", "M", "H"):
+            out.append(f"  {STYLE[st]:14} " + _stats([r for r, m in mv if r[1] == st and m <= cut], rate))
+        out.append("  NOT front-runner " + _stats([r for r, m in mv if r[1] in ("P", "M", "H") and m <= cut], rate))
+    out += ["", "BACKED 10%+ (10 min → BSP) by period:"]
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        out.append(f"  {name} " + _stats([r for r, m in mv if r[0] == i and m <= -0.10], rate))
+    return "\n".join(out)
