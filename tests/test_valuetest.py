@@ -113,7 +113,7 @@ def test_live_value_list(monkeypatch, tmp_path):
                                 "star": True},
                                {"race": "Navan 1:00", "horse": "Irish1", "price": 6.0, "bookie": "Paddy", "band": "Ireland"},
                                {"race": "Ayr 3:00", "horse": "Long1", "price": 41.0, "bookie": "Hill", "band": "Class 5-7"}])
-    assert "BETTING SLIP" in slip and "Bet365 (2)" in slip and "Hexham 1:31 H0 8.00 (min" in slip
+    assert "BETTING SLIP" in slip and "Bet365 (2)" in slip and "Hexham 13:31 H0 8.00 (min" in slip
     assert "🎯⭐ Ayr 2:00 Core1 9.00 WIN" in slip and "Betfair BSP" in slip and "Irish1" in slip and "Long1" not in slip
     # reasons: a factor only this horse has shows up, shared ones don't
     model["tokens"].append("won LTO = yes")
@@ -182,6 +182,17 @@ def test_non_handicaps_are_watch_only(monkeypatch, tmp_path):
     picks = values.todays(h, SimpleNamespace(racecards=lambda *a: [rc]), model, "2026-12-09")
     assert picks and picks[0]["watch"]
     txt = values.text(picks, "tomorrow", model)
-    assert "(0 handicaps)" in txt and "WATCH ONLY" in txt and "Ludlow 2:00 Nov" in txt
+    assert "(0 handicaps)" in txt and "WATCH ONLY" in txt and "Ludlow 14:00 Nov" in txt
     values.log(h, picks, "2026-12-09")
     assert "nothing logged" in values.report(h)
+
+
+def test_t24_and_slip_dedupes_across_time_formats():
+    from bbbot.values import slip, t24
+    assert t24("1:25") == "13:25" and t24("12:05") == "12:05" and t24("11:40") == "11:40" and t24("13:25") == "13:25"
+    vp = [{"race": "Doncaster 13:25", "horse": "Supreme George", "price": 8.0, "bookie": "Bet365", "ours": 0.2,
+           "how": "WIN only"}]
+    core = [{"race": "Doncaster 13:25", "horse": "Supreme George", "price": 8.0, "bookie": "Bet365", "band": "Class 4",
+             "star": True}]
+    out = slip(vp, core)
+    assert out.count("Supreme George") == 1 and "💷🎯" in out

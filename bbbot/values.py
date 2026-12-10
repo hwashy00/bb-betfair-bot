@@ -88,12 +88,22 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
             if r["ours"] and r["price"] and LO <= r["price"] <= HI and r["ours"] * r["price"] >= GAP:
                 name = str(rc.get("race_name") or "").lower()
                 hcap = "handicap" in name or "h'cap" in name
-                picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {rc.get('off_time')}",
+                picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {t24(rc.get('off_time'))}",
                               "edge": r["ours"] * r["price"] - 1, "how": bet_type(len(rc.get("runners") or []), hcap),
                               # non-handicaps: model lost money there in the 2026 exam (Class 4 -30%) -> watch only
                               "watch": not hcap})
     picks.sort(key=lambda p: p["race"])
     return picks
+
+
+def t24(off) -> str:
+    """Racecards give '1:25' for 13:25: jumps racing runs ~11:00-21:00, so 1-9 o'clock is afternoon/evening."""
+    try:
+        h, m = str(off or "").split(":")[:2]
+        h = int(h)
+        return f"{h + 12 if 1 <= h <= 9 else h:02d}:{int(m[:2]):02d}"
+    except (ValueError, TypeError):
+        return str(off or "")
 
 
 def bet_type(field: int, hcap: bool) -> str:
@@ -245,7 +255,7 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None) -> str:
         if p.get("watch"):
             continue
         how = "WIN" if p.get("how", "").startswith("WIN") else "EW"
-        rows[(p["race"], p["horse"])] = {"bookie": p["bookie"] or "?", "price": p["price"],
+        rows[(p["race"], p["horse"])] = {"bookie": p["bookie"] or "?", "price": p["price"], "key": p["horse"],
                                         "min": 1.10 / p["ours"], "how": how, "tag": "💷"}
     bsp = []
     for p in core_picks or []:
@@ -255,8 +265,9 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None) -> str:
         if not p.get("price") or p["price"] > 21:
             continue
         key = (p["race"], p["horse"])
-        if key in rows:
-            rows[key]["tag"] += "🎯"
+        same = next((k for k, v in rows.items() if v.get("key") == p["horse"]), None)
+        if same:
+            rows[same]["tag"] += "🎯"
         else:
             rows[key] = {"bookie": p.get("bookie") or "?", "price": p["price"], "min": None, "how": "WIN",
                          "tag": "🎯⭐" if p.get("star") else "🎯"}
