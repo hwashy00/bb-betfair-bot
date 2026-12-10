@@ -35,7 +35,7 @@ SHUFFLES = 500
 
 
 def connect(path: str) -> sqlite3.Connection:
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=300)
     db.execute("""CREATE TABLE IF NOT EXISTS ts (tour TEXT, tdate TEXT, tourney TEXT, surface TEXT, level TEXT,
                   round TEXT, best_of INTEGER, winner TEXT, loser TEXT, score TEXT, w_svpt REAL, w_1won REAL,
                   w_2won REAL, l_svpt REAL, l_1won REAL, l_2won REAL, w_bpf REAL, w_bps REAL, l_bpf REAL,

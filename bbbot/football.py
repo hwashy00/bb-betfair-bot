@@ -77,7 +77,7 @@ def seasons(first: int = 2012, last: int | None = None):
 
 
 def connect(path: str) -> sqlite3.Connection:
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=300)  # wait for another scan/download instead of "database is locked"
     cols = ", ".join(f'"{c}" {"TEXT" if c in TEXT or c in ("season", "div", "date", "time", "home", "away") else "REAL"}'
                      for c in FIELDS)
     db.execute(f"CREATE TABLE IF NOT EXISTS fb ({cols}, PRIMARY KEY (div, date, home, away))")
