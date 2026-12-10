@@ -32,6 +32,11 @@ def test_market_moves_report():
     assert "2024-26" in txt and "vs same price" in txt
     t6 = steamers.run_holdup(SimpleNamespace(db=db))
     assert "HOLD-UP MONEY" in t6 and "BY TRACK TYPE" in t6 and "BY PACE" in t6 and "PUT TOGETHER" in t6
+    db.execute("UPDATE races2 SET type = 'Flat'")
+    tf = steamers.run_holdup(SimpleNamespace(db=db), "F")
+    assert "FLAT / ALL-WEATHER" in tf and "won" in tf
+    assert "No Betfair" in steamers.run_holdup(SimpleNamespace(db=db), "HCB")
+    db.execute("UPDATE races2 SET type = 'Hurdle'")
     t5 = steamers.run_pace(SimpleNamespace(db=db))
     assert "PACE OF THE RACE" in t5 and "3+ front-runners" in t5 and "COMBINED" in t5
     t4 = steamers.run_tracks(SimpleNamespace(db=db))

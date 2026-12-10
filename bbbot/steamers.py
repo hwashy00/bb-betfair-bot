@@ -25,7 +25,7 @@ def _band(p: float) -> int:
     return sum(p >= b for b in BANDS)
 
 
-def collect(hist) -> list[tuple]:
+def collect(hist, codes: str = "HCB") -> list[tuple]:
     """(period, style, move 10am->10min or None, move 60->10min or None, p10, bsp, won, course) per jumps runner."""
     from .factors import _bfnorm, _clean_course, code
 
@@ -44,7 +44,7 @@ def collect(hist) -> list[tuple]:
             "SELECT ra.date, ra.course, ra.type, r.horse, ps.style, r.race_id FROM runs r JOIN races2 ra USING(race_id)"
             " LEFT JOIN pstyle ps ON ps.race_id = r.race_id AND ps.horse_id = r.horse_id"
             " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
-        if code(str(typ or "")) not in "HCB":
+        if code(str(typ or "")) not in codes:
             continue
         hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
         if not hit:
@@ -439,11 +439,14 @@ def _bsp_line(rows, rate) -> str:
     return f"n{n:<5} won {w:<4} ROI at BSP {roi:+6.1%} · vs same price {w / adj:.2f} (z{(w - adj) / math.sqrt(max(var, 1e-9)):+.1f})"
 
 
-def run_holdup(hist) -> str:
-    """Held-up horses backed from 10 min before the off to BSP, bet at BSP - then by track, then by pace."""
-    from .courses import group
+def run_holdup(hist, codes: str = "HCB") -> str:
+    """Held-up horses backed from 10 min before the off to BSP, bet at BSP - then by track, then by pace.
+    codes="F" runs it on the Flat / all-weather instead of jumps."""
+    from .courses import _clean, group
 
-    rows = [r for r in collect(hist) if r[5] <= 50 and r[4]]
+    flat = codes == "F"
+    rows = [r for r in collect(hist, codes) if r[5] <= 50 and r[4]]
+    rows = [r[:7] + (_clean(r[7]),) + r[8:] for r in rows]  # "Wexford (IRE)" and "Wexford" are one course
     if not rows:
         return "No Betfair history matched - run bfhistdl first."
     agg: dict = {}
@@ -456,14 +459,15 @@ def run_holdup(hist) -> str:
     trk: dict = {}
     for r in rows:
         if r[7] not in trk:
-            trk[r[7]] = group(r[7], "Hurdle")
+            trk[r[7]] = group(r[7], "Flat" if flat else "Hurdle")
     held = [r for r in rows if r[1] == "H"]
 
     def backed(r, cut):
         return r[5] / r[4] - 1 <= -cut
 
-    out = ["HOLD-UP MONEY · held-up horses BACKED from 10 min before the off to BSP, bet at BSP (2% commission)",
-           "jumps 2024-26 (running styles start in 2024). Uses BSP to see the move = slightly optimistic; the 1-minute",
+    out = [f"HOLD-UP MONEY · {'FLAT / ALL-WEATHER' if flat else 'JUMPS'} · held-up horses BACKED from 10 min before "
+           "the off to BSP, bet at BSP (2% commission)",
+           "2024-26 (running styles start in 2024). Uses BSP to see the move = slightly optimistic; the 1-minute",
            "version (tomorrow, bfhistdl --late) is the bettable one.", "",
            "1) ALL HELD-UP HORSES"]
     out.append(f"  not backed / any       " + _bsp_line(held, rate))
