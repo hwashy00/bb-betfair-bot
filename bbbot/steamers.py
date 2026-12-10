@@ -196,3 +196,40 @@ def run_late(hist) -> str:
         g = [r for r in rows if r[0] == i and r[2] and r[4] and r[4] / r[2] - 1 <= -0.10]
         out.append(f"  {name} " + _late_stats(g, rate, 4))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ 10 minutes before vs BSP
+def run_bsp10(hist) -> str:
+    """Take the exchange price 10 minutes before the (scheduled) off, or wait for BSP? How often BSP is bigger,
+    by how much, and the ROI of backing every runner each way - by price range, period and the horse's move."""
+    rows = [r for r in collect(hist) if r[4] and r[5] <= 50]
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+
+    def block(g):
+        n = len(g)
+        if n < 50:
+            return f"n{n} (too few)"
+        better = sum(r[5] > r[4] * 1.02 for r in g) / n
+        worse = sum(r[5] < r[4] / 1.02 for r in g) / n
+        gm = math.exp(sum(math.log(r[5] / r[4]) for r in g) / n) - 1
+        roi10 = sum(((r[4] - 1) * 0.98) if r[6] else -1 for r in g) / n
+        roib = sum(((r[5] - 1) * 0.98) if r[6] else -1 for r in g) / n
+        return (f"n{n:<7} BSP bigger {better:.0%} · smaller {worse:.0%} · BSP vs 10-min price {gm:+.1%} on average"
+                f" · ROI at 10-min {roi10:+.1%} · at BSP {roib:+.1%}")
+    out = ["10 MINUTES BEFORE vs BSP · jumps 2016-26 · exchange price 10 min before the scheduled off vs BSP",
+           "(2% commission both ways, BSP over 50 ignored; 'bigger' = BSP at least 2% better than the 10-min price)", "",
+           "ALL RUNNERS  " + block(rows), "", "BY BSP PRICE:"]
+    for lo, hi, lab in ((1, 3, "under 2/1"), (3, 5, "2/1-4/1"), (5, 10, "4/1-9/1"), (10, 21, "9/1-20/1"),
+                        (21, 51, "20/1-50/1")):
+        out.append(f"  {lab:10} " + block([r for r in rows if lo <= r[5] < hi]))
+    out += ["", "BY WHAT THE HORSE DID FROM 60 → 10 MIN (did a steam/drift keep going after 10 min?):"]
+    for lo, hi, name in MOVES:
+        out.append(f"  {name:16} " + block([r for r in rows if r[3] is not None and lo <= r[3] < hi]))
+    out += ["", "BY PERIOD:"]
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        out.append(f"  {name} " + block([r for r in rows if r[0] == i]))
+    out += ["", "BY RUNNING STYLE (2024-26):"]
+    for st in ("F", "P", "M", "H"):
+        out.append(f"  {STYLE[st]:13} " + block([r for r in rows if r[1] == st]))
+    return "\n".join(out)

@@ -30,6 +30,8 @@ def test_market_moves_report():
     txt = steamers.run(SimpleNamespace(db=db))
     assert "MARKET MOVES TEST" in txt and "steamed 30%+" in txt and "NOT front-runner" in txt
     assert "2024-26" in txt and "vs same price" in txt
+    t2 = steamers.run_bsp10(SimpleNamespace(db=db))
+    assert "10 MINUTES BEFORE vs BSP" in t2 and "BSP bigger" in t2 and "9/1-20/1" in t2
 
 
 def test_late_money_report():
