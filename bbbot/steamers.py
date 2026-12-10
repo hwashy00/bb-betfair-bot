@@ -55,7 +55,7 @@ def collect(hist) -> list[tuple]:
             continue
         m1 = p10 / e - 1 if e and e > 1 else None
         m2 = p10 / s - 1 if s and s > 1 else None
-        out.append((per, style, m1, m2, p10, bsp, won, course or "", rid))
+        out.append((per, style, m1, m2, p10, bsp, won, course or "", rid, day))
     return out
 
 
@@ -422,4 +422,80 @@ def run_pace(hist) -> str:
                                                        and r[3] <= -0.15], rate))
     out.append("  backed 10%+ 10 min → BSP  " + _stats([r for r in styled if r[1] == "H" and su[r[8]] in strong
                                                        and trk[r[7]] != "stiff" and r[5] / r[4] - 1 <= -0.10], rate))
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ Harry's one clean test
+def _bsp_line(rows, rate) -> str:
+    """ROI at BSP only (the bet you can place), wins vs horses at the same BSP, z."""
+    rows = [r for r in rows if r[5] <= 50]
+    n = len(rows)
+    if n < 25:
+        return f"n{n} (too few)"
+    w = sum(r[6] for r in rows)
+    adj = sum(rate.get((r[0], _band(r[5])), 1.0) / r[5] for r in rows)
+    var = sum(rate.get((r[0], _band(r[5])), 1.0) / r[5] * (1 - 1 / r[5]) for r in rows)
+    roi = sum(((r[5] - 1) * 0.98) if r[6] else -1 for r in rows) / n
+    return f"n{n:<5} won {w:<4} ROI at BSP {roi:+6.1%} · vs same price {w / adj:.2f} (z{(w - adj) / math.sqrt(max(var, 1e-9)):+.1f})"
+
+
+def run_holdup(hist) -> str:
+    """Held-up horses backed from 10 min before the off to BSP, bet at BSP - then by track, then by pace."""
+    from .courses import group
+
+    rows = [r for r in collect(hist) if r[5] <= 50 and r[4]]
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+    agg: dict = {}
+    for r in rows:
+        a = agg.setdefault((r[0], _band(r[5])), [0, 0.0])
+        a[0] += r[6]
+        a[1] += 1 / r[5]
+    rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
+    pace = _pace(hist.db)
+    trk: dict = {}
+    for r in rows:
+        if r[7] not in trk:
+            trk[r[7]] = group(r[7], "Hurdle")
+    held = [r for r in rows if r[1] == "H"]
+
+    def backed(r, cut):
+        return r[5] / r[4] - 1 <= -cut
+
+    out = ["HOLD-UP MONEY · held-up horses BACKED from 10 min before the off to BSP, bet at BSP (2% commission)",
+           "jumps 2024-26 (running styles start in 2024). Uses BSP to see the move = slightly optimistic; the 1-minute",
+           "version (tomorrow, bfhistdl --late) is the bettable one.", "",
+           "1) ALL HELD-UP HORSES"]
+    out.append(f"  not backed / any       " + _bsp_line(held, rate))
+    for cut in (0.05, 0.10, 0.20, 0.30):
+        out.append(f"  backed {cut:.0%}+            " + _bsp_line([r for r in held if backed(r, cut)], rate))
+    out.append("  backed 10%+ by year:")
+    for y in ("2024", "2025", "2026"):
+        out.append(f"    {y}                 " + _bsp_line([r for r in held if backed(r, .10) and r[9][:4] == y], rate))
+    out += ["", "2) BACKED 10%+ BY TRACK TYPE"]
+    for g in ("sharp", "galloping", "stiff"):
+        out.append(f"  {g:22} " + _bsp_line([r for r in held if backed(r, .10) and trk[r[7]] == g], rate))
+    out.append(f"  {'NOT stiff':22} " + _bsp_line([r for r in held if backed(r, .10) and trk[r[7]] != "stiff"], rate))
+    out.append("  by course (25+ bets), best first:")
+    by_c: dict = {}
+    for r in held:
+        if backed(r, .10):
+            by_c.setdefault(r[7], []).append(r)
+    lines = []
+    for c, g in by_c.items():
+        if len(g) >= 25:
+            roi = sum(((r[5] - 1) * 0.98) if r[6] else -1 for r in g) / len(g)
+            lines.append((roi, f"    {c:16} {trk[c]:9} " + _bsp_line(g, rate)))
+    out += [x for _, x in sorted(lines, reverse=True)]
+    out += ["", "3) BACKED 10%+ BY PACE (habitual front-runners lining up)"]
+    for s_ in SETUPS:
+        out.append(f"  {s_:31} " + _bsp_line([r for r in held if backed(r, .10)
+                                               and _setup(pace.get(r[8])) == s_], rate))
+    hot = ("2 front-runners", "3+ front-runners (strong pace)")
+    out += ["", "4) PUT TOGETHER (backed 10%+)"]
+    for lab, f in (("hot pace (2+ front-runners)", lambda r: _setup(pace.get(r[8])) in hot),
+                   ("hot pace + not stiff", lambda r: _setup(pace.get(r[8])) in hot and trk[r[7]] != "stiff"),
+                   ("hot pace + galloping", lambda r: _setup(pace.get(r[8])) in hot and trk[r[7]] == "galloping"),
+                   ("hot pace + sharp", lambda r: _setup(pace.get(r[8])) in hot and trk[r[7]] == "sharp")):
+        out.append(f"  {lab:31} " + _bsp_line([r for r in held if backed(r, .10) and f(r)], rate))
     return "\n".join(out)
