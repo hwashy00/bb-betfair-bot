@@ -8,8 +8,8 @@ plus the number of pre-match price changes (a rough "how busy was this market" f
 and Betfair's winner. Betfair settles a retirement on the player who goes through; a walkover is void (no winner),
 so those rows carry no Betfair result and are skipped at Betfair prices.
 
-Countries differ every week in tennis, so for each month we first ask Betfair which countries have files, then list
-files day by day (month lists came back silently incomplete for football). Resumable: finished files are remembered.
+Files are listed day by day (month lists came back silently incomplete for football) with NO country filter: from
+2024 most tennis markets carry a blank country, which a country list silently dropped. Resumable: finished files are remembered.
 The Tennis BASIC data must be added (free) on historicdata.betfair.com first - like Soccer."""
 from __future__ import annotations
 
@@ -116,15 +116,16 @@ def _countries(bf, a: date, b: date, errors: Counter) -> list[str]:
     return []
 
 
-def _file_list_daily(bf, a: date, b: date, countries: list[str], errors: Counter):
+def _file_list_daily(bf, a: date, b: date, errors: Counter):
+    """No country filter: from 2024 most tennis markets have a BLANK country, and a country list (which can't name
+    the blank one - Betfair answers 400) silently dropped ~60% of them (probe 12 Nov 2026: 41 of 103 files)."""
     files, d = [], a
     while d <= b:
         for attempt in range(3):
             try:
                 files += bf.client.historic.get_file_list(
                     "Tennis", "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month),
-                    str(d.year), market_types_collection=["MATCH_ODDS"], countries_collection=countries,
-                    file_type_collection=["M"])
+                    str(d.year), market_types_collection=["MATCH_ODDS"], file_type_collection=["M"])
                 break
             except Exception as e:  # noqa: BLE001
                 if attempt == 2:
@@ -144,11 +145,9 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
     while m <= end:
         nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
         a, b = max(m, start), min(end, nxt - timedelta(days=1))
-        countries = _countries(bf, a, b, errors)
-        files = _file_list_daily(bf, a, b, countries, errors) if countries else []
+        files = _file_list_daily(bf, a, b, errors)
         todo = [f for f in files if f not in done]
-        log.info("bftennis %s: %d countries, %d files (%d new)", m.strftime("%Y-%m"), len(countries), len(files),
-                 len(todo))
+        log.info("bftennis %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
 
         def fetch(path):
             for attempt in range(3):

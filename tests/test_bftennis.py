@@ -105,3 +105,24 @@ def test_probe_countries_counts_each_way():
     out = bt.probe_countries(B(), date(2026, 11, 12))
     assert "no country filter: 45 files" in out and "country list + blank: 45 files" in out
     assert "''" in out
+
+
+def test_download_lists_without_country_filter(tmp_path):
+    from datetime import date
+    seen = []
+
+    class H:
+        def get_file_list(self, *a, **k):
+            seen.append(k)
+            return []
+
+    class B:
+        client = type("C", (), {"historic": H()})()
+
+        def keep_alive(self):
+            pass
+
+    db = tn.connect(str(tmp_path / "t.sqlite"))
+    bt.SLEEP = 0
+    assert bt.download(db, B(), date(2026, 11, 1), date(2026, 11, 3)) == 0
+    assert len(seen) == 3 and all("countries_collection" not in k for k in seen)
