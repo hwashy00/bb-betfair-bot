@@ -26,7 +26,7 @@ def _band(p: float) -> int:
 
 
 def collect(hist) -> list[tuple]:
-    """(period, style, move 10am->10min or None, move 60->10min or None, p10, bsp, won) per jumps runner."""
+    """(period, style, move 10am->10min or None, move 60->10min or None, p10, bsp, won, course) per jumps runner."""
     from .factors import _bfnorm, _clean_course, code
 
     db = hist.db
@@ -55,7 +55,7 @@ def collect(hist) -> list[tuple]:
             continue
         m1 = p10 / e - 1 if e and e > 1 else None
         m2 = p10 / s - 1 if s and s > 1 else None
-        out.append((per, style, m1, m2, p10, bsp, won))
+        out.append((per, style, m1, m2, p10, bsp, won, course or ""))
     return out
 
 
@@ -269,4 +269,81 @@ def run_proxy(hist) -> str:
     out += ["", "BACKED 10%+ (10 min → BSP) by period:"]
     for i, (name, _a, _b) in enumerate(PERIODS):
         out.append(f"  {name} " + _stats([r for r, m in mv if r[0] == i and m <= -0.10], rate))
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ track types + laying front-runners
+def _lay(rows) -> str:
+    """Lay every horse in rows at BSP for £1 stake: +£0.98 if it loses (2% commission), -(BSP-1) if it wins."""
+    rows = [r for r in rows if r[5] <= 50]
+    n = len(rows)
+    if n < 50:
+        return f"n{n} (too few)"
+    pl = sum(-(r[5] - 1) if r[6] else 0.98 for r in rows)
+    liab = sum(r[5] - 1 for r in rows)
+    return f"n{n:<6} LAY profit per £1 stake {pl / n:+.1%} · per £1 of liability {pl / liab:+.1%}"
+
+
+def run_tracks(hist) -> str:
+    from .courses import group
+
+    rows = [r for r in collect(hist) if r[5] <= 50]
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+    agg: dict = {}
+    for r in rows:
+        a = agg.setdefault((r[0], _band(r[5])), [0, 0.0])
+        a[0] += r[6]
+        a[1] += 1 / r[5]
+    rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
+    trk = {}
+    for r in rows:
+        if r[7] not in trk:
+            trk[r[7]] = group(r[7], "Hurdle")
+    styled = [r for r in rows if r[1] in STYLE and r[1]]
+    out = ["TRACKS × RUNNING STYLE · jumps 2024-26 (styles come from race comments) · at BSP, 2% commission",
+           "Track type from the course table: sharp (tight, front-runner friendly) / galloping / stiff (uphill, "
+           "stamina - hold-up friendly).", ""]
+    for g in ("sharp", "galloping", "stiff"):
+        out.append(f"{g.upper()} TRACKS")
+        for st in ("F", "P", "M", "H"):
+            out.append(f"  {STYLE[st]:13} " + _stats([r for r in styled if trk[r[7]] == g and r[1] == st], rate))
+    out += ["", "HELD UP + BACKED 10%+ (10 min → BSP, the upper-bound proxy) by track type:"]
+    for g in ("sharp", "galloping", "stiff"):
+        out.append(f"  {g:10} " + _stats([r for r in styled if trk[r[7]] == g and r[1] == "H"
+                                         and r[5] / r[4] - 1 <= -0.10], rate))
+    out += ["", "HELD UP + BACKED 15%+ from 60 → 10 min (no peeking - bettable at 10 min / BSP) by track type:"]
+    for g in ("sharp", "galloping", "stiff"):
+        out.append(f"  {g:10} " + _stats([r for r in styled if trk[r[7]] == g and r[1] == "H"
+                                         and r[3] is not None and r[3] <= -0.15], rate))
+    # measured pace bias per course (same data as above, so a description, not a test)
+    out += ["", "COURSES BY MEASURED PACE BIAS (front-runner+prominent vs held up, wins vs same price; 150+ each):"]
+    bias = []
+    by_c: dict = {}
+    for r in styled:
+        k = "FP" if r[1] in ("F", "P") else "H" if r[1] == "H" else None
+        if k:
+            a = by_c.setdefault((r[7], k), [0, 0.0, 0])
+            a[0] += r[6]
+            a[1] += rate.get((r[0], _band(r[5])), 1.0) / r[5]
+            a[2] += 1
+    for c in {k[0] for k in by_c}:
+        fp, h = by_c.get((c, "FP")), by_c.get((c, "H"))
+        if fp and h and fp[2] >= 150 and h[2] >= 150:
+            bias.append((fp[0] / fp[1] - h[0] / h[1], c, fp[0] / fp[1], h[0] / h[1], fp[2], h[2]))
+    bias.sort(reverse=True)
+    for lab, part in (("front-runner tracks", bias[:8]), ("hold-up tracks", bias[::-1][:8])):
+        out.append(f"  {lab}:")
+        for d, c, a_fp, a_h, n1, n2 in part:
+            out.append(f"    {c:16} {trk.get(c, '?'):9} up front {a_fp:.2f} (n{n1}) · held up {a_h:.2f} (n{n2})")
+    # lay test (Harry's theory: front-runner money is back-to-lay trading money, not win money)
+    out += ["", "LAY AT BSP (Harry's theory: money for front-runners is traders backing to lay in-running):"]
+    for lab, g in (("every front-runner", [r for r in styled if r[1] == "F"]),
+                   ("every prominent", [r for r in styled if r[1] == "P"]),
+                   ("front-runner + prominent backed 15%+ 60→10 min",
+                    [r for r in styled if r[1] in ("F", "P") and r[3] is not None and r[3] <= -0.15]),
+                   ("front-runner on SHARP tracks", [r for r in styled if r[1] == "F" and trk[r[7]] == "sharp"]),
+                   ("front-runner on STIFF tracks", [r for r in styled if r[1] == "F" and trk[r[7]] == "stiff"]),
+                   ("prominent on STIFF tracks", [r for r in styled if r[1] == "P" and trk[r[7]] == "stiff"])):
+        out.append(f"  {lab:48} " + _lay(g))
     return "\n".join(out)
