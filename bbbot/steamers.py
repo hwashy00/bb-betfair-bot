@@ -553,16 +553,15 @@ def collect_favs(hist, codes: str = "HCB") -> list[tuple]:
 
     db = hist.db
     race_of = {}
-    try:
-        q = db.execute("SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap, ra.cls, ra.region FROM runs r"
-                       " JOIN races2 ra USING(race_id) WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')")
-    except Exception:  # noqa: BLE001 - older index without class/region columns
-        q = ((*r, "", "GB") for r in db.execute(
-            "SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap FROM runs r JOIN races2 ra USING(race_id)"
-            " WHERE ra.date >= '2016-01-01'"))
-    for day, course, typ, horse, hcap, cls, region in q:
+    have = {r[1] for r in db.execute("PRAGMA table_info(races2)")}  # older indexes lack some columns
+    pick = ", ".join(f"ra.{c}" if c in have else f"'' AS {c}" for c in ("cls", "region", "grade"))
+    q = db.execute(f"SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap, {pick} FROM runs r JOIN races2 ra"
+                   " USING(race_id) WHERE ra.date >= '2016-01-01'")
+    for day, course, typ, horse, hcap, cls, region, grade in q:
+        if region and region not in ("GB", "IRE"):
+            continue
         race_of[(day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or ""))] = (
-            code(str(typ or "")), int(hcap or 0), _cls_group(cls, region))
+            code(str(typ or "")), int(hcap or 0), _cls_group(cls, region), grade or "")
     mk: dict = {}
     for mid, day, venue, name, p10am, a10am, p10, a10, bsp, won in db.execute(
             "SELECT market_id, day, venue, name, p10am, a10am, p10, a10, bsp, won FROM bfhist"):
@@ -587,7 +586,7 @@ def collect_favs(hist, codes: str = "HCB") -> list[tuple]:
             continue
         at10 = [r[5] for r in runners if r[5] and r[5] > 1 and r[6] is not None and r[6] <= 10]
         still = p10 <= min(at10) if at10 else True
-        out.append((per, p10am, p10, bsp, won, still, info[0], info[1], info[2]))
+        out.append((per, p10am, p10, bsp, won, still, info[0], info[1], info[2], info[3]))
     return out
 
 
@@ -664,4 +663,18 @@ def run_favdrift(hist, codes: str = "HCB") -> str:
         out.append("    not drifted    " + block([r for r in g if mv(r) < 0.10]))
         for hc, lab in ((1, "hcap, drifted"), (0, "non-hcap, drifted")):
             out.append(f"    {lab:14} " + block([r for r in g if mv(r) >= 0.10 and r[7] == hc]))
+    out += ["", "BY GRADE (GB + Ireland pattern races) - all / drifted 10%+ / not drifted / drifted 20%+:"]
+    if not any(r[9] for r in rows):
+        out.append("  no grades in the index yet - it fills in at the next nightly rebuild (or run factorindex)")
+    for gr in ("Grade 1", "Grade 2", "Grade 3", "Listed"):
+        g = [r for r in rows if r[9] == gr]
+        if not g:
+            continue
+        out.append(f"  {gr}")
+        out.append("    all            " + block(g))
+        out.append("    drifted 10%+   " + block([r for r in g if mv(r) >= 0.10]))
+        out.append("    not drifted    " + block([r for r in g if mv(r) < 0.10]))
+        out.append("    drifted 20%+   " + block([r for r in g if mv(r) >= 0.20]))
+        for i, (name, _a, _b) in enumerate(PERIODS):
+            out.append(f"    drifted 10%+ {name} " + block([r for r in g if mv(r) >= 0.10 and r[0] == i]))
     return "\n".join(out)

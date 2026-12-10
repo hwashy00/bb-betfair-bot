@@ -29,6 +29,21 @@ TRAVEL = re.compile(r"travell?(?:ed|ing) (?:well|strongly|best|easily|powerfully
 STAYED = re.compile(r"stayed on|kept on|ran on", re.I)
 
 
+_GRADE = re.compile(r"\b(?:grade|group|g)\s*([123])\b", re.I)
+
+
+def grade_of(rc: dict) -> str:
+    """'Grade 1/2/3', 'Listed' or '' from the pattern field or the race name."""
+    for txt in (rc.get("pattern"), rc.get("race_name")):
+        t = str(txt or "")
+        m = _GRADE.search(t)
+        if m:
+            return f"Grade {m.group(1)}"
+        if "listed" in t.lower():
+            return "Listed"
+    return ""
+
+
 def race_type(name: str, hcap: bool) -> str:
     """Rough race type from the race name."""
     n = (name or "").lower()
@@ -81,7 +96,7 @@ def _dist(rc):
 SCHEMA = [
     "CREATE TABLE IF NOT EXISTS races2 (race_id TEXT PRIMARY KEY, date TEXT, off TEXT, course TEXT, type TEXT,"
     " hcap INTEGER, going TEXT, dist REAL, cls TEXT, region TEXT, field INTEGER, wmax REAL, wmin REAL, in_hist INTEGER,"
-    " rtype TEXT)",
+    " rtype TEXT, grade TEXT)",
     "CREATE TABLE IF NOT EXISTS runs (race_id TEXT, horse_id TEXT, horse TEXT, pos INTEGER, nf INTEGER, btn REAL,"
     " ovr REAL, rating REAL, rpr REAL, bsp REAL, wt REAL, age INTEGER, style TEXT, easy INTEGER, err INTEGER,"
     " trav INTEGER, stayed INTEGER, trainer_id TEXT, jockey_id TEXT, headgear TEXT, sp REAL,"
@@ -96,12 +111,12 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
         return
     wts = [w for w in (_num(r.get("weight_lbs")) for r in runners) if w]
     name = str(rc.get("race_name") or "").lower()
-    db.execute("INSERT OR IGNORE INTO races2 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)", (
+    db.execute("INSERT OR IGNORE INTO races2 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)", (
         rid, rc.get("date") or str(rc.get("off_dt") or "")[:10], str(rc.get("off_dt") or rc.get("off") or ""),
         rc.get("course"), rc.get("type"), int("handicap" in name or "h'cap" in name), rc.get("going"), _dist(rc),
         str(rc.get("class") or ""), str(rc.get("region") or "").upper(), len(runners),
         max(wts) if wts else None, min(wts) if wts else None,
-        race_type(name, "handicap" in name or "h'cap" in name)))
+        race_type(name, "handicap" in name or "h'cap" in name), grade_of(rc)))
     if in_hist:
         db.execute("UPDATE races2 SET in_hist=1 WHERE race_id=?", (rid,))
     for r in runners:
