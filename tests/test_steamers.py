@@ -82,3 +82,32 @@ def test_late_money_report():
     assert "the bot rule" in txt and "held up" in txt and "NOT stiff" in txt
     db.execute("UPDATE races2 SET type = 'Flat'")
     assert "FLAT / AW" in steamers.run_late(SimpleNamespace(db=db), "F")
+
+
+def test_morning_favourite_drift():
+    import itertools
+    import string
+    rng = random.Random(5)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT, hcap INTEGER)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT, horse TEXT)")
+    db.execute("CREATE TABLE bfhist (market_id TEXT, sel INTEGER, day TEXT, venue TEXT, name TEXT, p10am REAL,"
+               " a10am REAL, p10 REAL, a10 REAL, bsp REAL, won INTEGER)")
+    tags = ["".join(t) for t in itertools.product(string.ascii_lowercase, repeat=3)]
+    for r in range(1500):
+        day = ["2017-03-01", "2021-03-01", "2025-03-01"][r % 3]
+        rid = f"r{r}"
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?,?)", (rid, day, "Kelso", "Chase", "GB", r % 2))
+        prices = [2.2, 5.0, 7.0, 9.0, 15.0, 26.0]
+        drift = rng.choice([0.9, 1.0, 1.15, 1.5])
+        winner = 0 if rng.random() < 0.4 else rng.randrange(1, 6)
+        for h, p in enumerate(prices):
+            name = f"{tags[r]} {chr(97 + h)}"
+            db.execute("INSERT INTO runs VALUES (?,?,?)", (rid, f"h{r}{h}", name))
+            p10 = p * drift if h == 0 else p
+            db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (rid, h, day, "Kelso", name, p, 5, p10, 1, p10, int(h == winner)))
+    t = steamers.run_favdrift(SimpleNamespace(db=db))
+    assert "MORNING FAVOURITES THAT DRIFT" in t and "drifted 40%+" in t and "evens-6/4" in t
+    assert "lost favouritism" in t and "2024-26" in t and "chases" in t
+    assert "n1500" in t

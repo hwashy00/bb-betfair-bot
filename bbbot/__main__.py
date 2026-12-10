@@ -1133,6 +1133,7 @@ def cmd_steamers(cfg: Config) -> None:
                 steamers.run_tracks(h) if "--tracks" in sys.argv else
                 steamers.run_pace(h, "F" if "--flat" in sys.argv else "HCB") if "--pace" in sys.argv else
                 steamers.run_holdup(h, "F" if "--flat" in sys.argv else "HCB") if "--holdup" in sys.argv else
+                steamers.run_favdrift(h, "F" if "--flat" in sys.argv else "HCB") if "--favdrift" in sys.argv else
                 steamers.run(h))
     except Exception as e:  # noqa: BLE001
         log.exception("steamers")
@@ -1646,6 +1647,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pace", action="store_true", help="steamers: pace of the race x running style")
     ap.add_argument("--holdup", action="store_true", help="steamers: held-up horses backed 10 min -> BSP, by track and pace")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
+    ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot"])
     ap.add_argument("-v", "--verbose", action="store_true")

@@ -536,3 +536,107 @@ def run_holdup(hist, codes: str = "HCB") -> str:
                    ("hot pace + sharp", lambda r: _setup(pace.get(r[8])) in hot and trk[r[7]] == "sharp")):
         out.append(f"  {lab:31} " + _bsp_line([r for r in held if backed(r, .10) and f(r)], rate))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ morning favourites that drift
+DRIFTS = ((-9.0, -0.10, "shortened 10%+"), (-0.10, -0.03, "shortened 3-10%"), (-0.03, 0.03, "about the same"),
+          (0.03, 0.10, "drifted 3-10%"), (0.10, 0.20, "drifted 10-20%"), (0.20, 0.40, "drifted 20-40%"),
+          (0.40, 99.0, "drifted 40%+"))
+FAV_BANDS = ((1.0, 1.5, "odds-on 1/2 or shorter"), (1.5, 2.0, "4/6-evens"), (2.0, 2.6, "evens-6/4"),
+             (2.6, 3.6, "6/4-5/2"), (3.6, 99.0, "5/2+"))
+
+
+def collect_favs(hist, codes: str = "HCB") -> list[tuple]:
+    """The 10am Betfair favourite of every race (the morning market = our 'opening show'):
+    (period, p10am, p10, bsp, won, still fav at 10 min, code, hcap, rate-key band)."""
+    from .factors import _bfnorm, _clean_course, code
+
+    db = hist.db
+    race_of = {}
+    for day, course, typ, horse, hcap in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap FROM runs r JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
+        race_of[(day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or ""))] = (code(str(typ or "")), int(hcap or 0))
+    mk: dict = {}
+    for mid, day, venue, name, p10am, a10am, p10, a10, bsp, won in db.execute(
+            "SELECT market_id, day, venue, name, p10am, a10am, p10, a10, bsp, won FROM bfhist"):
+        mk.setdefault(mid, []).append((day, venue, name, _num(p10am), _num(a10am), _num(p10), _num(a10), _num(bsp),
+                                       int(won or 0)))
+    out = []
+    for runners in mk.values():
+        am = [r for r in runners if r[3] and r[3] > 1 and r[4] is not None and r[4] <= 60]
+        if len(am) < 4 or sum(r[8] for r in runners) != 1:
+            continue
+        fav = min(am, key=lambda r: r[3])
+        if sum(r[3] == fav[3] for r in am) > 1:  # joint favourites: skip
+            continue
+        day, venue, name, p10am, _a, p10, a10, bsp, won = fav
+        if not (p10 and p10 > 1 and a10 is not None and a10 <= 10 and bsp and bsp > 1):
+            continue
+        info = race_of.get((day, _bfnorm(venue), _bfnorm(name)))
+        if not info or info[0] not in codes:
+            continue
+        per = next((i for i, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
+        if per is None:
+            continue
+        at10 = [r[5] for r in runners if r[5] and r[5] > 1 and r[6] is not None and r[6] <= 10]
+        still = p10 <= min(at10) if at10 else True
+        out.append((per, p10am, p10, bsp, won, still, info[0], info[1]))
+    return out
+
+
+def run_favdrift(hist, codes: str = "HCB") -> str:
+    rows = collect_favs(hist, codes)
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+    # same-price expectation: how often favourites at each BSP band win, per period
+    agg: dict = {}
+    for r in rows:
+        k = (r[0], _band(r[3]))
+        a = agg.setdefault(k, [0, 0.0])
+        a[0] += r[4]
+        a[1] += 1 / r[3]
+    rate = {k: w / e for k, (w, e) in agg.items() if e}
+
+    def block(g):
+        n = len(g)
+        if n < 50:
+            return f"n{n} (too few)"
+        w = sum(r[4] for r in g)
+        e = sum(1 / r[3] for r in g)
+        adj = sum(rate.get((r[0], _band(r[3])), 1.0) / r[3] for r in g)
+        r10 = sum(((r[2] - 1) * 0.98) if r[4] else -1 for r in g) / n
+        rb = sum(((r[3] - 1) * 0.98) if r[4] else -1 for r in g) / n
+        z = (w - adj) / math.sqrt(max(sum(rate.get((r[0], _band(r[3])), 1.0) / r[3] * (1 - 1 / r[3]) for r in g), 1e-9))
+        return (f"n{n:<6} won {w / n:.0%} · A/E vs BSP {w / e:.2f} · vs other favs at same BSP {w / adj:.2f} (z{z:+.1f})"
+                f" · ROI at 10-min {r10:+.1%} · at BSP {rb:+.1%}")
+
+    def mv(r):
+        return r[2] / r[1] - 1
+    lab = "FLAT/AW" if codes == "F" else "JUMPS"
+    out = [f"MORNING FAVOURITES THAT DRIFT · {lab} 2016-26 · favourite = shortest Betfair price at 10am",
+           "Move = 10am price → 10 min before the off. ROI backing at the 10-min price and at BSP (2% commission).",
+           "'vs other favs at same BSP' = beats other favourites at the same final price (>1 = edge)", "",
+           "ALL MORNING FAVOURITES  " + block(rows), "", "BY MOVE 10am → 10 min:"]
+    for lo, hi, name in DRIFTS:
+        out.append(f"  {name:16} " + block([r for r in rows if lo <= mv(r) < hi]))
+    out += ["", "BY MORNING PRICE × DRIFTED 10%+ (vs not):"]
+    for lo, hi, name in FAV_BANDS:
+        g = [r for r in rows if lo <= r[1] < hi]
+        out.append(f"  {name}")
+        out.append(f"    drifted 10%+   " + block([r for r in g if mv(r) >= 0.10]))
+        out.append(f"    not drifted    " + block([r for r in g if mv(r) < 0.10]))
+    out += ["", "DRIFTED 10%+: still favourite at 10 min, or lost it?"]
+    d = [r for r in rows if mv(r) >= 0.10]
+    out.append("  still favourite  " + block([r for r in d if r[5]]))
+    out.append("  lost favouritism " + block([r for r in d if not r[5]]))
+    out += ["", "DRIFTED 10%+ BY PERIOD (does it hold every era?):"]
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        out.append(f"  {name}  " + block([r for r in d if r[0] == i]))
+    out += ["", "DRIFTED 10%+ BY RACE:"]
+    kinds = (("hurdles", "H"), ("chases", "C"), ("bumpers", "B")) if codes != "F" else (("flat/AW", "F"),)
+    for name, c in kinds:
+        out.append(f"  {name:9} " + block([r for r in d if r[6] == c]))
+    out.append("  handicap  " + block([r for r in d if r[7]]))
+    out.append("  non-hcap  " + block([r for r in d if not r[7]]))
+    return "\n".join(out)
