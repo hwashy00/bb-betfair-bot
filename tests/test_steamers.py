@@ -77,3 +77,5 @@ def test_late_money_report():
     txt = steamers.run_late(SimpleNamespace(db=db))
     assert "LATE MONEY TEST" in txt and "10 → 5 min" in txt and "NOT front-runner" in txt and "2024-26" in txt
     assert "the bot rule" in txt and "held up" in txt and "NOT stiff" in txt
+    db.execute("UPDATE races2 SET type = 'Flat'")
+    assert "FLAT / AW" in steamers.run_late(SimpleNamespace(db=db), "F")

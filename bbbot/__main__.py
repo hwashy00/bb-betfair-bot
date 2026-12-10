@@ -1125,7 +1125,7 @@ def cmd_steamers(cfg: Config) -> None:
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
         h = History(str(base / "history.sqlite"))
-        text = (steamers.run_late(h) if "--late" in sys.argv else
+        text = (steamers.run_late(h, "F" if "--flat" in sys.argv else "HCB") if "--late" in sys.argv else
                 steamers.run_bsp10(h) if "--bsp10" in sys.argv else
                 steamers.run_proxy(h) if "--proxy" in sys.argv else
                 steamers.run_tracks(h) if "--tracks" in sys.argv else

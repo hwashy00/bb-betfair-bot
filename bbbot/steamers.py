@@ -120,7 +120,7 @@ def run(hist) -> str:
 P10, P5, P2, P1, PL, BSP, WON = 2, 3, 4, 5, 6, 7, 8
 
 
-def collect_late(hist) -> list[tuple]:
+def collect_late(hist, codes: str = "HCB") -> list[tuple]:
     """A price only counts if it traded recently (10m: within 5 min, 5m: 3, 2m/1m/last: 2)."""
     from .factors import _bfnorm, _clean_course, code
 
@@ -141,7 +141,7 @@ def collect_late(hist) -> list[tuple]:
             "SELECT ra.date, ra.course, ra.type, r.horse, ps.style FROM runs r JOIN races2 ra USING(race_id)"
             " LEFT JOIN pstyle ps ON ps.race_id = r.race_id AND ps.horse_id = r.horse_id"
             " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE')"):
-        if code(str(typ or "")) not in "HCB":
+        if code(str(typ or "")) not in codes:
             continue
         hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
         per = next((i for i, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
@@ -169,8 +169,9 @@ def _moved(r, a, b, lo, hi):
     return r[a] and r[b] and lo <= r[b] / r[a] - 1 < hi
 
 
-def run_late(hist) -> str:
-    rows = collect_late(hist)
+def run_late(hist, codes: str = "HCB") -> str:
+    flat = codes == "F"
+    rows = collect_late(hist, codes)
     if not rows:
         return "No last-10-minutes data yet - run: bfhistdl --late --from=2016-01-01"
     agg: dict = {}
@@ -180,7 +181,8 @@ def run_late(hist) -> str:
             a[0] += r[WON]
             a[1] += 1 / r[BSP]
     rate = {k: (w / e if e else 1.0) for k, (w, e) in agg.items()}
-    out = [f"LATE MONEY TEST · jumps 2016-26 · {len(rows):,} runners · minutes before the ACTUAL off",
+    out = [f"LATE MONEY TEST · {'FLAT / AW' if flat else 'jumps'} 2016-26 · {len(rows):,} runners · minutes before "
+           "the ACTUAL off",
            "Bet placed at the price when the move is seen (2% commission), or at BSP. BSP over 50 ignored.", ""]
     for a_i, b_i, lab in ((P10, P5, "10 → 5 min, back at the 5-min price"),
                           (P10, P2, "10 → 2 min, back at the 2-min price"),
@@ -201,7 +203,7 @@ def run_late(hist) -> str:
     trk: dict = {}
     for r in rows:
         if r[-1] not in trk:
-            trk[r[-1]] = group(r[-1], "Hurdle")
+            trk[r[-1]] = group(r[-1], "Flat" if flat else "Hurdle")
     out += ["", "THE BOT RULE for HELD-UP horses (backed 10%+ from 10 → 1 min, at the 1-min price) by track type:"]
     for g in ("sharp", "galloping", "stiff"):
         out.append(f"  {g:10} " + _late_stats([r for r in rows if r[1] == "H" and trk[r[-1]] == g
