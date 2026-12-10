@@ -244,3 +244,35 @@ def market_types(bf, a: date, b: date) -> str:
     lines = [f"Betfair BASIC tennis market types {a} to {b}:"]
     lines += [f"  {x.get('name')}: {x.get('count')}" for x in mt]
     return "\n".join(lines)
+
+
+def probe_countries(bf, d: date) -> str:
+    """One day's MATCH_ODDS file count three ways: our country list, no country filter, country list + blank."""
+    errors = Counter()
+    cs = _countries(bf, d, d, errors)
+    out = [f"{d}: countries Betfair offers for the day: {cs or '-'}"]
+
+    def count(label, countries):
+        try:
+            kw = {} if countries is None else {"countries_collection": countries}
+            files = bf.client.historic.get_file_list(
+                "Tennis", "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month),
+                str(d.year), market_types_collection=["MATCH_ODDS"], file_type_collection=["M"], **kw)
+            out.append(f"  {label}: {len(files)} files")
+        except Exception as e:  # noqa: BLE001
+            out.append(f"  {label}: ERROR {str(e)[:120]}")
+        time.sleep(SLEEP * 2)
+
+    count("country list (what the download used)", cs)
+    count("no country filter", None)
+    count("country list + blank", cs + [""])
+    count("empty list", [])
+    try:
+        opts = bf.client.historic.get_collection_options(
+            "Tennis", "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month), str(d.year),
+            market_types_collection=["MATCH_ODDS"])
+        out.append("  countries with counts: " + ", ".join(
+            f"{c.get('name')!r}:{c.get('count')}" for c in opts.get("countriesCollection") or []))
+    except Exception as e:  # noqa: BLE001
+        out.append(f"  options: ERROR {str(e)[:120]}")
+    return "\n".join(out)

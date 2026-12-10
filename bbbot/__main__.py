@@ -1600,6 +1600,11 @@ def cmd_bftennisdl(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     db = tennis.connect(str(base / "tennis.sqlite"))
     t = time.time()
+    if "--probe" in sys.argv:  # why recent months have so few files: country filter, one day, three ways
+        bf = _bf(cfg)
+        for d in (_d(2026, 11, 12), _d(2019, 6, 12)):
+            print(bftennis.probe_countries(bf, d))
+        return
     if "--markets" in sys.argv:  # which tennis market types the free files hold (last full month + a 2019 month)
         bf = _bf(cfg)
         today = _d.today()
@@ -1739,6 +1744,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tune", action="store_true", help="inplayscan: tune the goal detector on real scores")
     ap.add_argument("--det", default=None, help="inplayscan: detector up,down,eq,window e.g. 0.06,0.03,0.10,3")
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle; tennisscan: won-more-games + fade-tiebreak-losers grid")
+    ap.add_argument("--probe", action="store_true", help="bftennisdl: compare file counts with/without the country filter")
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
     ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
     ap.add_argument("--markets", action="store_true", help="bfcricketdl / bftennisdl: list market types and stop")

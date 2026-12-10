@@ -84,3 +84,24 @@ def test_purchased_warning():
 
     assert bt.purchased(B([{"sport": "Soccer", "plan": "Basic Plan"}])).startswith("⚠")
     assert bt.purchased(B([{"sport": "Tennis", "plan": "Basic Plan"}])) is None
+
+
+def test_probe_countries_counts_each_way():
+    from datetime import date
+
+    class H:
+        def get_collection_options(self, *a, **k):
+            return {"countriesCollection": [{"name": "GB", "count": 5}, {"name": "", "count": 40}]}
+
+        def get_file_list(self, *a, countries_collection=None, **k):
+            if countries_collection is None:
+                return [f"f{i}" for i in range(45)]
+            return [f"f{i}" for i in range(5 + 40 * ("" in countries_collection))]
+
+    class B:
+        client = type("C", (), {"historic": H()})()
+
+    bt.SLEEP = 0
+    out = bt.probe_countries(B(), date(2026, 11, 12))
+    assert "no country filter: 45 files" in out and "country list + blank: 45 files" in out
+    assert "''" in out
