@@ -1135,6 +1135,8 @@ def cmd_steamers(cfg: Config) -> None:
                 steamers.run_holdup(h, "F" if "--flat" in sys.argv else "HCB") if "--holdup" in sys.argv else
                 steamers.run_favdrift(h, "F" if "--flat" in sys.argv else "HCB") if "--favdrift" in sys.argv else
                 steamers.run_plot(h, "F" if "--flat" in sys.argv else "HCB") if "--plot" in sys.argv else
+                __import__("bbbot.formlines", fromlist=["run"]).run(h, "F" if "--flat" in sys.argv else "HCB")
+                if "--formlines" in sys.argv else
                 steamers.run(h))
     except Exception as e:  # noqa: BLE001
         log.exception("steamers")
@@ -1648,6 +1650,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pace", action="store_true", help="steamers: pace of the race x running style")
     ap.add_argument("--holdup", action="store_true", help="steamers: held-up horses backed 10 min -> BSP, by track and pace")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
+    ap.add_argument("--formlines", action="store_true", help="steamers: collateral form in Class 1-3/graded races")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
