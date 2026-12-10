@@ -209,3 +209,39 @@ def report(hist) -> str:
                  f"ROI with BOG {bog:+.1%}")
     return (f"💷 Value list so far: {s['n']} settled · {s['w']} won · ROI at the price logged {roi_px:+.1%} · "
             f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}" + moved)
+
+
+def moves(hist, api, model: dict | None, day: str) -> str:
+    """Every horse on the value list for `day`: our price, the price we logged, and the best bookie price now."""
+    _ensure(hist.db)
+    logged = {hid: (horse, race, px, bk, w) for hid, horse, race, px, bk, w in hist.db.execute(
+        "SELECT horse_id, horse, race, price, bookie, COALESCE(watch, 0) FROM valuepicks WHERE day=?", (day,))}
+    if not logged:
+        return f"Nothing logged for {day}."
+    now = {}
+    if model:
+        cards = api.racecards("tomorrow") if day > date.today().isoformat() else api.racecards()
+        for rc in cards:
+            if not any(rn.get("horse_id") in logged for rn in rc.get("runners") or []):
+                continue
+            for r in price_race(hist, model, rc, day):
+                if r["horse_id"] in logged:
+                    now[r["horse_id"]] = r
+    lines = [f"💷 Value list {day}: our price · price logged · best bookie price now (↓ = shortened, market agrees)"]
+    short = drift = 0
+    for hid, (horse, race, px, bk, w) in sorted(logged.items(), key=lambda kv: kv[1][1]):
+        r = now.get(hid)
+        cur = r["price"] if r else None
+        ours = f"{_frac(1 / r['ours'])}" if r and r.get("ours") else "-"
+        if cur and px:
+            mv = cur / px - 1
+            arrow = "↓" if mv < -0.02 else "↑" if mv > 0.02 else "="
+            short += mv < -0.02
+            drift += mv > 0.02
+            nowtxt = f"{cur:.2f} {arrow}{abs(mv):.0%}"
+        else:
+            nowtxt = "no price / non-runner"
+        lines.append(f"{'👀 ' if w else ''}{race} · {horse} · ours {ours} · logged {px:.2f} {bk} · now {nowtxt}")
+    if short + drift:
+        lines.append(f"Shortened {short} · drifted {drift} · (shortening after we log = beating the market)")
+    return "\n".join(lines)

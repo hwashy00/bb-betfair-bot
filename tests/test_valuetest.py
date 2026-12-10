@@ -105,6 +105,9 @@ def test_live_value_list(monkeypatch, tmp_path):
     assert [p["horse"] for p in picks] == ["H0"]
     values.log(h, picks, "2026-12-09")
     assert "1 logged, none settled" in values.report(h)
+    rc["runners"][0]["odds"] = [{"decimal": "6.0", "bookmaker": "Bet365"}]
+    mv = values.moves(h, api, model, "2026-12-09")
+    assert "H0" in mv and "logged 8.00 Bet365" in mv and "now 6.00 ↓25%" in mv and "Shortened 1" in mv
     assert "H0" in values.text(picks, "today", model)
     slip = values.text(picks, "today", model)
     assert "BETTING SLIP" in slip and "Bet365 (1)" in slip and "Hexham 1:31 H0 8.00 (min" in slip
