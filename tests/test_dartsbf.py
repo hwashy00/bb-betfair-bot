@@ -119,3 +119,69 @@ def test_cli_flags(argv):
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsbfdl", lambda c: called.append(c)):
         m.main(argv)
     assert called
+
+
+def test_fetch_retries_non_bz2_then_reads(monkeypatch, tmp_path):
+    import bz2
+    import os
+    monkeypatch.setattr(d, "RETRY_WAIT", 0)
+    calls = []
+
+    class H:
+        def get_file_list(self, *a, **k):
+            return ["/B/2026/Nov/15/111/dart-1.bz2"]
+
+        def download_file(self, path, store_directory):
+            calls.append(path)
+            local = os.path.join(store_directory, "f.bz2")
+            if len(calls) == 1:
+                open(local, "w").write("<html>Too many requests</html>")
+            else:
+                msgs = [{"pt": T0 - MIN, "mc": [{"id": "1.5", "marketDefinition": _defn(),
+                                                 "rc": [{"id": 1, "ltp": 1.5}]}]}]
+                with bz2.open(local, "wt") as fh:
+                    fh.write("\n".join(json.dumps(m) for m in msgs))
+            return local
+
+    bf = mock.Mock()
+    bf.client.historic = H()
+    db = sqlite3.connect(":memory:")
+    errors = Counter()
+    assert d.download(db, bf, date(2026, 11, 15), date(2026, 11, 15), errors=errors) == 1
+    assert len(calls) == 2 and not errors
+    assert db.execute("SELECT COUNT(*) FROM dbf").fetchone()[0] == 1
+
+
+def test_fetch_gives_up_with_reason(monkeypatch):
+    import os
+    monkeypatch.setattr(d, "RETRY_WAIT", 0)
+
+    class H:
+        def get_file_list(self, *a, **k):
+            return ["/B/2026/Nov/15/111/dart-1.bz2"]
+
+        def download_file(self, path, store_directory):
+            local = os.path.join(store_directory, "f.bz2")
+            open(local, "w").write("<html>Too many requests</html>")
+            return local
+
+    bf = mock.Mock()
+    bf.client.historic = H()
+    db = sqlite3.connect(":memory:")
+    errors = Counter()
+    assert d.download(db, bf, date(2026, 11, 15), date(2026, 11, 15), errors=errors) == 0
+    assert any("not bz2: <html>Too many requests" in k for k in errors)
+    assert db.execute("SELECT COUNT(*) FROM dbf_files").fetchone()[0] == 0  # not marked done: retried next run
+
+
+def test_withdrawn_runner_kept_and_reported():
+    msgs = [{"pt": T0 - MIN, "mc": [{"id": "1.4", "marketDefinition": _defn(status=("ACTIVE", "REMOVED")),
+                                     "rc": [{"id": 1, "ltp": 1.5}]}]}]
+    market, rows = d.parse(_lines(msgs))
+    assert [r[4] for r in rows] == [0, -1]
+    db = sqlite3.connect(":memory:")
+    d.ensure(db)
+    db.execute("INSERT INTO dbf VALUES (" + ",".join("?" * 10) + ")", market)
+    db.executemany("INSERT INTO dbf_run VALUES (" + ",".join("?" * 11) + ")", rows)
+    s = d.summary(db)
+    assert "withdrawn runners (won=-1): 1" in s and "by runners stored: 2:1" in s

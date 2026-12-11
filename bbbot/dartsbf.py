@@ -13,6 +13,7 @@ Prices kept per runner (last traded price, BASIC has no volumes):
   pre   - last trade before the market turned in-play (start times are placeholders: a whole Grand Slam
           session is listed at 13:00, so a fixed minutes-before-start snapshot means nothing)
   ticks - number of pre-match price changes (a rough "how busy" figure)
+  won   - 1 winner, 0 loser, -1 withdrawn (REMOVED)
 Team events (World Cup of Darts: 'South Africa v New Zealand', pairs 'A & B') are flagged team=1, not dropped."""
 from __future__ import annotations
 
@@ -31,7 +32,8 @@ log = logging.getLogger(__name__)
 UK = ZoneInfo("Europe/London")
 DARTS = 3503
 SPORT = "Other Sports"
-WORKERS = 4
+WORKERS = 3
+RETRY_WAIT = 3.0
 SLEEP = 1.0
 EXTRA_TYPES = ("HANDICAP", "COMBINED_TOTAL", "MOST_180S", "PLAYER_AVERAGE_A", "PLAYER_AVERAGE_B")
 COUNTRIES = {"england", "scotland", "wales", "northern ireland", "ireland", "netherlands", "germany", "belgium",
@@ -106,15 +108,14 @@ def parse(lines) -> tuple | None:
               defn.get("name") or "", defn.get("countryCode") or "", int(is_team(names)))
     rows = []
     for r, name in zip(runners, names):
-        if r.get("status") == "REMOVED":
-            continue
         hc = float(r.get("hc") or 0)
         tk = [x for x in ticks.get((r.get("id"), r.get("hc", 0) or 0), []) if x[0] < cutoff]
         if not tk and hc == 0:
             tk = [x for (sid, _), v in ticks.items() if sid == r.get("id") for x in v if x[0] < cutoff]
         tk.sort()
         by10 = [p for t, p in tk if t <= am10]
-        rows.append((mid, r.get("id"), name, hc, int(r.get("status") == "WINNER"),
+        won = -1 if r.get("status") == "REMOVED" else int(r.get("status") == "WINNER")  # -1 = withdrawn
+        rows.append((mid, r.get("id"), name, hc, won,
                      tk[0][1] if tk else None, _iso(tk[0][0]) if tk else None, by10[-1] if by10 else None,
                      tk[-1][1] if tk else None, _iso(tk[-1][0]) if tk else None, len(tk)))
     return market, rows
@@ -145,19 +146,31 @@ def download(db, bf, start: date, end: date, extra: bool = False, errors: Counte
     n, d, t0 = 0, start, time.time()
 
     def fetch(path):
-        for attempt in range(3):
+        """Download + parse. A file that isn't bz2 is usually Betfair answering with an error page (throttled):
+        wait and fetch again, up to 4 tries. Plain-JSON files are read as they are."""
+        last = ""
+        for attempt in range(4):
             try:
                 local = bf.client.historic.download_file(path, store_directory=tmp)
-                break
-            except Exception:  # noqa: BLE001
-                if attempt == 2:
-                    raise
-                time.sleep(1 + 2 * attempt)
-        try:
-            with bz2.open(local, "rt") as fh:
-                return parse(fh)
-        finally:
-            os.remove(local)
+            except Exception as e:  # noqa: BLE001
+                last = f"fetch {str(e)[:100]}"
+                time.sleep(RETRY_WAIT * (attempt + 1))
+                continue
+            try:
+                with open(local, "rb") as fh:
+                    head = fh.read(3)
+                if head == b"BZh":
+                    with bz2.open(local, "rt") as fh:
+                        return parse(fh)
+                if head[:1] == b"{":
+                    with open(local, "rt") as fh:
+                        return parse(fh)
+                with open(local, "rb") as fh:
+                    last = "not bz2: " + fh.read(80).decode("utf-8", "replace").replace("\n", " ")
+            finally:
+                os.remove(local)
+            time.sleep(RETRY_WAIT * (attempt + 1))
+        raise RuntimeError(last)
 
     while d <= end:
         files = [f for f in _list_day(bf, d, mtypes, errors) if f not in done]
@@ -202,6 +215,15 @@ def summary(db) -> str:
                         WHERE m.mtype='MATCH_ODDS' AND m.team=0""").fetchone()
     if row and row[0]:
         out.append(f"  runners {row[0]}, with a pre-play price {row[1]}, avg price changes {row[2]:.0f}")
+    rem = db.execute("SELECT COUNT(*) FROM dbf_run WHERE won = -1").fetchone()[0]
+    out.append(f"  withdrawn runners (won=-1): {rem}")
+    rc = db.execute("""SELECT n, COUNT(*) FROM (SELECT m.market_id, COUNT(r.sel) n FROM dbf m
+                       LEFT JOIN dbf_run r USING (market_id) WHERE m.mtype='MATCH_ODDS' GROUP BY 1) GROUP BY 1""").fetchall()
+    out.append("  match odds markets by runners stored: " + " ".join(f"{n}:{c}" for n, c in rc))
+    odd = db.execute("""SELECT m.event, m.market, m.inplay_at IS NOT NULL, GROUP_CONCAT(r.name, ' | ') FROM dbf m
+                        LEFT JOIN dbf_run r USING (market_id) WHERE m.mtype='MATCH_ODDS' GROUP BY m.market_id
+                        HAVING COUNT(r.sel) != 2 LIMIT 5""").fetchall()
+    out += [f"    e.g. {e!r} / {mk!r} in-play:{ip} runners: {rn}" for e, mk, ip, rn in odd]
     files = db.execute("SELECT COUNT(*), SUM(darts) FROM dbf_files").fetchone()
     out.append(f"  files read {files[0]}, darts {files[1] or 0}")
     return "\n".join(out)
