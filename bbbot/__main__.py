@@ -1160,6 +1160,10 @@ def cmd_steamers(cfg: Config) -> None:
                 steamers.run_favdrift(h, "F" if "--flat" in sys.argv else "HCB") if "--favdrift" in sys.argv else
                 steamers.run_plot(h, "F" if "--flat" in sys.argv else "HCB") if "--plot" in sys.argv else
                 steamers.run_tenmin(h, "F" if "--flat" in sys.argv else "HCB") if "--tenmin" in sys.argv else
+                __import__("bbbot.weather", fromlist=["run_rain"]).run_rain(h, "F" if "--flat" in sys.argv else "HCB")
+                if "--rain" in sys.argv else
+                __import__("bbbot.weather", fromlist=["run_nr"]).run_nr(h, "F" if "--flat" in sys.argv else "HCB")
+                if "--nr" in sys.argv else
                 __import__("bbbot.yardday", fromlist=["run"]).run(h, "F" if "--flat" in sys.argv else "HCB")
                 if "--yardday" in sys.argv else
                 __import__("bbbot.formlines", fromlist=["run"]).run(h, "F" if "--flat" in sys.argv else "HCB")
@@ -1230,6 +1234,20 @@ def cmd_bspbot(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     Bot(_bf(cfg), History(str(base / "history.sqlite")).db, Notifier(cfg.telegram_token, cfg.telegram_chat_id),
         _d.today().isoformat()).run()
+
+
+def cmd_weatherdl(cfg: Config) -> None:
+    """Rain at every GB/IRE course from Open-Meteo (free): actual 2016 -> and the day-before forecast 2024 ->."""
+    from datetime import date as _d, timedelta as _td
+
+    from . import weather
+    from .history import History
+
+    base = Path(cfg.db_path).resolve().parent
+    start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2016-01-01"))
+    t = time.time()
+    n = weather.download(History(str(base / "history.sqlite")), start, _d.today() - _td(days=1))
+    print(f"weather: {n} course-days stored in {time.time() - t:.0f}s")
 
 
 def cmd_valuefit(cfg: Config) -> None:
@@ -1891,12 +1909,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--formlines", action="store_true", help="steamers: collateral form in Class 1-3/graded races")
     ap.add_argument("--high", action="store_true", help="valuetest: top-grade model (GB Class 1-3 only)")
     ap.add_argument("--low", action="store_true", help="valuetest: lower-grade model (GB Class 4-7 only)")
+    ap.add_argument("--rain", action="store_true", help="steamers: rain after the going was declared")
+    ap.add_argument("--nr", action="store_true", help="steamers: non-runners changing the pace")
     ap.add_argument("--yardday", action="store_true", help="steamers: top trainers/jockeys through the day")
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot", "cricketdl", "bfcricketdl", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1905,7 +1925,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "bspbot": cmd_bspbot, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself}[
         args.command
     ](cfg)
 

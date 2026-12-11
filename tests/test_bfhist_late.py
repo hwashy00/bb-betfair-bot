@@ -38,3 +38,18 @@ def test_late_row_width_matches_table():
     assert ncols == 10 + 2 * len(bfhist.LATE)
     src = open(bfhist.__file__).read()
     assert "ncols = 10 + 2 * len(LATE)" in src
+
+
+def test_non_runner_kept_with_flag():
+    import sqlite3
+    from bbbot import bfhist
+    defn = {"marketType": "WIN", "venue": "Kelso", "marketTime": "2023-11-14T22:13:20.000Z", "inPlay": False,
+            "runners": [{"id": 1, "name": "Alpha", "status": "WINNER", "bsp": 3.0},
+                        {"id": 9, "name": "Gone", "status": "REMOVED"}]}
+    rows = parse_late([_msg(1_700_000_000_000, {"id": "1.1", "marketDefinition": defn})])
+    nr = next(r for r in rows if r[4] == "Gone")
+    assert nr[6] == -1 and nr[5] is None
+    db = sqlite3.connect(":memory:")
+    bfhist._ensure_late(db)
+    db.executemany(f"INSERT INTO bflate VALUES ({','.join('?' * (10 + 2 * len(LATE)))})", rows)
+    assert db.execute("SELECT COUNT(*) FROM bflate WHERE won = -1").fetchone()[0] == 1

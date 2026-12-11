@@ -53,7 +53,9 @@ def parse(lines) -> list[tuple]:
                "p10": off - timedelta(minutes=10)}
     rows = []
     for r in defn.get("runners") or []:
-        if r.get("status") == "REMOVED":
+        if r.get("status") == "REMOVED":  # non-runner: kept (won = -1, no prices) for the pace-change test
+            rows.append((mid, r.get("id"), local.date().isoformat(), defn.get("venue") or "", r.get("name") or "",
+                         None, -1, late_by, *([None] * (2 * len(LATE) + 2))))
             continue
         tk = ticks.get(r.get("id"), [])
         snap = []
@@ -117,7 +119,9 @@ def parse_late(lines) -> list[tuple]:
     local = sched.astimezone(UK)
     rows = []
     for r in defn.get("runners") or []:
-        if r.get("status") == "REMOVED":
+        if r.get("status") == "REMOVED":  # non-runner: kept (won = -1, no prices) for the pace-change test
+            rows.append((mid, r.get("id"), local.date().isoformat(), defn.get("venue") or "", r.get("name") or "",
+                         None, -1, late_by, *([None] * (2 * len(LATE) + 2))))
             continue
         tk = ticks.get(r.get("id"), [])
         snap = []
