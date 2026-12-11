@@ -1125,7 +1125,8 @@ def cmd_valuetest(cfg: Config) -> None:
         if "--years" in sys.argv:
             text = valuetest.walk(History(str(base / "history.sqlite")), at=when or "60")
         else:
-            text = valuetest.run(History(str(base / "history.sqlite")), when=when or "first", codes=codes)
+            text = valuetest.run(History(str(base / "history.sqlite")), when=when or "first", codes=codes,
+                                 low="--low" in sys.argv)
         print(text)
         chunk = ""
         for line in text.split("\n"):  # long reports go out as several messages, never cut off
@@ -1886,6 +1887,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
     ap.add_argument("--send", action="store_true", help="picks --flat: also send to Telegram")
     ap.add_argument("--formlines", action="store_true", help="steamers: collateral form in Class 1-3/graded races")
+    ap.add_argument("--low", action="store_true", help="valuetest: lower-grade model (GB Class 4-7 only)")
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")

@@ -58,14 +58,21 @@ class RunData(Data):
         self.hcap.append(1 if hcap else 0)
 
 
-def collect(hist, codes: str = "HCB") -> RunData:
+LOW_GRADE = ("Class 4", "Class 5-7")  # GB lower grades (handicaps and non-handicaps)
+
+
+def collect(hist, codes: str = "HCB", low: bool = False) -> RunData:
+    """low=True: only GB Class 4-7 races, so the model learns lower-grade racing on its own."""
     from .factors import target_rows
 
     d = RunData()
     for f, price, won, day, c, rid, r in target_rows(hist, with_row=True, era=("2016-01-01", "2023-12-31"),
                                                      bsp_from="2024-01-01", codes=codes):
+        ctx = _ctx(r, price, c)
+        if low and not str(ctx["race: class"]).startswith(LOW_GRADE):
+            continue
         f = dict(f)
-        f.update(_ctx(r, price, c))
+        f.update(ctx)
         d.add_run(f, price, won, day, rid, r["horse_id"], r.get("sp"), r.get("pos"), r.get("field"), r.get("hcap"))
         d.key.append((day, r.get("course") or "", r.get("horse") or ""))
         d.cband.append(_ctx(r, price, c)["race: class"])
@@ -206,9 +213,9 @@ def bookie_prices(hist, when: str = "first") -> dict:
     return out
 
 
-def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> str:
+def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low: bool = False) -> str:
     t0 = time.time()
-    d = collect(hist) if codes == "HCB" else collect(hist, codes)
+    d = collect(hist, codes, low=True) if low else collect(hist) if codes == "HCB" else collect(hist, codes)
     flat, offs, _per, price, won, race = d.arrays()
     day = np.frombuffer(d.day, dtype=np.uint32)
     sp = np.frombuffer(d.sp, dtype=np.float64)
@@ -266,7 +273,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB") -> 
     exam = ~blend
     Xm = _logit(1 / fs)[:, None]
     Xb = np.column_stack([_logit(1 / fs), _logit(p_form[ii])])
-    out = [f"{'FLAT / AW · ' if codes == 'F' else ''}OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
+    out = [f"{'FLAT / AW · ' if codes == 'F' else ''}{'LOWER-GRADE MODEL (GB Class 4-7 only) · ' if low else ''}OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
            f"Blend fitted on {int(blend.sum()):,} priced runs (Mar-Dec 2025) · exam on {int(exam.sum()):,} runs from "
            f"{BLEND_END[:7]} the models never saw ({int((exam & samp).sum()):,} in the random sample)", ""]
     if blend.sum() < 200 or exam.sum() < 200:
