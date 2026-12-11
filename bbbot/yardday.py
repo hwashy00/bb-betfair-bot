@@ -32,15 +32,15 @@ def collect(hist, codes: str = "HCB") -> list[dict]:
             ok = _num(p10) if _num(p10) and _num(a10) is not None and a10 <= 10 else None
             bf[(day, _bfnorm(venue), _bfnorm(name))] = (ok, bsp, int(won or 0))
     runs = []
-    for day, course, typ, off, cls, region, horse, pos, nf, ovr, tid, jid in db.execute(
+    for day, course, typ, off, cls, region, horse, pos, nf, ovr, tid, jid, hcap in db.execute(
             "SELECT ra.date, ra.course, ra.type, ra.off, ra.cls, ra.region, r.horse, r.pos, r.nf, r.ovr,"
-            " r.trainer_id, r.jockey_id FROM runs r JOIN races2 ra USING(race_id)"
+            " r.trainer_id, r.jockey_id, ra.hcap FROM runs r JOIN races2 ra USING(race_id)"
             " WHERE ra.date >= '2015-01-01' AND ra.region IN ('GB', 'IRE')"):
         c = code(str(typ or ""))
         if c not in codes:
             continue
         runs.append({"day": day[:10], "course": course or "", "t": _hhmm(off), "cls": str(cls or ""), "horse": horse,
-                     "pos": pos, "nf": nf, "ovr": ovr, "tid": tid, "jid": jid})
+                     "pos": pos, "nf": nf, "ovr": ovr, "tid": tid, "jid": jid, "hcap": int(hcap or 0)})
     wins_t, wins_j = Counter(), Counter()
     for r in runs:
         if r["pos"] == 1 and not r["nf"]:
@@ -86,7 +86,7 @@ def collect(hist, codes: str = "HCB") -> list[dict]:
                             return "placed"
                         return "close"
                     prev = [res(y) for y in before]
-                    out.append({"who": who, "per": per, "n": len(lst), "i": i, "prev": prev, "big": big,
+                    out.append({"who": who, "per": per, "n": len(lst), "i": i, "prev": prev, "big": big, "hcap": x["hcap"],
                                 "p10": hit[0], "bsp": hit[1], "won": hit[2]})
     return out
 
@@ -144,4 +144,39 @@ def run(hist, codes: str = "HCB") -> str:
         out.append(f"  last runner of the day, none won yet " + block([r for r in later if r["i"] == r["n"] - 1
                                                                        and "won" not in r["prev"]]))
         out.append("")
+    out += lay_section(rows)
     return "\n".join(out)
+
+
+def lay_section(rows: list[dict]) -> list[str]:
+    """LAY at BSP the top trainers' later runners when nothing has won for them yet that day.
+    Per £1 lay stake: +0.98 if it loses (2% commission), -(BSP-1) if it wins. ROI on the money risked."""
+    def lay(g):
+        n = len(g)
+        if n < 80:
+            return f"n{n} (too few)"
+        pl = sum(0.98 if not r["won"] else -(r["bsp"] - 1) for r in g)
+        liab = sum(r["bsp"] - 1 for r in g)
+        return f"n{n:<6} lost {1 - sum(r['won'] for r in g) / n:.0%} · P/L per £1 stake {pl / n:+.3f} · ROI on liability {pl / liab:+.1%}"
+    tr = [r for r in rows if r["who"] == "trainer"]
+    last = [r for r in tr if r["i"] >= 1 and r["i"] == r["n"] - 1 and "won" not in r["prev"]]
+    later = [r for r in tr if r["i"] >= 1 and "won" not in r["prev"]]
+    out = ["LAY AT BSP - top trainers' runners when NOTHING has won for them yet that day",
+           "  last runner of the day   " + lay(last), "  any later runner         " + lay(later),
+           "  LAST RUNNER, by period:"]
+    for i, (pname, _a, _b) in enumerate(PERIODS):
+        out.append(f"    {pname}  " + lay([r for r in last if r["per"] == i]))
+    out.append("  LAST RUNNER, by BSP (short = small liability):")
+    for lo, hi, lab in ((1, 3, "under 2/1"), (3, 5, "2/1-4/1"), (5, 10, "4/1-9/1"), (10, 51, "9/1+")):
+        g = [r for r in last if lo <= r["bsp"] < hi]
+        out.append(f"    {lab:9} " + lay(g))
+        for i, (pname, _a, _b) in enumerate(PERIODS):
+            out.append(f"      {pname}  " + lay([r for r in g if r["per"] == i]))
+    out.append("  LAST RUNNER, by type:")
+    out.append("    handicap        " + lay([r for r in last if r["hcap"]]))
+    out.append("    non-handicap    " + lay([r for r in last if not r["hcap"]]))
+    out.append("    2 runners       " + lay([r for r in last if r["n"] == 2]))
+    out.append("    3+ runners      " + lay([r for r in last if r["n"] >= 3]))
+    out.append("    earlier ones all beaten far " + lay([r for r in last if all(x == "far" for x in r["prev"])]))
+    out.append("    one placed, none won       " + lay([r for r in last if "placed" in r["prev"]]))
+    return out
