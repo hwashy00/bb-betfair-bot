@@ -75,3 +75,17 @@ def test_web_probe_handles_errors(monkeypatch):
     s = darts.web_probe(get)
     assert len(calls) == len(darts.WEB_PAGES)
     assert "Darts Orakel player stats: ERROR timeout" in s and "DartsDatabase home: HTTP 200" in s
+
+
+def test_own_database(tmp_path):
+    import pytest
+
+    class Cfg:
+        db_path = str(tmp_path / "history.sqlite")
+
+    p = darts.db_path(Cfg)
+    assert p == str(tmp_path / "darts.sqlite")
+    db = darts.connect(p)
+    assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    with pytest.raises(ValueError):
+        darts.connect(Cfg.db_path)

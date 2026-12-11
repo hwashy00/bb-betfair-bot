@@ -7,14 +7,38 @@ dartsprobe answers "what data can we actually get from THIS server" before any d
   2. Results/stats websites (DartsDatabase, Darts Orakel, Mastercaller): reachable from the server or not, page
      size, title, whether tables carry averages / 180s / checkout % / legs, the first table rows and the most
      common link patterns - enough to write a polite scraper against the real page structure.
-Polite: one request every 2 s, a plain User-Agent, a handful of pages only."""
+Polite: one request every 2 s, a plain User-Agent, a handful of pages only.
+
+RULE: all darts data lives in its OWN file, darts.sqlite next to history.sqlite (/opt/bbbot/darts.sqlite) - never in
+history.sqlite - so darts downloads can run any time without locking the racing jobs. Always open it via connect()."""
 from __future__ import annotations
 
 import html
 import re
+import sqlite3
 import time
 from collections import Counter
 from datetime import date, timedelta
+
+DB_FILE = "darts.sqlite"
+
+
+def db_path(cfg) -> str:
+    """darts.sqlite in the same folder as history.sqlite (cfg.db_path) - a separate file, never history.sqlite."""
+    from pathlib import Path
+    return str(Path(cfg.db_path).resolve().parent / DB_FILE)
+
+
+def connect(path: str) -> sqlite3.Connection:
+    """Open darts.sqlite (WAL, so the model can read while a download writes). Refuses the racing database."""
+    from pathlib import Path
+    if Path(path).name != DB_FILE:
+        raise ValueError(f"darts data must go in {DB_FILE}, not {Path(path).name}")
+    db = sqlite3.connect(path, timeout=300)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.commit()
+    return db
+
 
 SPORT_NAMES = ("Darts", "Other Sports")
 UA = {"User-Agent": "Mozilla/5.0 (bbbot-darts research; low volume)"}
