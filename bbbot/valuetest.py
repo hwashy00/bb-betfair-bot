@@ -416,6 +416,41 @@ def _lay_section(fs, bsp, y, exam, samp, pb, line, cb, pf) -> list[str]:
                     out.append(f"    {clab:26} " + lay(pick))
     return out
 
+def _still_value(fs, pb, bsp, mv, y, exam, has, hc, line) -> list[str]:
+    """Is the price STILL bigger than ours near the off? Decide on the 10-min Betfair price (a bot can see it),
+    pay at that price and at BSP. Also every exam runner, not just the night-before list."""
+    p10 = np.where(has, bsp / (1 + np.nan_to_num(mv)), 0.0)
+
+    def roi(pick, px):
+        return f"{np.where(y[pick] > 0, (px[pick] - 1) * 0.98, -1.0).mean():+.1%}" if pick.sum() else "-"
+
+    def row(lab, pick):
+        if pick.sum() < 20:
+            return f"    {lab:34} n{int(pick.sum())} (too few)"
+        return (f"    {lab:34} " + line(pick, exam).split(" · ROI")[0] + f" · ROI at 10-min {roi(pick, p10)}"
+                f" · at BSP {roi(pick, bsp)}")
+    r10 = pb * p10  # >1 = the 10-min Betfair price is bigger than our price
+    rb = pb * bsp
+    listed = exam & has & (pb * fs >= 1.10) & (fs <= 50)
+    live = listed & hc & (fs >= 5) & (fs <= 20)
+    bands = ((0, 0.9, "10-min price 10%+ BELOW ours"), (0.9, 1.0, "0-10% below ours"),
+             (1.0, 1.1, "0-10% above ours"), (1.1, 1.25, "10-25% above ours"), (1.25, 99, "25%+ above ours"))
+    out = ["", "  IS IT STILL VALUE AT THE OFF? Value picks split by the Betfair 10-min price vs OUR price "
+           "(a bot can see this; BSP split shown below for comparison):"]
+    for lab, base in (("all value picks", listed), ("THE LIVE RULE", live)):
+        out.append(f"  {lab}:")
+        for lo, hi, blab in bands:
+            out.append(row(blab, base & (r10 >= lo) & (r10 < hi)))
+        out.append(row("STILL 10%+ above ours at 10 min", base & (r10 >= 1.10)))
+        out.append(row("  ...and not backed 10%+ after", base & (r10 >= 1.10) & (mv > -0.10 / 1.10)))
+        out.append(row("BSP 10%+ above ours (hindsight)", base & (rb >= 1.10)))
+    out.append("  NO night-before list - ANY exam runner, 4/1-19/1, 10-min Betfair price 10%+ above ours:")
+    anyr = exam & has & (p10 >= 5) & (p10 <= 20)
+    out.append(row("handicaps", anyr & hc & (r10 >= 1.10)))
+    out.append(row("all races", anyr & (r10 >= 1.10)))
+    return out
+
+
 def _late_rule(db, d, ii, y, exam, value, live, line) -> list[str]:
     """The paper bot's exact rule with REAL late prices (bflate: 10 min and 1 min before the actual off):
     skip if the 1-min price is 10%+ shorter than the 10-min price, else back - at the 1-min price or at BSP."""
@@ -509,6 +544,7 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
             pick = base & m
             if pick.sum() >= 15:
                 out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
+    out += _still_value(fs, pb, bsp, mv, y, exam, has, hc, line)
     out += _late_rule(db, d, ii, y, exam, value, live, line)
     out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
     for s_ in ("F", "P", "M", "H"):
