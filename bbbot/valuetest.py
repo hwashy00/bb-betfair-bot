@@ -59,10 +59,11 @@ class RunData(Data):
 
 
 LOW_GRADE = ("Class 4", "Class 5-7")  # GB lower grades (handicaps and non-handicaps)
+HIGH_GRADE = ("Class 1-2", "Class 3")  # GB top end: Graded / Listed / better handicaps
 
 
-def collect(hist, codes: str = "HCB", low: bool = False) -> RunData:
-    """low=True: only GB Class 4-7 races, so the model learns lower-grade racing on its own."""
+def collect(hist, codes: str = "HCB", low: bool = False, high: bool = False) -> RunData:
+    """low / high: only GB Class 4-7 / Class 1-3 races, so the model learns that level of racing on its own."""
     from .factors import target_rows
 
     d = RunData()
@@ -70,6 +71,8 @@ def collect(hist, codes: str = "HCB", low: bool = False) -> RunData:
                                                      bsp_from="2024-01-01", codes=codes):
         ctx = _ctx(r, price, c)
         if low and not str(ctx["race: class"]).startswith(LOW_GRADE):
+            continue
+        if high and not str(ctx["race: class"]).startswith(HIGH_GRADE):
             continue
         f = dict(f)
         f.update(ctx)
@@ -213,9 +216,14 @@ def bookie_prices(hist, when: str = "first") -> dict:
     return out
 
 
-def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low: bool = False) -> str:
+def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low: bool = False,
+        high: bool = False) -> str:
     t0 = time.time()
-    d = collect(hist, codes, low=True) if low else collect(hist) if codes == "HCB" else collect(hist, codes)
+    if low or high:
+        d = collect(hist, codes, low=low, high=high)
+        min_count = min(min_count, 100)  # fewer races at one level: let rarer factors in
+    else:
+        d = collect(hist) if codes == "HCB" else collect(hist, codes)
     flat, offs, _per, price, won, race = d.arrays()
     day = np.frombuffer(d.day, dtype=np.uint32)
     sp = np.frombuffer(d.sp, dtype=np.float64)
@@ -273,7 +281,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
     exam = ~blend
     Xm = _logit(1 / fs)[:, None]
     Xb = np.column_stack([_logit(1 / fs), _logit(p_form[ii])])
-    out = [f"{'FLAT / AW · ' if codes == 'F' else ''}{'LOWER-GRADE MODEL (GB Class 4-7 only) · ' if low else ''}OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
+    out = [f"{'FLAT / AW · ' if codes == 'F' else ''}{'LOWER-GRADE MODEL (GB Class 4-7 only) · ' if low else ''}{'TOP-GRADE MODEL (GB Class 1-3 only) · ' if high else ''}OUR ODDS vs THE BOOKIES at {WHEN[when].upper()} PRICES · form model on {len(tr_idx):,} runs (2016 - {FIT_END[:7]}), {T} factors, no prices",
            f"Blend fitted on {int(blend.sum()):,} priced runs (Mar-Dec 2025) · exam on {int(exam.sum()):,} runs from "
            f"{BLEND_END[:7]} the models never saw ({int((exam & samp).sum()):,} in the random sample)", ""]
     if blend.sum() < 200 or exam.sum() < 200:

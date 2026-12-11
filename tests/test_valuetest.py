@@ -48,7 +48,7 @@ def test_run_end_to_end(monkeypatch):
             d.cband.append("Class 3 handicap" if r % 2 else "Class 4 handicap")
             if day >= "2025-03-01":
                 bk[(f"r{r}", f"h{r}-{h}")] = (1.15 / p[h], "sample")
-    monkeypatch.setattr(vt, "collect", lambda hist, codes="HCB", low=False: d)
+    monkeypatch.setattr(vt, "collect", lambda hist, codes="HCB", low=False, high=False: d)
     monkeypatch.setattr(vt, "bookie_prices", lambda hist, when="first": bk)
     txt = vt.run(None, min_count=50)
     assert "OUR ODDS vs THE BOOKIES" in txt and "MORE accurate" in txt
@@ -73,7 +73,7 @@ def test_fit_live_saves_model(monkeypatch, tmp_path):
             d.add_run({"good": int(good[h])}, 1 / p[h], h == win, day, f"r{r}", f"h{r}-{h}", 1 / p[h])
             if day >= "2025-03-01":
                 bk[(f"r{r}", f"h{r}-{h}")] = (1.15 / p[h], "sample")
-    monkeypatch.setattr(vt, "collect", lambda hist, codes="HCB", low=False: d)
+    monkeypatch.setattr(vt, "collect", lambda hist, codes="HCB", low=False, high=False: d)
     monkeypatch.setattr(vt, "bookie_prices", lambda hist, when="first": bk)
     msg = vt.fit_live(None, str(tmp_path / "m.json"), min_count=50)
     assert "Value model saved" in msg
@@ -162,7 +162,7 @@ def test_walk_forward_by_year(monkeypatch):
             d.key.append((day, "Kelso", name))
             d.cband.append("Class 4 handicap")
             db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?,?)", (day, "Kelso", name, 1 / p[h], 1.0, 1 / p[h]))
-    monkeypatch.setattr(vt, "collect", lambda hist, codes="HCB", low=False: d)
+    monkeypatch.setattr(vt, "collect", lambda hist, codes="HCB", low=False, high=False: d)
     txt = vt.walk(SimpleNamespace(db=db), min_count=50, first_test=2019, min_train_races=500)
     assert "YEAR BY YEAR" in txt and "2023 ·" in txt and "ALL YEARS" in txt and "Class 4 handicap" in txt
 
