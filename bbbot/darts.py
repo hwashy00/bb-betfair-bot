@@ -13,8 +13,12 @@ RULE: all darts data lives in its OWN file, darts.sqlite next to history.sqlite 
 history.sqlite - so darts downloads can run any time without locking the racing jobs. Always open it via connect()."""
 from __future__ import annotations
 
+import bz2
 import html
+import json
+import os
 import re
+import tempfile
 import sqlite3
 import time
 from collections import Counter
@@ -174,4 +178,147 @@ def summarise(label: str, url: str, status: int, page: str) -> str:
     xhr = sorted(set(re.findall(r"""["'](/?(?:api|ajax|json)[^"'\s]{0,80})["']""", page, re.I)))[:6]
     if xhr:
         out.append("  api-looking urls in page: " + ", ".join(xhr))
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- step 0b: sample the files / result pages
+
+DARTS_EVENT_TYPE = "3503"  # Betfair's eventTypeId for darts
+SAMPLE_DAYS = (date(2026, 11, 4), date(2026, 11, 15), date(2019, 6, 8))
+
+
+def market_head(lines) -> dict | None:
+    """First marketDefinition in a stream file + the market id (only what the sample needs)."""
+    for line in lines:
+        msg = json.loads(line)
+        for mc in msg.get("mc") or []:
+            d = mc.get("marketDefinition")
+            if d:
+                return {"market_id": mc.get("id"), **{k: d.get(k) for k in (
+                    "eventTypeId", "eventId", "eventName", "marketType", "countryCode", "marketTime", "name")},
+                        "runners": [r.get("name") for r in d.get("runners") or []]}
+    return None
+
+
+def sample_files(bf, days=SAMPLE_DAYS, cap: int = 150) -> str:
+    """Darts sits inside Betfair's 'Other Sports' files with everything else. For a few days: list the
+    MATCH_ODDS files, download up to `cap` per day and count what sport each is (eventTypeId), so we know how
+    much has to be downloaded to get the darts, and whether the file path carries the event id."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    out = ["BETFAIR 'Other Sports' MATCH_ODDS - which files are darts (eventTypeId 3503)"]
+    tmp = tempfile.mkdtemp(prefix="dartsprobe")
+
+    def fetch(path):
+        local = bf.client.historic.download_file(path, store_directory=tmp)
+        try:
+            with bz2.open(local, "rt") as fh:
+                return path, market_head(fh)
+        finally:
+            os.remove(local)
+
+    for d in days:
+        t = time.time()
+        try:
+            files = bf.client.historic.get_file_list(
+                "Other Sports", "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month),
+                str(d.year), market_types_collection=["MATCH_ODDS"], file_type_collection=["M"])
+        except Exception as e:  # noqa: BLE001
+            out.append(f"{d}: file list ERROR {str(e)[:160]}")
+            continue
+        heads, errs = [], 0
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for fut in [pool.submit(fetch, p) for p in files[:cap]]:
+                try:
+                    heads.append(fut.result())
+                except Exception:  # noqa: BLE001
+                    errs += 1
+        out.append(summarise_sample(d, files, heads, errs, time.time() - t))
+        time.sleep(2)
+    return "\n".join(out)
+
+
+def summarise_sample(d, files, heads, errs, secs) -> str:
+    types = Counter(str((h or {}).get("eventTypeId")) for _, h in heads)
+    darts = [(p, h) for p, h in heads if h and str(h.get("eventTypeId")) == DARTS_EVENT_TYPE]
+    lines = [f"{d}: {len(files)} files listed, {len(heads)} read ({errs} errors) in {secs:.0f}s · by eventTypeId: "
+             + ", ".join(f"{k}:{v}" for k, v in types.most_common(8)),
+             f"  darts: {len(darts)} of {len(heads)} read"]
+    if files:
+        lines.append(f"  example path: {files[0]}")
+    for p, h in darts[:6]:
+        lines.append(f"  {h['marketTime'][:16]} {h['eventName']} [{h['countryCode']}] event {h['eventId']}"
+                     f" · in path: {str(h['eventId']) in p}")
+    return "\n".join(lines)
+
+
+def page_probe(get=None) -> str:
+    """One finished Darts Orakel event result page + one Mastercaller tournament page and its matchcenter.
+    Also looks INSIDE scripts for embedded JSON (Mastercaller builds its pages from it)."""
+    if get is None:
+        import requests
+
+        def get(url):
+            return requests.get(url, headers=UA, timeout=30)
+    out = ["RESULT PAGES"]
+    try:
+        ev = get("https://dartsorakel.com/events").text
+        links = re.findall(r'href="(https://dartsorakel\.com/events/result/[^"]+)"', ev)
+        # a past PDC-ish event: prefer Players Championship / European Tour names
+        pick = next((u for u in links if re.search(r"players-championship|european|open|trophy|grand-prix", u)),
+                    links[-1] if links else None)
+        if pick:
+            time.sleep(2)
+            r = get(pick)
+            out.append(summarise("Orakel event result", pick, r.status_code, r.text))
+            out.append(scripts_info(r.text))
+            m = re.search(r'href="(https://dartsorakel\.com/match/[^"]+)"', r.text)
+            if m:
+                time.sleep(2)
+                r2 = get(m.group(1))
+                out.append(summarise("Orakel match page", m.group(1), r2.status_code, r2.text))
+    except Exception as e:  # noqa: BLE001
+        out.append(f"Orakel: ERROR {str(e)[:160]}")
+    try:
+        time.sleep(2)
+        home = get("https://mastercaller.com/").text
+        tl = re.findall(r'href="((?:https://mastercaller\.com)?/tournaments/[^"]+)"', home)
+        for label, url in (("Mastercaller tournament", tl[0] if tl else None),
+                           ("Mastercaller matchcenter", "/matchcenter")):
+            if not url:
+                continue
+            url = url if url.startswith("http") else "https://mastercaller.com" + url
+            time.sleep(2)
+            r = get(url)
+            out.append(summarise(label, url, r.status_code, r.text))
+            out.append(scripts_info(r.text))
+    except Exception as e:  # noqa: BLE001
+        out.append(f"Mastercaller: ERROR {str(e)[:160]}")
+    return "\n\n".join(out)
+
+
+def scripts_info(page: str) -> str:
+    """What data hides in the page's scripts: JSON blobs (Next/Nuxt/ld+json), stat words, API-ish urls."""
+    page = page or ""
+    blobs = []
+    for attrs, body in re.findall(r"<script([^>]*)>(.*?)</script>", page, re.S | re.I):
+        sid = re.search(r'id="([^"]+)"', attrs)
+        typ = re.search(r'type="(application/(?:ld\+)?json)"', attrs, re.I)
+        if typ or (sid and body.lstrip().startswith(("{", "["))):
+            blobs.append((sid.group(1) if sid else "", typ.group(1) if typ else "", body))
+    scripts = " ".join(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S | re.I))
+    low = scripts.lower()
+    kw = {k: low.count(k) for k in ("average", "avg", "180", "checkout", "legs", "\"score\"")}
+    out = ["  scripts: " + f"{len(scripts) // 1024} KB · json blobs: "
+           + (", ".join(f"{i or t} ({len(b) // 1024} KB)" for i, t, b in blobs[:5]) or "none")
+           + " · words in scripts: " + ", ".join(f"{k}:{v}" for k, v in kw.items() if v)]
+    for k in ("average", "checkout", "avg"):
+        i = low.find(k)
+        if i >= 0:
+            out.append(f"  near '{k}': " + re.sub(r"\s+", " ", scripts[max(0, i - 80):i + 120]))
+            break
+    apis = sorted(set(re.findall(r"""["'`](https?://[^"'`\s]*(?:api|graphql|json)[^"'`\s]{0,80})["'`]""", page,
+                                 re.I)))[:6]
+    if apis:
+        out.append("  api urls: " + ", ".join(apis))
     return "\n".join(out)

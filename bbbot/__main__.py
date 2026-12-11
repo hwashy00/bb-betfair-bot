@@ -1766,9 +1766,16 @@ def cmd_tennismodel(cfg: Config) -> None:
 
 def cmd_dartsprobe(cfg: Config) -> None:
     """Darts step 0 (read-only, light): what Betfair historic BASIC holds for darts, and what the results/stats
-    websites return from this server. --web = websites only (no Betfair login), --bf = Betfair only."""
+    websites return from this server. --web = websites only (no Betfair login), --bf = Betfair only.
+    --files = sample 3 days of 'Other Sports' MATCH_ODDS files: how many are darts. --pages = result-page probe."""
     from . import darts
 
+    if "--files" in sys.argv:  # which 'Other Sports' MATCH_ODDS files are darts (downloads ~450 small files)
+        print(darts.sample_files(_bf(cfg)))
+        return
+    if "--pages" in sys.argv:  # one Orakel result page + Mastercaller tournament/matchcenter, scripts included
+        print(darts.page_probe())
+        return
     parts = []
     if "--web" not in sys.argv:
         try:
@@ -1813,6 +1820,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
     ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
     ap.add_argument("--markets", action="store_true", help="bfcricketdl / bftennisdl: list market types and stop")
+    ap.add_argument("--files", action="store_true", help="dartsprobe: sample Other Sports files for darts")
+    ap.add_argument("--pages", action="store_true", help="dartsprobe: result-page probe (Orakel, Mastercaller)")
+    ap.add_argument("--web", action="store_true", help="dartsprobe: websites only")
+    ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--comm", default=None, help="formscan: Betfair commission, e.g. 0.02")
     ap.add_argument("--odds", action="store_true", help="statsprobe: check historical corner / card odds instead")
     ap.add_argument("--top5", action="store_true", help="gapmodel: only the 5 leagues with Understat xG")

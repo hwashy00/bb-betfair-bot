@@ -1,4 +1,5 @@
 from datetime import date
+import pytest
 
 from bbbot import darts
 
@@ -78,7 +79,7 @@ def test_web_probe_handles_errors(monkeypatch):
 
 
 def test_own_database(tmp_path):
-    import pytest
+
 
     class Cfg:
         db_path = str(tmp_path / "history.sqlite")
@@ -101,6 +102,41 @@ def test_db_is_its_own_file(tmp_path):
     db.execute("CREATE TABLE t (x)")
     db.close()
     assert (tmp_path / "darts.sqlite").exists() and not (tmp_path / "history.sqlite").exists()
-    import pytest
+
     with pytest.raises(ValueError):
         darts.connect(str(tmp_path / "history.sqlite"))
+
+
+def test_market_head_and_sample_summary():
+    import json as _j
+    defn = {"eventTypeId": 3503, "eventId": "3456", "eventName": "Littler v Price", "marketType": "MATCH_ODDS",
+            "countryCode": "GB", "marketTime": "2026-11-04T12:00:00.000Z", "name": "Match Odds",
+            "runners": [{"name": "Luke Littler"}, {"name": "Gerwyn Price"}]}
+    lines = [_j.dumps({"pt": 1, "mc": [{"id": "1.9", "rc": [{"id": 1, "ltp": 1.5}]}]}),
+             _j.dumps({"pt": 2, "mc": [{"id": "1.9", "marketDefinition": defn}]})]
+    h = darts.market_head(lines)
+    assert h["market_id"] == "1.9" and h["eventTypeId"] == 3503 and h["runners"] == ["Luke Littler", "Gerwyn Price"]
+    other = dict(h, eventTypeId=7522)
+    s = darts.summarise_sample(date(2026, 11, 4), ["/BASIC/2026/Nov/4/3456/1.9.bz2", "x"],
+                               [("/BASIC/2026/Nov/4/3456/1.9.bz2", h), ("x", other), ("y", None)], 1, 3.2)
+    assert "2 files listed, 3 read (1 errors)" in s and "darts: 1 of 3 read" in s
+    assert "Littler v Price [GB] event 3456 · in path: True" in s
+
+
+def test_scripts_info_finds_embedded_json():
+    page = ('<script id="__NEXT_DATA__" type="application/json">{"match":{"avg":101.2,"checkout":45}}</script>'
+            '<script>fetch("https://api.example.com/v1/matches?x=1")</script>')
+    s = darts.scripts_info(page)
+    assert "__NEXT_DATA__" in s and "avg:1" in s and "checkout:1" in s
+    assert "https://api.example.com/v1/matches?x=1" in s
+
+
+@pytest.mark.parametrize("flag", ["--files", "--pages", "--web", "--bf"])
+def test_dartsprobe_flags_accepted(flag):
+    from unittest import mock
+
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsprobe", lambda c: called.append(c)):
+        m.main(["dartsprobe", flag])
+    assert called
