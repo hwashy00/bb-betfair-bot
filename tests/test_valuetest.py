@@ -240,12 +240,22 @@ def test_flat_value_list(tmp_path, monkeypatch):
               "off_time": "7:00", "race_id": "f4", "runners": [{}] * 9}]
     picks = valuesflat.todays(h, None, {"fitted": "x"}, "2026-12-12", cards)
     assert [(p["race"], p["horse"]) for p in picks] == [("Wolverhampton 18:30", "Sand Dancer")]
-    assert picks[0]["how"] == "EW" and picks[0]["cls"] == 6
+    assert picks[0]["how"] == "EW" and picks[0]["cls"] == "C6"
     values.log(h, picks, "2026-12-12", valuesflat.TABLE)
     assert h.db.execute("SELECT COUNT(*) FROM valuepicks_flat").fetchone()[0] == 1
     values._ensure(h.db)
     assert h.db.execute("SELECT COUNT(*) FROM valuepicks").fetchone()[0] == 0  # jumps tally untouched
     t = valuesflat.text(picks, "tomorrow", {"fitted": "x"})
-    assert "FLAT value list" in t and "Class 6" in t and "Sand Dancer" in t
+    assert "FLAT value list" in t and "C6" in t and "Sand Dancer" in t
     assert "FLAT SLIP" in values.slip(picks, None, "🧾 FLAT SLIP")
     assert "FLAT value list" in values.report(h, valuesflat.TABLE, valuesflat.TITLE)
+
+
+def test_slip_shows_edge_class_and_markers():
+    from bbbot.values import markers, slip
+    r = {"contrib": [(0.2, "plateau (OR, last 4 + today) = falling (lowest of last 5)"), (0.1, "won LTO = yes")]}
+    assert markers(r, 0.35) == ["edge 30%+", "lowest mark"] and markers({"contrib": []}, 0.12) == []
+    vp = [{"race": "Bangor 13:00", "horse": "Mac", "price": 15.0, "bookie": "Hill", "ours": 0.09, "how": "EW",
+           "edge": 0.35, "cls": "C4", "marks": ["edge 30%+", "lowest mark"]}]
+    out = slip(vp)
+    assert "Mac 15.00 (min 12.22) EW · +35% · C4 ⭐ edge 30%+, lowest mark" in out

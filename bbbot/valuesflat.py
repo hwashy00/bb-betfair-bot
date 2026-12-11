@@ -11,7 +11,7 @@ import re
 from datetime import date
 
 from .factors import code
-from .values import GAP, HI, LO, _frac, price_race, t24
+from .values import GAP, HI, LO, _frac, markers, price_race, t24
 
 MODEL_FILE = "value_model_flat.json"
 TABLE = "valuepicks_flat"
@@ -40,7 +40,7 @@ def todays(hist, api, model: dict | None, day: str, cards: list | None = None) -
                 field = len(rc.get("runners") or [])
                 picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {t24(rc.get('off_time'))}",
                               "edge": r["ours"] * r["price"] - 1, "how": _flat_how(field), "watch": False,
-                              "cls": class_num(rc)})
+                              "cls": f"C{class_num(rc)}", "marks": markers(r, r["ours"] * r["price"] - 1)})
     picks.sort(key=lambda p: p["race"])
     return picks
 
@@ -64,7 +64,7 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
     lines = [head] if picks else [head, "  none"]
     for p in picks:
         lines.append(f"• {p['race']} · {p['horse']} · ours {_frac(1 / p['ours'])} vs {p['price']:.2f} {p['bookie']}"
-                     f" (+{p['edge']:.0%}) · Class {p.get('cls')} → {p['how']}")
+                     f" (+{p['edge']:.0%}) · {p.get('cls')} → {p['how']}")
         for mark, tok, x in p.get("why") or []:
             lines.append(f"    {mark} {tok} (×{x:.2f})")
     return "\n".join(lines)

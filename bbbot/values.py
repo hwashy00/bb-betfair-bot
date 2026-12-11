@@ -89,11 +89,34 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
                 name = str(rc.get("race_name") or "").lower()
                 hcap = "handicap" in name or "h'cap" in name
                 picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {t24(rc.get('off_time'))}",
+                              "cls": _cls_short(rc), "marks": markers(r, r["ours"] * r["price"] - 1),
                               "edge": r["ours"] * r["price"] - 1, "how": bet_type(len(rc.get("runners") or []), hcap),
                               # non-handicaps: model lost money there in the 2026 exam (Class 4 -30%) -> watch only
                               "watch": not hcap})
     picks.sort(key=lambda p: p["race"])
     return picks
+
+
+def _cls_short(rc: dict) -> str:
+    import re
+    if str(rc.get("region", "")).upper() == "IRE":
+        return "IRE"
+    m = re.search(r"(\d)", str(rc.get("race_class") or ""))
+    return f"C{m.group(1)}" if m else ""
+
+
+# From the 2026 exam ("who gets backed"): picks with these were backed hard by the off far more often than the
+# 39% average, checked on the half of the year they weren't found on - so being on early pays most here.
+MARKERS = (("lowest mark", lambda tok: tok.startswith("plateau") and "falling" in tok),
+           ("dropped 5lb+", lambda tok: "mark dropped since poor runs = dropped" in tok),
+           ("won this race last year", lambda tok: tok == "won this race last year = yes"))
+
+
+def markers(r: dict, edge: float) -> list[str]:
+    toks = [tok for _c, tok in r.get("contrib") or []]
+    out = ["edge 30%+"] if edge >= 0.30 else []
+    out += [lab for lab, f in MARKERS if any(f(t) for t in toks)]
+    return out
 
 
 def t24(off) -> str:
@@ -323,7 +346,8 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
             continue
         how = "WIN" if p.get("how", "").startswith("WIN") else "EW"
         rows[(p["race"], p["horse"])] = {"bookie": p["bookie"] or "?", "price": p["price"], "key": p["horse"],
-                                        "min": 1.10 / p["ours"], "how": how, "tag": "💷"}
+                                        "min": 1.10 / p["ours"], "how": how, "tag": "💷",
+                                        "edge": p.get("edge"), "cls": p.get("cls"), "marks": p.get("marks") or []}
     bsp = []
     for p in core_picks or []:
         if p.get("band") == "Ireland":
@@ -341,7 +365,8 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
     if not rows and not bsp:
         return f"{title}: nothing tonight"
     out = [f"{title} · all tonight's bets by bookie ({len(rows)}) · 💷 value list · 🎯 core pick · "
-           "min = still 10%+ over our price (skip below it)"]
+           "min = still 10%+ over our price (skip below it) · +% = edge · C4/IRE = class · ⭐ = most likely to be "
+           "backed by the off (edge 30%+, lowest mark, dropped 5lb+, won this race last year) - be on early"]
     by_bk: dict = {}
     for (race, horse), r in rows.items():
         by_bk.setdefault(r["bookie"], []).append((race, horse, r))
@@ -349,7 +374,9 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
         out.append(f"{bk} ({len(items)})")
         for race, horse, r in sorted(items, key=lambda x: x[0]):
             mn = f" (min {r['min']:.2f})" if r["min"] else ""
-            out.append(f"  {r['tag']} {race} {horse} {r['price']:.2f}{mn} {r['how']}")
+            extra = (f" · +{r['edge']:.0%}" if r.get("edge") is not None else "") + (f" · {r['cls']}" if r.get("cls") else "")
+            star = (" ⭐ " + ", ".join(r["marks"])) if r.get("marks") else ""
+            out.append(f"  {r['tag']} {race} {horse} {r['price']:.2f}{mn} {r['how']}{extra}{star}")
     if bsp:
         out.append(f"Betfair BSP – Irish core picks ({len(bsp)})")
         out += bsp
