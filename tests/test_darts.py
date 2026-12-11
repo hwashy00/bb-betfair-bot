@@ -89,3 +89,18 @@ def test_own_database(tmp_path):
     assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     with pytest.raises(ValueError):
         darts.connect(Cfg.db_path)
+
+
+def test_db_is_its_own_file(tmp_path):
+    class Cfg:
+        db_path = str(tmp_path / "history.sqlite")
+
+    path = darts.db_file(Cfg)
+    assert path == str(tmp_path / "darts.sqlite")
+    db = darts.connect(path)
+    db.execute("CREATE TABLE t (x)")
+    db.close()
+    assert (tmp_path / "darts.sqlite").exists() and not (tmp_path / "history.sqlite").exists()
+    import pytest
+    with pytest.raises(ValueError):
+        darts.connect(str(tmp_path / "history.sqlite"))

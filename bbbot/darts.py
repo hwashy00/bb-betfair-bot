@@ -40,6 +40,28 @@ def connect(path: str) -> sqlite3.Connection:
     return db
 
 
+DB_NAME = "darts.sqlite"
+
+
+def db_file(cfg) -> str:
+    """/opt/bbbot/darts.sqlite (the folder history.sqlite is in) - darts never writes to history.sqlite."""
+    from pathlib import Path
+
+    return str(Path(cfg.db_path).resolve().parent / DB_NAME)
+
+
+def connect(path: str) -> sqlite3.Connection:
+    """Open the darts database. Refuses any file not called darts.sqlite (or a test/copy of it)."""
+    from pathlib import Path
+
+    name = Path(path).name
+    if path != ":memory:" and not name.startswith("darts"):
+        raise ValueError(f"darts data must go in {DB_NAME}, not {name}")
+    db = sqlite3.connect(path, timeout=300)
+    db.execute("PRAGMA journal_mode=WAL")
+    return db
+
+
 SPORT_NAMES = ("Darts", "Other Sports")
 UA = {"User-Agent": "Mozilla/5.0 (bbbot-darts research; low volume)"}
 WEB_PAGES = (
