@@ -416,6 +416,49 @@ def _lay_section(fs, bsp, y, exam, samp, pb, line, cb, pf) -> list[str]:
                     out.append(f"    {clab:26} " + lay(pick))
     return out
 
+def _late_rule(db, d, ii, y, exam, value, live, line) -> list[str]:
+    """The paper bot's exact rule with REAL late prices (bflate: 10 min and 1 min before the actual off):
+    skip if the 1-min price is 10%+ shorter than the 10-min price, else back - at the 1-min price or at BSP."""
+    from .factors import _bfnorm, _clean_course
+    from .steamers import _num
+    try:
+        late = {}
+        for day, venue, name, p10, a10, p1, a1, bsp in db.execute(
+                "SELECT day, venue, name, p10, a10, p1, a1, bsp FROM bflate WHERE day >= ?", (BLEND_END,)):
+            p10, p1, bsp = _num(p10), _num(p1), _num(bsp)
+            if (p10 and p1 and bsp and p10 > 1 and p1 > 1 and bsp > 1 and _num(a10) is not None and a10 <= 5
+                    and _num(a1) is not None and a1 <= 2):
+                late[(day, _bfnorm(venue), _bfnorm(name))] = (p10, p1, bsp)
+    except Exception as e:  # noqa: BLE001
+        return [f"  (1-minute test skipped: {e})"]
+    n = len(ii)
+    p10 = np.zeros(n)
+    p1 = np.zeros(n)
+    bs = np.zeros(n)
+    for j, i in enumerate(ii):
+        day, course, horse = d.key[i]
+        hit = late.get((day, _bfnorm(_clean_course(course)), _bfnorm(horse)))
+        if hit:
+            p10[j], p1[j], bs[j] = hit
+    has = p1 > 1
+
+    def roi(pick, px):
+        if pick.sum() == 0:
+            return "-"
+        return f"{np.where(y[pick] > 0, (px[pick] - 1) * 0.98, -1.0).mean():+.1%}"
+    skip = has & (p1 * 1.10 <= p10)
+    bet = has & ~skip
+    out = ["", f"  THE PAPER BOT'S RULE WITH REAL 1-MIN PRICES ({int((has & exam).sum()):,} exam runs with late prices)."
+           " Skip if 10%+ shorter at 1 min than at 10 min:"]
+    for lab, base in (("all value picks", value), ("THE LIVE RULE", live)):
+        for g, m in (("BET (not backed)", bet), ("SKIP (backed 10%+)", skip), ("everything", has)):
+            pick = base & m
+            if pick.sum() >= 15:
+                out.append(f"    {lab:16} {g:19} " + line(pick, exam).split(" · ROI")[0]
+                           + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
+    return out
+
+
 def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
     """Value picks split by what the Betfair market did from 10 min before the off to BSP, and by running style.
     The move is only known at the off, so the 'bet at BSP' column is the one a late bot could actually get
@@ -466,6 +509,7 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
             pick = base & m
             if pick.sum() >= 15:
                 out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
+    out += _late_rule(db, d, ii, y, exam, value, live, line)
     out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
     for s_ in ("F", "P", "M", "H"):
         for g, m in (("all", np.ones(n, bool)), ("backed 10%+", mv <= -0.10 / 1.10), ("not backed", mv > -0.10 / 1.10)):
