@@ -1,0 +1,72 @@
+import random
+import sqlite3
+from unittest import mock
+
+from bbbot import dartsbf, dartself as e
+
+
+def _db(n=3000, seed=1):
+    """Synthetic league: 30 players with true strengths; market prices = true prob, slightly noisy."""
+    rnd = random.Random(seed)
+    skill = {f"Player {chr(65 + i // 26)}{chr(65 + i % 26)}": rnd.gauss(0, 200) for i in range(30)}
+    names = list(skill)
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    for i in range(n):
+        a, b = rnd.sample(names, 2)
+        p = 1 / (1 + 10 ** (-(skill[a] - skill[b]) / 400))
+        wa = int(rnd.random() < p)
+        noisy = min(max(p + rnd.gauss(0, 0.05), 0.05), 0.95)
+        year = 2019 + i * 7 // n
+        day = f"{year}-{1 + i % 12:02d}-{1 + i % 28:02d}"
+        mid = f"1.{i}"
+        db.execute("INSERT INTO dbf VALUES (" + ",".join("?" * 10) + ")",
+                   (mid, str(i), "MATCH_ODDS", day, f"{day}T12:{i % 60:02d}", f"{day}T12:{i % 60:02d}",
+                    f"{a} v {b}", "Match Odds", "GB", 0))
+        db.executemany("INSERT INTO dbf_run VALUES (" + ",".join("?" * 11) + ")",
+                       [(mid, 1, a, 0, wa, round(1 / noisy, 2), "", None, round(1 / p, 2), "", 9),
+                        (mid, 2, b, 0, 1 - wa, round(1 / (1 - noisy), 2), "", None, round(1 / (1 - p), 2), "", 9)])
+    return db
+
+
+def test_matches_filters_and_orders():
+    db = _db(50)
+    db.execute("UPDATE dbf_run SET won=-1 WHERE market_id='1.3' AND sel=2")
+    db.execute("UPDATE dbf SET event='x - test' WHERE market_id='1.4'")
+    ms = e.matches(db)
+    assert len(ms) == 48 and all(sum(m["won"]) == 1 for m in ms)
+    assert [m["day"] for m in ms] == sorted(m["day"] for m in ms)
+
+
+def test_market_prob_and_elo_direction():
+    assert abs(e.market_prob([2.0, 2.0]) - 0.5) < 1e-9 and e.market_prob([None, 2.0]) is None
+    ms = [{"day": "2019-01-01", "p": ["a", "b"], "won": [1, 0], "open": [2, 2], "pre": [2, 2], "id": str(i)}
+          for i in range(10)]
+    out = e.elo_pass(ms, 32)
+    assert out[0]["elo"] == 0.5 and out[-1]["elo"] > 0.7 and out[-1]["n"] == (9, 9)
+
+
+def test_report_runs_and_elo_learns():
+    db = _db()
+    out = e.run(db)
+    assert "fitted on train: K=" in out and "LOG LOSS" in out and "BETS: elo vs Betfair OPENING" in out
+    assert "vs same price" in out and "ALL" in out
+    ll = {line.split()[0] + line.split()[1]: float(line.split()[-3]) for line in out.splitlines()
+          if line.startswith("  ") and "(n " in line}
+    assert ll["Eloalone"] < 0.69  # better than a coin flip on a learnable league
+
+
+def test_not_enough_data():
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    assert "No darts matches yet" in e.run(db)
+    assert "Need matches both before and after" in e.report(
+        [{"day": "2026-11-01", "p": ["a", "b"], "won": [1, 0], "open": [2, 2], "pre": [2, 2], "id": "1"}])
+
+
+def test_cli():
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartself", lambda c: called.append(c)):
+        m.main(["dartself"])
+    assert called
