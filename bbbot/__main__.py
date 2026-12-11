@@ -913,6 +913,21 @@ def cmd_nightly(cfg: Config) -> None:
         except Exception as e:  # noqa: BLE001
             log.exception("values")
             note.send(f"⚠️ value list failed: {e}")
+        try:  # FLAT value list - its own model, table and tally, sent as its own message
+            from . import valuesflat
+            fmsg = valuesflat.message(h, api, base, day, when)
+            print(fmsg)
+            chunk = ""
+            for line in fmsg.split("\n"):
+                if len(chunk) + len(line) > 3800:
+                    note.send(chunk)
+                    chunk = ""
+                chunk += line + "\n"
+            if chunk.strip():
+                note.send(chunk)
+        except Exception as e:  # noqa: BLE001
+            log.exception("values flat")
+            note.send(f"⚠️ FLAT value list failed: {e}")
     except Exception as e:  # noqa: BLE001
         log.exception("nightly")
         note.send(f"⚠️ nightly racing job failed: {e}")
@@ -933,6 +948,14 @@ def cmd_picks(cfg: Config) -> None:
     tomorrow = "--tomorrow" in sys.argv
     day = (_d.today() + _td(days=1)).isoformat() if tomorrow else _d.today().isoformat()
     when = f"tomorrow ({day})" if tomorrow else "today"
+    if "--flat" in sys.argv:  # FLAT list only: print + Telegram, logged to its own table
+        from . import valuesflat
+        from .notify import Notifier
+        fmsg = valuesflat.message(h, api, base, day, when)
+        print(fmsg)
+        if "--send" in sys.argv:
+            Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(fmsg[:3900])
+        return
     picks = corepicks.todays(h, api, day)
     corepicks.log(h, picks, day)
     print(corepicks.text(picks, when))
@@ -1185,7 +1208,11 @@ def cmd_results(cfg: Config) -> None:
         print(f"(fetched {n} results for {day})")
     except Exception as e:  # noqa: BLE001
         print(f"(couldn't refresh results: {e})")
-    print(values.results(h, day))
+    if "--flat" in sys.argv:
+        from .valuesflat import TABLE
+        print(values.results(h, day, TABLE))
+    else:
+        print(values.results(h, day))
 
 
 def cmd_bspbot(cfg: Config) -> None:
@@ -1208,7 +1235,11 @@ def cmd_valuefit(cfg: Config) -> None:
     from .notify import Notifier
 
     base = Path(cfg.db_path).resolve().parent
-    msg = valuetest.fit_live(History(str(base / "history.sqlite")), str(base / valuetest.MODEL_FILE))
+    if "--flat" in sys.argv:
+        from .valuesflat import MODEL_FILE as FLAT_FILE
+        msg = valuetest.fit_live(History(str(base / "history.sqlite")), str(base / FLAT_FILE), codes="F")
+    else:
+        msg = valuetest.fit_live(History(str(base / "history.sqlite")), str(base / valuetest.MODEL_FILE))
     print(msg)
     Notifier(cfg.telegram_token, cfg.telegram_chat_id).send("💷 " + msg)
 
@@ -1781,6 +1812,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pace", action="store_true", help="steamers: pace of the race x running style")
     ap.add_argument("--holdup", action="store_true", help="steamers: held-up horses backed 10 min -> BSP, by track and pace")
     ap.add_argument("--shuffles", default=None, help="mine: number of luck-check runs")
+    ap.add_argument("--send", action="store_true", help="picks --flat: also send to Telegram")
     ap.add_argument("--formlines", action="store_true", help="steamers: collateral form in Class 1-3/graded races")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")

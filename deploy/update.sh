@@ -7,7 +7,7 @@ cd "$SRC" && git pull --ff-only
 command -v rsync >/dev/null || apt-get install -y -qq rsync >/dev/null
 rsync -a --delete \
   --exclude .git --exclude .env --exclude certs --exclude .venv --exclude dumps \
-  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.log' --exclude tissue.json --exclude last_daily_racing.txt --exclude 'miner_*' --exclude value_model.json --exclude PAUSED --exclude STOP --exclude 'cricsheet_all.zip*' \
+  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.log' --exclude tissue.json --exclude last_daily_racing.txt --exclude 'miner_*' --exclude 'value_model*.json' --exclude PAUSED --exclude STOP --exclude 'cricsheet_all.zip*' \
   "$SRC"/ /opt/bbbot/
 /opt/bbbot/.venv/bin/pip install -q -r /opt/bbbot/requirements.txt
 chown -R bbbot:bbbot /opt/bbbot
@@ -18,6 +18,7 @@ echo '5 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot morning >> /tm
 echo '0 3 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot mine >> /tmp/mine.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # Sunday 04:30 UTC: refit our own odds for the daily value list (after the miner)
 echo '30 4 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
+echo '15 5 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit --flat >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # 10:55 UK: paper BSP bot watches today's value list until the last race (flock: never two at once)
 echo '55 10 * * * bbbot cd /opt/bbbot && flock -n /tmp/bspbot.lock .venv/bin/python -m bbbot bspbot >> /tmp/bspbot.log 2>&1' >> /etc/cron.d/bbbot-nightly
 systemctl restart bbbot

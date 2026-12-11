@@ -19,9 +19,9 @@ GAP = 1.10
 LO, HI = 5.0, 20.0
 
 
-def load(base: Path) -> dict | None:
+def load(base: Path, name: str | None = None) -> dict | None:
     from .valuetest import MODEL_FILE
-    f = base / MODEL_FILE
+    f = base / (name or MODEL_FILE)
     if not f.exists():
         return None
     m = json.loads(f.read_text())
@@ -118,35 +118,35 @@ def bet_type(field: int, hcap: bool) -> str:
     return "WIN only (under 8 runners)"
 
 
-def _ensure(db) -> None:
-    db.execute("CREATE TABLE IF NOT EXISTS valuepicks (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
+def _ensure(db, table: str = "valuepicks") -> None:
+    db.execute(f"CREATE TABLE IF NOT EXISTS {table} (day TEXT, race_id TEXT, horse_id TEXT, horse TEXT, race TEXT,"
                " ours REAL, price REAL, bookie TEXT, watch INTEGER DEFAULT 0, PRIMARY KEY (day, horse_id))")
-    cols = [r[1] for r in db.execute("PRAGMA table_info(valuepicks)")]
+    cols = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
     if "watch" not in cols:
-        db.execute("ALTER TABLE valuepicks ADD COLUMN watch INTEGER DEFAULT 0")
+        db.execute(f"ALTER TABLE {table} ADD COLUMN watch INTEGER DEFAULT 0")
     db.commit()
 
 
-def log(hist, picks: list[dict], day: str) -> None:
+def log(hist, picks: list[dict], day: str, table: str = "valuepicks") -> None:
     """First sighting wins: the price logged is the earliest one we saw (re-runs don't overwrite it)."""
-    _ensure(hist.db)
+    _ensure(hist.db, table)
     for p in picks:
-        hist.db.execute("INSERT OR IGNORE INTO valuepicks VALUES (?,?,?,?,?,?,?,?,?)",
+        hist.db.execute(f"INSERT OR IGNORE INTO {table} VALUES (?,?,?,?,?,?,?,?,?)",
                         (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["ours"], p["price"], p["bookie"],
                          int(bool(p.get("watch")))))
     hist.db.commit()
 
 
-def relog(hist, picks: list[dict], day: str) -> None:
+def relog(hist, picks: list[dict], day: str, table: str = "valuepicks") -> None:
     """Replace any of today's rows that were logged at an exchange price with the bookie price now."""
     from .history import is_exchange
-    _ensure(hist.db)
+    _ensure(hist.db, table)
     for p in picks:
-        old = hist.db.execute("SELECT bookie FROM valuepicks WHERE day=? AND horse_id=?", (day, p["horse_id"])).fetchone()
+        old = hist.db.execute(f"SELECT bookie FROM {table} WHERE day=? AND horse_id=?", (day, p["horse_id"])).fetchone()
         if old and is_exchange(old[0]):
-            hist.db.execute("DELETE FROM valuepicks WHERE day=? AND horse_id=?", (day, p["horse_id"]))
+            hist.db.execute(f"DELETE FROM {table} WHERE day=? AND horse_id=?", (day, p["horse_id"]))
     hist.db.commit()
-    log(hist, picks, day)
+    log(hist, picks, day, table)
 
 
 def _frac(p: float) -> str:
@@ -177,14 +177,14 @@ def text(picks: list[dict], when: str, model: dict | None) -> str:
     return "\n".join(lines)
 
 
-def report(hist) -> str:
-    _ensure(hist.db)
+def report(hist, table: str = "valuepicks", title: str = "💷 Value list") -> str:
+    _ensure(hist.db, table)
     from .history import is_exchange
     # rows logged at an exchange price (before bookies-only, 9 Dec) don't count
-    rows = [r[:4] for r in hist.db.execute("SELECT day, race_id, horse_id, price, bookie FROM valuepicks"
+    rows = [r[:4] for r in hist.db.execute(f"SELECT day, race_id, horse_id, price, bookie FROM {table}"
                                           " WHERE COALESCE(watch, 0) = 0") if not is_exchange(r[4])]
     if not rows:
-        return "💷 Value list: nothing logged yet"
+        return f"{title}: nothing logged yet"
     res = {}
     for _d, rc in hist.races():
         for rn in rc.get("runners") or []:
@@ -196,7 +196,7 @@ def report(hist) -> str:
         if bsp:
             settled.append({"bsp": bsp, "won": won, "px": price, "sp": sp})
     if not settled:
-        return f"💷 Value list: {len(rows)} logged, none settled yet"
+        return f"{title}: {len(rows)} logged, none settled yet"
     s = stats(settled)
     roi_px = sum((r["px"] - 1) if r["won"] else -1 for r in settled) / len(settled)
     with_sp = [r for r in settled if r["sp"]]
@@ -207,16 +207,16 @@ def report(hist) -> str:
         bog = sum((max(r["px"], r["sp"]) - 1) if r["won"] else -1 for r in with_sp) / len(with_sp)
         moved = (f"\n   prices by the off: {short:.0%} shortened (we beat SP) · {drift:.0%} drifted · "
                  f"ROI with BOG {bog:+.1%}")
-    return (f"💷 Value list so far: {s['n']} settled · {s['w']} won · ROI at the price logged {roi_px:+.1%} · "
+    return (f"{title} so far: {s['n']} settled · {s['w']} won · ROI at the price logged {roi_px:+.1%} · "
             f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}" + moved)
 
 
-def results(hist, day: str) -> str:
+def results(hist, day: str, table: str = "valuepicks") -> str:
     """Every value-list horse for `day`, settled: where it finished, the price logged vs BSP/SP, and the P/L
     to 1pt win at the logged price (each-way rows also show what 1pt EW returned, standard terms)."""
-    _ensure(hist.db)
+    _ensure(hist.db, table)
     from .valuetest import ew_terms
-    rows = hist.db.execute("SELECT race_id, horse_id, horse, race, price, bookie, COALESCE(watch, 0) FROM valuepicks"
+    rows = hist.db.execute(f"SELECT race_id, horse_id, horse, race, price, bookie, COALESCE(watch, 0) FROM {table}"
                            " WHERE day=? ORDER BY race", (day,)).fetchall()
     if not rows:
         return f"Nothing logged for {day}."
@@ -227,7 +227,8 @@ def results(hist, day: str) -> str:
             races[rc.get("race_id")] = rc
             for r in rc.get("runners") or []:
                 by_name[norm(r.get("horse"))] = (rc, r)
-    lines, tot_w, tot_ew, n_w, n_ew, wins, places, unsettled = [f"💷 Value list results {day} (1pt each)"], 0.0, 0.0, 0, 0, 0, 0, 0
+    lines, tot_w, tot_ew, n_w, n_ew, wins, places, unsettled = [
+        f"{'🏇 FLAT' if table != 'valuepicks' else '💷'} Value list results {day} (1pt each)"], 0.0, 0.0, 0, 0, 0, 0, 0
     for rid, hid, horse, race, px, bk, watch in rows:
         rc = races.get(rid)
         rn = next((r for r in (rc or {}).get("runners") or [] if r.get("horse_id") == hid), None)
@@ -306,7 +307,7 @@ def moves(hist, api, model: dict | None, day: str) -> str:
     return "\n".join(lines)
 
 
-def slip(value_picks: list[dict], core_picks: list[dict] | None = None) -> str:
+def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: str = "🧾 BETTING SLIP") -> str:
     """Every bet for the night in one place, grouped by bookie: value list (handicaps) + GB core picks up to 20/1.
     Irish core picks go in a BSP section (Betfair). A horse on both lists appears once."""
     rows: dict = {}
@@ -331,8 +332,8 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None) -> str:
             rows[key] = {"bookie": p.get("bookie") or "?", "price": p["price"], "min": None, "how": "WIN",
                          "tag": "🎯⭐" if p.get("star") else "🎯"}
     if not rows and not bsp:
-        return "🧾 BETTING SLIP: nothing tonight"
-    out = [f"🧾 BETTING SLIP · all tonight's bets by bookie ({len(rows)}) · 💷 value list · 🎯 core pick · "
+        return f"{title}: nothing tonight"
+    out = [f"{title} · all tonight's bets by bookie ({len(rows)}) · 💷 value list · 🎯 core pick · "
            "min = still 10%+ over our price (skip below it)"]
     by_bk: dict = {}
     for (race, horse), r in rows.items():

@@ -523,11 +523,11 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
 MODEL_FILE = "value_model.json"
 
 
-def fit_live(hist, path, min_count: int = 200) -> str:
+def fit_live(hist, path, min_count: int = 200, codes: str = "HCB") -> str:
     """Model for the daily value list. Blend coefficients come from form odds fitted BEFORE Mar 2025 (so they
     are judged out of sample, as in the exam); the form odds used live are then refitted on ALL races."""
     t0 = time.time()
-    d = collect(hist)
+    d = collect(hist, codes)
     flat, offs, _per, price, won, race = d.arrays()
     day = np.frombuffer(d.day, dtype=np.uint32)
     n_all = len(price)
@@ -572,7 +572,7 @@ def fit_live(hist, path, min_count: int = 200) -> str:
     json.dump({"fitted": time.strftime("%Y-%m-%d"), "tokens": [d.names[k] for k in keep],
                "w": [float(x) for x in w_all], "blend": [float(x) for x in wb], "runs": int(n_all),
                "blend_runs": len(m)}, open(path, "w"))
-    return (f"Value model saved: {T} factors from {n_all:,} runs · blend on {len(m):,} priced runs "
+    return (f"{'FLAT ' if codes == 'F' else ''}Value model saved: {T} factors from {n_all:,} runs · blend on {len(m):,} priced runs "
             f"(weight on form odds {wb[2]:.2f}) · {time.time() - t0:.0f}s")
 
 

@@ -217,3 +217,31 @@ def test_results_for_a_day(tmp_path):
     assert "🏆" in out and "H0" in out and "win +9.00" in out and "🥈" in out and "2 bets · 1 won · 2 placed" in out
     assert "win P/L +8.00pt" in out
     assert "Nothing logged" in values.results(h, "2026-12-11")
+
+
+def test_flat_value_list(tmp_path, monkeypatch):
+    from bbbot import values, valuesflat
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    rows = [{"horse_id": "h1", "horse": "Sand Dancer", "price": 8.0, "bookie": "Bet365", "ours": 0.15, "why": []},
+            {"horse_id": "h2", "horse": "Short One", "price": 3.0, "bookie": "Sky", "ours": 0.5, "why": []}]
+    monkeypatch.setattr(valuesflat, "price_race", lambda hist, model, rc, day: [dict(r) for r in rows])
+    cards = [{"region": "GB", "type": "Flat", "race_name": "Racing TV Handicap", "race_class": "Class 6",
+              "course": "Wolverhampton", "off_time": "6:30", "race_id": "f1", "runners": [{}] * 9},
+             {"region": "GB", "type": "Flat", "race_name": "Novice Stakes", "race_class": "Class 5",
+              "course": "Kempton", "off_time": "5:00", "race_id": "f2", "runners": [{}] * 9},
+             {"region": "GB", "type": "Flat", "race_name": "Heritage Handicap", "race_class": "Class 2",
+              "course": "York", "off_time": "3:00", "race_id": "f3", "runners": [{}] * 9},
+             {"region": "IRE", "type": "Flat", "race_name": "Handicap", "race_class": "", "course": "Dundalk",
+              "off_time": "7:00", "race_id": "f4", "runners": [{}] * 9}]
+    picks = valuesflat.todays(h, None, {"fitted": "x"}, "2026-12-12", cards)
+    assert [(p["race"], p["horse"]) for p in picks] == [("Wolverhampton 18:30", "Sand Dancer")]
+    assert picks[0]["how"] == "EW" and picks[0]["cls"] == 6
+    values.log(h, picks, "2026-12-12", valuesflat.TABLE)
+    assert h.db.execute("SELECT COUNT(*) FROM valuepicks_flat").fetchone()[0] == 1
+    values._ensure(h.db)
+    assert h.db.execute("SELECT COUNT(*) FROM valuepicks").fetchone()[0] == 0  # jumps tally untouched
+    t = valuesflat.text(picks, "tomorrow", {"fitted": "x"})
+    assert "FLAT value list" in t and "Class 6" in t and "Sand Dancer" in t
+    assert "FLAT SLIP" in values.slip(picks, None, "🧾 FLAT SLIP")
+    assert "FLAT value list" in values.report(h, valuesflat.TABLE, valuesflat.TITLE)
