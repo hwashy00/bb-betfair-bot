@@ -444,6 +444,18 @@ def _still_value(fs, pb, bsp, mv, y, exam, has, hc, line) -> list[str]:
         out.append(row("STILL 10%+ above ours at 10 min", base & (r10 >= 1.10)))
         out.append(row("  ...and not backed 10%+ after", base & (r10 >= 1.10) & (mv > -0.10 / 1.10)))
         out.append(row("BSP 10%+ above ours (hindsight)", base & (rb >= 1.10)))
+    dr = np.where(fs > 0, p10 / np.where(fs > 0, fs, 1) - 1, 0.0)  # 10-min Betfair price vs the bookie's opening price
+    late_ok = mv > -0.10 / 1.10
+    out.append("  DRIFT FROM THE BOOKIE'S OPENING PRICE to the Betfair 10-min price (Betfair carries no bookie margin, "
+               "so ~+10% is 'no change'):")
+    for lab, base in (("all value picks", listed), ("THE LIVE RULE", live)):
+        out.append(f"  {lab}:")
+        for lo, hi, blab in ((-9, -0.2, "shortened 20%+"), (-0.2, 0.0, "shortened 0-20%"), (0.0, 0.1, "0-10% bigger"),
+                             (0.1, 0.2, "10-20% bigger"), (0.2, 0.4, "20-40% bigger"), (0.4, 99, "40%+ bigger")):
+            out.append(row(blab, base & (dr >= lo) & (dr < hi)))
+        out.append(row("UNDER 20% drift (your rule)", base & (dr < 0.2)))
+        out.append(row("  ...and not backed 10%+ after", base & (dr < 0.2) & late_ok))
+        out.append(row("20%+ drift (excluded)", base & (dr >= 0.2)))
     out.append("  NO night-before list - ANY exam runner, 4/1-19/1, 10-min Betfair price 10%+ above ours:")
     anyr = exam & has & (p10 >= 5) & (p10 <= 20)
     out.append(row("handicaps", anyr & hc & (r10 >= 1.10)))
