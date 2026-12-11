@@ -1,0 +1,77 @@
+from datetime import date
+
+from bbbot import darts
+
+
+PAGE = """<html><head><title>PDC Players Championship 5 &amp; results</title><script>var x="/api/matches?id=1";</script>
+</head><body><a href="display-event.php?eid=123&tna=PC5">ev</a><a href="display-event.php?eid=124&tna=PC6">ev</a>
+<a href="player-profile-live.php?pid=9">p</a><table><tr><th>Player</th><th>Avg</th><th>180s</th></tr>
+<tr><td>Luke Littler</td><td>101.2</td><td>4</td></tr></table></body></html>"""
+
+
+def test_summarise_page():
+    s = darts.summarise("DDB", "https://x", 200, PAGE)
+    assert "HTTP 200" in s and "1 tables" in s
+    assert "PDC Players Championship 5 & results" in s
+    assert "row: Player | Avg | 180s" in s and "row: Luke Littler | 101.2 | 4" in s
+    assert "display-event.php?eid=&tna= ×2" in s
+    assert "180" in s.split("keywords seen:")[1]
+    assert "/api/matches?id=1" in s
+
+
+def test_summarise_empty_and_paywall():
+    s = darts.summarise("Orakel", "https://y", 403, "<p>Please subscribe for a 1-Day Pass</p>")
+    assert "HTTP 403" in s and "0 tables" in s and "subscribe / login" in s
+
+
+def test_format_options_sorted_and_trimmed():
+    opts = {"marketTypesCollection": [{"name": "MATCH_ODDS", "count": 50}, {"name": "HANDICAP", "count": 80}],
+            "countriesCollection": [], "other": "x",
+            "eventsCollection": [{"name": f"e{i}", "count": i} for i in range(20)]}
+    s = darts.format_options("Darts", date(2026, 11, 1), opts)
+    assert s.index("HANDICAP:80") < s.index("MATCH_ODDS:50")
+    assert "eventsCollection [20]" in s and "(+5 more)" in s and "e19:19" in s
+    assert "countriesCollection" not in s
+    assert "(nothing returned)" in darts.format_options("Darts", date(2026, 11, 1), {})
+
+
+class _Hist:
+    def get_my_data(self):
+        return [{"sport": "Tennis", "plan": "Basic Plan"}]
+
+    def get_collection_options(self, sport, *a, **k):
+        if sport == "Other Sports":
+            raise RuntimeError("bad sport")
+        return {"marketTypesCollection": [{"name": "MATCH_ODDS", "count": 7}]}
+
+
+class _BF:
+    class client:
+        historic = _Hist()
+
+
+def test_bf_probe(monkeypatch):
+    monkeypatch.setattr(darts.time, "sleep", lambda s: None)
+    s = darts.bf_probe(_BF(), today=date(2026, 12, 11))
+    assert "Tennis / Basic Plan" in s and "Darts is not listed" in s
+    assert "'Darts' 2026-11:" in s and "'Darts' 2019-06:" in s and "MATCH_ODDS:7" in s
+    assert "'Other Sports' 2026-11: ERROR bad sport" in s
+
+
+def test_web_probe_handles_errors(monkeypatch):
+    monkeypatch.setattr(darts.time, "sleep", lambda s: None)
+
+    class R:
+        status_code, text = 200, PAGE
+
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        if "orakel" in url:
+            raise OSError("timeout")
+        return R()
+
+    s = darts.web_probe(get)
+    assert len(calls) == len(darts.WEB_PAGES)
+    assert "Darts Orakel player stats: ERROR timeout" in s and "DartsDatabase home: HTTP 200" in s
