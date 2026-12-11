@@ -148,7 +148,7 @@ def download(hist, bf, start: date, end: date, late: bool = False) -> int:
     _ensure(db)
     _ensure_late(db)
     table, files_t, parser = ("bflate", "bflate_files", parse_late) if late else ("bfhist", "bfhist_files", parse)
-    ncols = 9 + 2 * len(LATE) if late else 16
+    ncols = 10 + 2 * len(LATE) if late else 16  # 8 info + 2 per snapshot + last price/age
     done = {p for (p,) in db.execute(f"SELECT path FROM {files_t}")}
     tmp = tempfile.mkdtemp(prefix="bfhist")
     n = 0

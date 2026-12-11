@@ -27,3 +27,14 @@ def test_parse_late_uses_actual_off_and_last_price():
     snap = dict(zip([f"p{m}" for m in LATE] + ["plast"], a[8::2]))
     assert snap["p10"] == 10.0 and snap["p5"] == 9.0 and snap["p4"] == 8.0 and snap["p2"] == 7.0
     assert snap["plast"] == 6.0
+
+
+def test_late_row_width_matches_table():
+    import sqlite3
+    from bbbot import bfhist
+    db = sqlite3.connect(":memory:")
+    bfhist._ensure_late(db)
+    ncols = len(db.execute("PRAGMA table_info(bflate)").fetchall())
+    assert ncols == 10 + 2 * len(bfhist.LATE)
+    src = open(bfhist.__file__).read()
+    assert "ncols = 10 + 2 * len(LATE)" in src
