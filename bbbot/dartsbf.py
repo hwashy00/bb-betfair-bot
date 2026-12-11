@@ -14,6 +14,9 @@ Prices kept per runner (last traded price, BASIC has no volumes):
           session is listed at 13:00, so a fixed minutes-before-start snapshot means nothing)
   ticks - number of pre-match price changes (a rough "how busy" figure)
   won   - 1 winner, 0 loser, -1 withdrawn (REMOVED)
+In-play: for match odds, the last traded price in every minute after the off is kept too (table dbf_ip) - one
+price a minute, no score, so it can only test price paths (does a favourite who drifts to 3.0 in-play win more
+than 1 in 3?), not "wrong given the score".
 Team events (World Cup of Darts: 'South Africa v New Zealand', pairs 'A & B') are flagged team=1, not dropped."""
 from __future__ import annotations
 
@@ -52,6 +55,9 @@ def ensure(db) -> None:
                   PRIMARY KEY (market_id, sel, hc))""")
     db.execute("CREATE INDEX IF NOT EXISTS dbf_day ON dbf (day)")
     db.execute("CREATE INDEX IF NOT EXISTS dbf_event ON dbf (event_id)")
+    # in-play price path (match odds): minute after the market turned in-play -> last traded price in that minute
+    db.execute("CREATE TABLE IF NOT EXISTS dbf_ip (market_id TEXT, sel INTEGER, minute INTEGER, ltp REAL,"
+               " PRIMARY KEY (market_id, sel, minute))")
     db.execute("CREATE TABLE IF NOT EXISTS dbf_files (path TEXT PRIMARY KEY, darts INTEGER)")
     db.commit()
 
@@ -87,8 +93,6 @@ def parse(lines) -> tuple | None:
                 if d.get("inPlay") and inplay_at is None and pt:
                     inplay_at = pt
                 defn = d
-            if inplay_at is not None:
-                continue
             for rc in mc.get("rc") or []:
                 if "ltp" in rc and pt:
                     ticks.setdefault((rc["id"], rc.get("hc", 0) or 0), []).append((pt, rc["ltp"]))
@@ -118,7 +122,15 @@ def parse(lines) -> tuple | None:
         rows.append((mid, r.get("id"), name, hc, won,
                      tk[0][1] if tk else None, _iso(tk[0][0]) if tk else None, by10[-1] if by10 else None,
                      tk[-1][1] if tk else None, _iso(tk[-1][0]) if tk else None, len(tk)))
-    return market, rows
+    ip = []
+    if inplay_at and market[2] == "MATCH_ODDS":  # in-play path: last traded price in each minute after the off
+        for (sel, hc), tk in ticks.items():
+            last = {}
+            for t, p in sorted(tk):
+                if t >= inplay_at:
+                    last[int((t - inplay_at) // 60000)] = p
+            ip += [(mid, sel, m, p) for m, p in sorted(last.items())]
+    return market, rows, ip
 
 
 def _list_day(bf, d: date, mtypes, errors: Counter) -> list[str]:
@@ -176,7 +188,7 @@ def download(db, bf, start: date, end: date, extra: bool = False, errors: Counte
         files = [f for f in _list_day(bf, d, mtypes, errors) if f not in done]
         if extra:
             files = [f for f in files if event_of(f) in events]
-        mk, rr, paths = [], [], []
+        mk, rr, ips, paths = [], [], [], []
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
             futs = {pool.submit(fetch, p): p for p in files}
             for fut in as_completed(futs):
@@ -188,10 +200,12 @@ def download(db, bf, start: date, end: date, extra: bool = False, errors: Counte
                 if res:
                     mk.append(res[0])
                     rr += res[1]
+                    ips += res[2]
                 paths.append((futs[fut], int(res is not None)))
                 n += 1
         db.executemany("INSERT OR REPLACE INTO dbf VALUES (" + ",".join("?" * 10) + ")", mk)
         db.executemany("INSERT OR REPLACE INTO dbf_run VALUES (" + ",".join("?" * 11) + ")", rr)
+        db.executemany("INSERT OR REPLACE INTO dbf_ip VALUES (?, ?, ?, ?)", ips)
         db.executemany("INSERT OR IGNORE INTO dbf_files VALUES (?, ?)", paths)
         db.commit()
         if d.day == 1 or d == end:
@@ -224,6 +238,8 @@ def summary(db) -> str:
                         LEFT JOIN dbf_run r USING (market_id) WHERE m.mtype='MATCH_ODDS' GROUP BY m.market_id
                         HAVING COUNT(r.sel) != 2 LIMIT 5""").fetchall()
     out += [f"    e.g. {e!r} / {mk!r} in-play:{ip} runners: {rn}" for e, mk, ip, rn in odd]
+    ipn = db.execute("SELECT COUNT(DISTINCT market_id), COUNT(*) FROM dbf_ip").fetchone()
+    out.append(f"  in-play paths: {ipn[0]} markets, {ipn[1]} minute prices")
     files = db.execute("SELECT COUNT(*), SUM(darts) FROM dbf_files").fetchone()
     out.append(f"  files read {files[0]}, darts {files[1] or 0}")
     return "\n".join(out)

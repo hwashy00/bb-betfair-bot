@@ -36,7 +36,8 @@ def test_parse_darts_prematch_prices():
         {"pt": T0 + 200 * MIN, "mc": [{"id": "1.9", "rc": [{"id": 1, "ltp": 9.0}]}]},  # in-play: ignored
         {"pt": T0 + 260 * MIN, "mc": [{"id": "1.9", "marketDefinition": _defn(inplay=True, status=("WINNER", "LOSER"))}]},
     ]
-    market, rows = d.parse(_lines(msgs))
+    market, rows, ip = d.parse(_lines(msgs))
+    assert ip == [("1.9", 1, 10, 9.0)]  # in-play path: 9.0 traded 10 min after the off
     assert market[0] == "1.9" and market[1] == "36320519" and market[2] == "MATCH_ODDS"
     assert market[3] == "2026-11-15" and market[5].startswith("2026-11-15T16:10") and market[9] == 0
     r1 = rows[0]
@@ -63,7 +64,8 @@ def test_handicap_lines_kept_apart():
     defn = _defn(mtype="HANDICAP", hc=(-2.5, 2.5))
     msgs = [{"pt": T0 - MIN, "mc": [{"id": "1.6", "marketDefinition": defn,
                                      "rc": [{"id": 1, "hc": -2.5, "ltp": 1.9}, {"id": 2, "hc": 2.5, "ltp": 2.05}]}]}]
-    market, rows = d.parse(_lines(msgs))
+    market, rows, ip = d.parse(_lines(msgs))
+    assert ip == []
     assert market[2] == "HANDICAP"
     assert [(r[3], r[8]) for r in rows] == [(-2.5, 1.9), (2.5, 2.05)]
 
@@ -177,7 +179,7 @@ def test_fetch_gives_up_with_reason(monkeypatch):
 def test_withdrawn_runner_kept_and_reported():
     msgs = [{"pt": T0 - MIN, "mc": [{"id": "1.4", "marketDefinition": _defn(status=("ACTIVE", "REMOVED")),
                                      "rc": [{"id": 1, "ltp": 1.5}]}]}]
-    market, rows = d.parse(_lines(msgs))
+    market, rows, _ = d.parse(_lines(msgs))
     assert [r[4] for r in rows] == [0, -1]
     db = sqlite3.connect(":memory:")
     d.ensure(db)
@@ -185,3 +187,19 @@ def test_withdrawn_runner_kept_and_reported():
     db.executemany("INSERT INTO dbf_run VALUES (" + ",".join("?" * 11) + ")", rows)
     s = d.summary(db)
     assert "withdrawn runners (won=-1): 1" in s and "by runners stored: 2:1" in s
+
+
+def test_inplay_path_one_price_per_minute_and_stored():
+    ip_at = T0 + 30 * MIN
+    msgs = [{"pt": T0, "mc": [{"id": "1.3", "marketDefinition": _defn(), "rc": [{"id": 1, "ltp": 1.5}]}]},
+            {"pt": ip_at, "mc": [{"id": "1.3", "marketDefinition": _defn(inplay=True)}]},
+            {"pt": ip_at + 20_000, "mc": [{"id": "1.3", "rc": [{"id": 1, "ltp": 1.8}, {"id": 2, "ltp": 2.2}]}]},
+            {"pt": ip_at + 50_000, "mc": [{"id": "1.3", "rc": [{"id": 1, "ltp": 2.6}]}]},  # same minute: last wins
+            {"pt": ip_at + 3 * MIN, "mc": [{"id": "1.3", "rc": [{"id": 1, "ltp": 1.3}]}]}]
+    market, rows, ip = d.parse(_lines(msgs))
+    assert rows[0][8] == 1.5 and rows[0][10] == 1  # pre-match untouched by in-play trades
+    assert sorted(ip) == [("1.3", 1, 0, 2.6), ("1.3", 1, 3, 1.3), ("1.3", 2, 0, 2.2)]
+    db = sqlite3.connect(":memory:")
+    d.ensure(db)
+    db.executemany("INSERT INTO dbf_ip VALUES (?, ?, ?, ?)", ip)
+    assert "in-play paths: 1 markets, 3 minute prices" in d.summary(db)
