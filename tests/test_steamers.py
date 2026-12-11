@@ -156,3 +156,29 @@ def test_plot_jobs():
     t = steamers.run_plot(SimpleNamespace(db=db))
     assert "PLOT JOBS" in t and "HANDICAP DEBUT" in t and "all 3 qualifiers poor" in t
     assert "steamed 30%+" in t and "first-time headgear" in t and "2024-26" in t
+
+
+def test_tenmin_report():
+    import itertools
+    import string
+    rng = random.Random(9)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, hcap INTEGER)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse TEXT)")
+    db.execute("CREATE TABLE bfhist (market_id TEXT, day TEXT, venue TEXT, name TEXT, p60 REAL, a60 REAL, p30 REAL,"
+               " a30 REAL, p10 REAL, a10 REAL, bsp REAL, won INTEGER)")
+    tags = ["".join(t) for t in itertools.product(string.ascii_lowercase, repeat=3)]
+    for r in range(600):
+        day = ["2017-03-01", "2021-03-01", "2025-03-01"][r % 3]
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)", (f"r{r}", day, "Kelso", "Hurdle", r % 2))
+        w = rng.randrange(6)
+        for h in range(6):
+            name = f"{tags[r]} {chr(97 + h)}"
+            p = [3.0, 4.5, 6.0, 9.0, 15.0, 26.0][h] * rng.uniform(0.8, 1.25)
+            db.execute("INSERT INTO runs VALUES (?,?)", (f"r{r}", name))
+            db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (f"m{r}", day, "Kelso", name, p * rng.uniform(.8, 1.2), 5, p * rng.uniform(.9, 1.1), 3, p, 1,
+                        p * rng.uniform(.9, 1.1), int(h == w)))
+    t = steamers.run_tenmin(SimpleNamespace(db=db))
+    assert "AROUND THE 10-MINUTE MARK" in t and "steady money" in t and "NEW favourite" in t
+    assert "TAKE THE 10-MIN PRICE OR WAIT" in t and "2024-26" in t

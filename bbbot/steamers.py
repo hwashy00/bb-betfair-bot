@@ -796,3 +796,112 @@ def run_plot(hist, codes: str = "HCB") -> str:
         out.append("  by race: hurdles " + block([r for r in plot if r[10] == "H"]))
         out.append("           chases  " + block([r for r in plot if r[10] == "C"]))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ around the 10-minute mark
+def collect_ten(hist, codes: str = "HCB") -> list[tuple]:
+    """Every runner in a GB/IRE race with Betfair prices at 60, 30 and 10 min before the off and BSP:
+    (period, p60, p30, p10, bsp, won, rank60, rank10, field, hcap)."""
+    from .factors import _bfnorm, _clean_course, code
+
+    db = hist.db
+    race_of = {}
+    for day, course, typ, horse, hcap in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, ra.hcap FROM runs r JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= '2016-01-01'"):
+        race_of[(day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or ""))] = (code(str(typ or "")), int(hcap or 0))
+    mk: dict = {}
+    for mid, day, venue, name, p60, a60, p30, a30, p10, a10, bsp, won in db.execute(
+            "SELECT market_id, day, venue, name, p60, a60, p30, a30, p10, a10, bsp, won FROM bfhist"):
+        mk.setdefault(mid, []).append((day, venue, name, _num(p60), _num(a60), _num(p30), _num(a30), _num(p10),
+                                       _num(a10), _num(bsp), int(won or 0)))
+    out = []
+    for runners in mk.values():
+        if sum(r[10] for r in runners) != 1:
+            continue
+        ok = [r for r in runners if r[3] and r[3] > 1 and r[4] is not None and r[4] <= 30 and r[5] and r[5] > 1
+              and r[6] is not None and r[6] <= 15 and r[7] and r[7] > 1 and r[8] is not None and r[8] <= 10
+              and r[9] and r[9] > 1]
+        if len(ok) < 4:
+            continue
+        info = race_of.get((ok[0][0], _bfnorm(ok[0][1]), _bfnorm(ok[0][2])))
+        if not info or info[0] not in codes:
+            continue
+        per = next((k for k, (_l, a, b) in enumerate(PERIODS) if a <= ok[0][0] <= b), None)
+        if per is None:
+            continue
+        r60 = {id(r): k for k, r in enumerate(sorted(ok, key=lambda r: r[3]), 1)}
+        r10 = {id(r): k for k, r in enumerate(sorted(ok, key=lambda r: r[7]), 1)}
+        for r in ok:
+            out.append((per, r[3], r[5], r[7], r[9], r[10], r60[id(r)], r10[id(r)], len(ok), info[1]))
+    return out
+
+
+def run_tenmin(hist, codes: str = "HCB") -> str:
+    rows = [r for r in collect_ten(hist, codes) if r[4] <= 50]
+    if not rows:
+        return "No Betfair history matched - run bfhistdl first."
+    agg: dict = {}
+    for r in rows:
+        k = (r[0], _band(r[4]))
+        a = agg.setdefault(k, [0, 0.0])
+        a[0] += r[5]
+        a[1] += 1 / r[4]
+    rate = {k: w / e for k, (w, e) in agg.items() if e}
+
+    def block(g):
+        n = len(g)
+        if n < 100:
+            return f"n{n} (too few)"
+        w = sum(r[5] for r in g)
+        adj = sum(rate.get((r[0], _band(r[4])), 1.0) / r[4] for r in g)
+        r10 = sum(((r[3] - 1) * 0.98) if r[5] else -1 for r in g) / n
+        rb = sum(((r[4] - 1) * 0.98) if r[5] else -1 for r in g) / n
+        z = (w - adj) / math.sqrt(max(sum(rate.get((r[0], _band(r[4])), 1.0) / r[4] * (1 - 1 / r[4]) for r in g), 1e-9))
+        better = sum(r[4] > r[3] for r in g) / n
+        return (f"n{n:<7} vs same price {w / adj:.2f} (z{z:+.1f}) · ROI at 10-min {r10:+.1%} · at BSP {rb:+.1%}"
+                f" · BSP bigger than 10-min {better:.0%}")
+
+    def mv(a, b):
+        return b / a - 1
+    lab = "FLAT/AW" if codes == "F" else "JUMPS"
+    out = [f"AROUND THE 10-MINUTE MARK · {lab} 2016-26 · Betfair prices 60, 30, 10 min before the off + BSP",
+           "'vs same price' >1 = wins more than its final price says · ROI at the 10-min price and at BSP (2% comm)",
+           "", "EVERY RUNNER  " + block(rows), "", "1) MOMENTUM - 60→30 min then 30→10 min (5% = a move):"]
+    def step(a, b):
+        m = mv(a, b)
+        return "B" if m <= -0.05 else "D" if m >= 0.05 else "-"
+    pats = (("BB", "backed, backed (steady money)"), ("B-", "backed, then still"), ("BD", "backed, then drifted back"),
+            ("-B", "still, then backed late"), ("--", "no move"), ("-D", "still, then drifted"),
+            ("DB", "drifted, then backed"), ("D-", "drifted, then still"), ("DD", "drifted, drifted"))
+    for code_, name in pats:
+        g = [r for r in rows if step(r[1], r[2]) + step(r[2], r[3]) == code_]
+        out.append(f"  {name:30} " + block(g))
+    out += ["", "2) TAKE THE 10-MIN PRICE OR WAIT FOR BSP? (ROI at each - pick the bigger)"]
+    for lo, hi, name in ((1, 3, "under 2/1"), (3, 5, "2/1-4/1"), (5, 10, "4/1-9/1"), (10, 20, "9/1-19/1"),
+                         (20, 51, "20/1+")):
+        out.append(f"  10-min price {name:9} " + block([r for r in rows if lo <= r[3] < hi]))
+    for name, f in (("backed 60→10 min 10%+", lambda r: mv(r[1], r[3]) <= -0.10),
+                    ("drifted 60→10 min 10%+", lambda r: mv(r[1], r[3]) >= 0.10),
+                    ("favourite at 10 min", lambda r: r[7] == 1), ("2nd-3rd fav at 10 min", lambda r: r[7] in (2, 3)),
+                    ("4th fav or bigger", lambda r: r[7] >= 4)):
+        out.append(f"  {name:22} " + block([r for r in rows if f(r)]))
+    out += ["", "3) MARKET RANK 60 min → 10 min:"]
+    for name, f in (("NEW favourite (not fav at 60)", lambda r: r[7] == 1 and r[6] != 1),
+                    ("fav at 60 and still fav", lambda r: r[7] == 1 and r[6] == 1),
+                    ("LOST favouritism", lambda r: r[6] == 1 and r[7] != 1),
+                    ("jumped into top 3", lambda r: r[7] <= 3 and r[6] > 3),
+                    ("dropped out of top 3", lambda r: r[6] <= 3 and r[7] > 3),
+                    ("climbed 3+ places", lambda r: r[6] - r[7] >= 3),
+                    ("fell 3+ places", lambda r: r[7] - r[6] >= 3)):
+        out.append(f"  {name:30} " + block([r for r in rows if f(r)]))
+    out += ["", "4) THE BEST-LOOKING 3 ABOVE, BY PERIOD AND HANDICAP:"]
+    for name, f in (("steady money (BB)", lambda r: step(r[1], r[2]) + step(r[2], r[3]) == "BB"),
+                    ("NEW favourite", lambda r: r[7] == 1 and r[6] != 1),
+                    ("climbed 3+ places", lambda r: r[6] - r[7] >= 3)):
+        out.append(f"  {name}")
+        for i, (pname, _a, _b) in enumerate(PERIODS):
+            out.append(f"    {pname}  " + block([r for r in rows if f(r) and r[0] == i]))
+        out.append("    handicaps " + block([r for r in rows if f(r) and r[9]]))
+        out.append("    non-hcap  " + block([r for r in rows if f(r) and not r[9]]))
+    return "\n".join(out)
