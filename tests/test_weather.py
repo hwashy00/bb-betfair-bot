@@ -90,3 +90,20 @@ def test_nr_pace_report():
                        (f"m{r}", day, "Kelso", nm, None if won == -1 else 6.0, 1, None if won == -1 else 6.0, won))
     t = weather.run_nr(SimpleNamespace(db=db))
     assert "NON-RUNNERS CHANGING THE PACE" in t and "NONE left in the race" in t and "held up" in t
+
+
+def test_download_resumes(monkeypatch):
+    monkeypatch.setattr(weather, "COURSES", {"kelso": (55.6, -2.4)})
+    monkeypatch.setattr(weather.time, "sleep", lambda s: None)
+    db = sqlite3.connect(":memory:")
+    h = SimpleNamespace(db=db)
+    calls = []
+
+    class S(FakeSession):
+        def get(self, url, params, timeout):
+            calls.append(url)
+            return super().get(url, params, timeout)
+    weather.download(h, date(2023, 1, 1), date(2023, 12, 31), session=S())
+    first = len(calls)
+    weather.download(h, date(2023, 1, 1), date(2023, 12, 31), session=S())
+    assert len(calls) == first  # second run skips what is stored

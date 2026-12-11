@@ -108,6 +108,21 @@ def _get(session, url, params, tries=4):
     return {}
 
 
+def _write(db, rows, tries: int = 30) -> None:
+    """Other jobs (the late-price download) write to the same database: wait for them instead of crashing."""
+    import sqlite3
+    for k in range(tries):
+        try:
+            db.executemany("INSERT OR REPLACE INTO weather VALUES (?,?,?,?,?)", rows)
+            db.commit()
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or k == tries - 1:
+                raise
+            db.rollback()
+            time.sleep(10)
+
+
 def download(hist, start: date, end: date, session=None) -> int:
     import requests
     s = session or requests.Session()
@@ -121,6 +136,11 @@ def download(hist, start: date, end: date, session=None) -> int:
         while y <= end.year:
             a = max(start, date(y, 1, 1)) - timedelta(days=2)
             b = min(end, date(y, 12, 31))
+            have = db.execute("SELECT COUNT(*) FROM weather WHERE course=? AND day BETWEEN ? AND ?",
+                              (key, (a + timedelta(days=2)).isoformat(), b.isoformat())).fetchone()[0]
+            if have >= (b - a).days - 5:  # already stored (re-run after a crash carries on)
+                y += 1
+                continue
             try:
                 js = _get(s, ARCHIVE, {"latitude": lat, "longitude": lon, "start_date": a.isoformat(),
                                        "end_date": b.isoformat(), "hourly": "precipitation",
@@ -142,12 +162,10 @@ def download(hist, start: date, end: date, session=None) -> int:
                     fc = windows(h2.get("time") or [], h2.get("precipitation_previous_day1") or [])
                 except Exception as e:  # noqa: BLE001
                     log.warning("forecast %s %s: %s", key, y, str(e)[:120])
-            for d, (on, r48) in win.items():
-                if a + timedelta(days=2) <= date.fromisoformat(d) <= b:
-                    db.execute("INSERT OR REPLACE INTO weather VALUES (?,?,?,?,?)",
-                               (key, d, on, r48, fc.get(d, (None,))[0]))
-                    n += 1
-            db.commit()
+            rows = [(key, d, on, r48, fc.get(d, (None,))[0]) for d, (on, r48) in win.items()
+                    if a + timedelta(days=2) <= date.fromisoformat(d) <= b]
+            _write(db, rows)
+            n += len(rows)
             log.info("weather %s %s: %d days", key, y, len(win))
             y += 1
             time.sleep(0.5)
