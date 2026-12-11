@@ -463,6 +463,67 @@ def _still_value(fs, pb, bsp, mv, y, exam, has, hc, line) -> list[str]:
     return out
 
 
+def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40) -> list[str]:
+    """Can we tell the night before which value picks the market will back hard (Betfair 10-min price 20%+
+    shorter than the bookie's opening price)? Find markers on the FIRST half of the exam, check them on the
+    SECOND half they weren't chosen on. Markers = the model's own factors + edge / price / class / field size."""
+    flat, offs, *_ = d.arrays()
+    day = np.frombuffer(d.day, dtype=np.uint32)[ii]
+    p10 = np.where(has, bsp / (1 + np.nan_to_num(mv)), 0.0)
+    live = exam & has & (pb * fs >= 1.10) & (fs >= 5) & (fs <= 20) & hc
+    idx = np.where(live)[0]
+    if len(idx) < 200:
+        return ["", f"  WHO GETS BACKED: only {len(idx)} picks - too few"]
+    backed = (p10 / fs - 1) <= -0.20
+    cut = int(np.median(day[idx]))
+    first, second = idx[day[idx] <= cut], idx[day[idx] > cut]
+
+    def marks(j):
+        i = ii[j]
+        m = {d.names[t] for t in flat[offs[i]:offs[i + 1]] if not d.names[t].startswith("price =")}
+        e = pb[j] * fs[j] - 1
+        m.add("EDGE " + ("10-20%" if e < .2 else "20-30%" if e < .3 else "30%+"))
+        m.add("PRICE " + ("4/1-7/1" if fs[j] < 8 else "7/1-11/1" if fs[j] < 12 else "11/1-19/1"))
+        m.add("CLASS " + str(d.cband[i]))
+        return m
+    mk = {j: marks(j) for j in idx}
+
+    def stats(js):
+        js = np.array(js, dtype=int)
+        if len(js) == 0:
+            return 0, 0.0, 0.0, 0.0
+        r_night = np.where(y[js] > 0, fs[js] - 1, -1.0).mean()
+        r_bsp = np.where(y[js] > 0, (bsp[js] - 1) * 0.98, -1.0).mean()
+        return len(js), backed[js].mean(), r_night, r_bsp
+    b1 = backed[first].mean()
+    b2 = backed[second].mean()
+    cnt: dict = {}
+    for j in first:
+        for m in mk[j]:
+            cnt.setdefault(m, []).append(j)
+    cands = [(len([j for j in js if backed[j]]) / len(js), m) for m, js in cnt.items() if len(js) >= min_n]
+    cands.sort(reverse=True)
+    out = ["", f"  WHO GETS BACKED? Live-rule picks: {len(idx)} · backed hard (Betfair 10-min 20%+ under the opening "
+           f"price): {backed[idx].mean():.0%} of them. Markers found on the 1st half (to {cut // 10000}-{cut // 100 % 100:02d}-{cut % 100:02d}), checked on the 2nd.",
+           f"    base rate: 1st half {b1:.0%} · 2nd half {b2:.0%}",
+           "    marker                                          1st half: n backed  |  2nd half: n backed · ROI night-before · at BSP"]
+
+    def fmt(name, a, b):
+        return (f"    {name[:48]:48} n{a[0]:<4} {a[1]:.0%}  |  n{b[0]:<4} {b[1]:.0%} · {b[2]:+.0%} · {b[3]:+.0%}")
+    for _rate, m in cands[:12]:
+        sec = [j for j in second if m in mk[j]]
+        out.append(fmt(m, stats(cnt[m]), stats(sec)))
+    out.append("    the plain splits (both halves together):")
+    for grp in ("EDGE", "PRICE", "CLASS"):
+        names = sorted({m for j in idx for m in mk[j] if m.startswith(grp)})
+        for m in names:
+            js = [j for j in idx if m in mk[j]]
+            n, br, rn, rb = stats(js)
+            if n >= 20:
+                out.append(f"    {m[:48]:48} n{n:<5} backed {br:.0%} · ROI night-before {rn:+.0%} · at BSP {rb:+.0%}")
+    return out
+
+
 def _late_rule(db, d, ii, y, exam, value, live, line) -> list[str]:
     """The paper bot's exact rule with REAL late prices (bflate: 10 min and 1 min before the actual off):
     skip if the 1-min price is 10%+ shorter than the 10-min price, else back - at the 1-min price or at BSP."""
@@ -557,6 +618,7 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
             if pick.sum() >= 15:
                 out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
     out += _still_value(fs, pb, bsp, mv, y, exam, has, hc, line)
+    out += _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc)
     out += _late_rule(db, d, ii, y, exam, value, live, line)
     out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
     for s_ in ("F", "P", "M", "H"):
