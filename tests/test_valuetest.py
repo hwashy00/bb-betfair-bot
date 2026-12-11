@@ -217,6 +217,10 @@ def test_results_for_a_day(tmp_path):
     assert "🏆" in out and "H0" in out and "win +9.00" in out and "🥈" in out and "2 bets · 1 won · 2 placed" in out
     assert "win P/L +8.00pt" in out
     assert "Nothing logged" in values.results(h, "2026-12-11")
+    values.log(h, [{"race_id": "r1", "horse_id": "hNR", "horse": "Gone Home", "race": "Bangor 13:00", "ours": 0.2,
+                    "price": 9.0, "bookie": "Hill"}], "2026-12-10")
+    out = values.results(h, "2026-12-10")
+    assert "Gone Home 9.00 – non-runner, void" in out and "2 bets" in out
 
 
 def test_flat_value_list(tmp_path, monkeypatch):

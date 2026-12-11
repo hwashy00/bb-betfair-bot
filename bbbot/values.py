@@ -227,6 +227,7 @@ def results(hist, day: str, table: str = "valuepicks") -> str:
             races[rc.get("race_id")] = rc
             for r in rc.get("runners") or []:
                 by_name[norm(r.get("horse"))] = (rc, r)
+    nrs = 0
     lines, tot_w, tot_ew, n_w, n_ew, wins, places, unsettled = [
         f"{'🏇 FLAT' if table != 'valuepicks' else '💷'} Value list results {day} (1pt each)"], 0.0, 0.0, 0, 0, 0, 0, 0
     for rid, hid, horse, race, px, bk, watch in rows:
@@ -235,6 +236,10 @@ def results(hist, day: str, table: str = "valuepicks") -> str:
         if rn is None and norm(horse) in by_name:  # ids can differ between racecard and results feeds
             rc, rn = by_name[norm(horse)]
         pos = str((rn or {}).get("position") or "").strip()
+        if (not rn and races.get(rid)) or pos.upper() in ("NR", "NON-RUNNER"):
+            nrs += 1  # its race has a result but the horse isn't in it: a non-runner, stakes back
+            lines.append(f"  🚫 {race} {horse} {px:.2f} – non-runner, void")
+            continue
         if not rn or not pos:
             unsettled += 1
             lines.append(f"  ⏳ {race} {horse} {px:.2f} – no result yet")
@@ -266,6 +271,8 @@ def results(hist, day: str, table: str = "valuepicks") -> str:
     if n_w:
         lines.append(f"\nBetting list: {n_w} bets · {wins} won · {places} placed · win P/L {tot_w:+.2f}pt "
                      f"(ROI {tot_w / n_w:+.0%})" + (f" · EW ones ({n_ew}) {tot_ew:+.2f}pt" if n_ew else ""))
+    if nrs:
+        lines.append(f"{nrs} non-runner(s) - void, not counted")
     if unsettled:
         lines.append(f"{unsettled} without a result yet – results download at 17:30, or run again later")
     return "\n".join(lines)
