@@ -52,3 +52,10 @@ def test_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsmkt", lambda c: called.append(c)):
         m.main(["dartsmkt"])
     assert called
+
+
+def test_draw_markets_and_bad_dates_excluded():
+    db = _db()
+    db.execute("INSERT INTO dbf_run VALUES ('1.5', 3, 'Draw', 0, 0, 9.0, '', 9.0, 9.0, '', 1)")
+    db.execute("UPDATE dbf SET day='2099-01-01' WHERE market_id='1.6'")
+    assert len(dartsmkt.rows(db)) == 2 * 36

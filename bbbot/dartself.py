@@ -36,6 +36,7 @@ def matches(db) -> list[dict]:
     sql = """SELECT m.market_id, m.day, COALESCE(m.inplay_at, m.sched), r.name, r.won, r.open, r.pre
              FROM dbf m JOIN dbf_run r USING (market_id)
              WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%'
+               AND m.day >= '2019-01-01' AND m.day <= date('now')
                AND m.market_id NOT IN (SELECT market_id FROM dbf_run WHERE won=-1)
              ORDER BY 3, 1, r.sel"""
     by = defaultdict(list)

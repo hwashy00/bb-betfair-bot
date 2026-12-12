@@ -2,7 +2,7 @@
 opening price better or worse than the last price before the off?
 
 Reads darts.sqlite (safe while dartsbfdl is still writing - SQLite WAL lets readers in).
-Bets counted: singles MATCH_ODDS, both players stood their ground (no withdrawn runner), no '- test' markets,
+Bets counted: singles MATCH_ODDS with exactly 2 runners (Premier League 'Draw' markets out), 2019 to today, both players stood their ground (no withdrawn runner), no '- test' markets,
 price 1.01-50. ROI = level stakes, 2% commission on winnings. A/E = wins / sum(1/price) (>1 = price too big).
 z = (wins - expected) / sd. Split by year so an effect has to hold in every era."""
 from __future__ import annotations
@@ -16,8 +16,10 @@ BANDS = ((1.01, 1.5), (1.5, 2.0), (2.0, 3.0), (3.0, 5.0), (5.0, 10.0), (10.0, 50
 
 def rows(db) -> list[dict]:
     sql = """SELECT m.day, r.won, r.open, r.am10, r.pre, r.ticks FROM dbf_run r JOIN dbf m USING (market_id)
-             WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%' AND m.market_id NOT IN
-             (SELECT market_id FROM dbf_run WHERE won=-1)"""
+             WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%'
+               AND m.day >= '2019-01-01' AND m.day <= date('now')
+               AND m.market_id NOT IN (SELECT market_id FROM dbf_run WHERE won=-1)
+               AND m.market_id IN (SELECT market_id FROM dbf_run GROUP BY market_id HAVING COUNT(*) = 2)"""
     return [dict(zip(("day", "won", "open", "am10", "pre", "ticks"), r)) for r in db.execute(sql)]
 
 
