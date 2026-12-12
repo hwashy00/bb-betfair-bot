@@ -140,6 +140,29 @@ def run(hist, codes: str = "HCB") -> str:
     out.append("  non-hcap  " + block([r for r in top if not r["hcap"]]))
     for g in ("stiff", "sharp", "galloping"):
         out.append(f"  {g:9} " + block([r for r in top if r["grp"] == g]))
+    out += ["", "BY CLASS - score 0-2 / 3-4 / 5-6 (does reading the track matter more in the better races?):"]
+
+    def cls_of(r):
+        c = r["cls"]
+        m = re.search(r"(\d)", c)
+        if r["ck"] in ("fairyhouse", "leopardstown", "punchestown", "navan", "naas", "gowranpark", "limerick", "cork",
+                       "thurles", "clonmel", "tramore", "wexford", "galway", "tipperary", "listowel", "killarney",
+                       "ballinrobe", "bellewstown", "kilbeggan", "roscommon", "sligo", "downpatrick", "downroyal",
+                       "curragh", "dundalk") and not m:
+            return "Ireland"
+        if not m:
+            return "?"
+        n = int(m.group(1))
+        return "Class 1-2" if n <= 2 else "Class 3" if n == 3 else "Class 4" if n == 4 else "Class 5-7"
+    for cl in ("Class 1-2", "Class 3", "Class 4", "Class 5-7", "Ireland"):
+        g = [r for r in rows if cls_of(r) == cl]
+        if not g:
+            continue
+        out.append(f"  {cl}")
+        for lo, hi, name in ((0, 2, "0-2"), (3, 4, "3-4"), (5, 6, "5-6")):
+            out.append(f"    score {name}  " + block([r for r in g if lo <= r["score"] <= hi]))
+        out.append(f"    stays further at a stiff track " + block([r for r in g if r["grp"] == "stiff" and r["box"]["trip"]]))
+        out.append(f"    course form                    " + block([r for r in g if r["box"]["course form"]]))
     out += ["", "CHELTENHAM ONLY:"]
     ch = [r for r in rows if r["ck"] == "cheltenham"]
     for lo, hi, name in ((0, 2, "0-2"), (3, 4, "3-4"), (5, 6, "5-6")):
