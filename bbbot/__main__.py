@@ -1160,6 +1160,7 @@ def cmd_steamers(cfg: Config) -> None:
                 steamers.run_favdrift(h, "F" if "--flat" in sys.argv else "HCB") if "--favdrift" in sys.argv else
                 steamers.run_plot(h, "F" if "--flat" in sys.argv else "HCB") if "--plot" in sys.argv else
                 steamers.run_tenmin(h, "F" if "--flat" in sys.argv else "HCB") if "--tenmin" in sys.argv else
+                steamers.run_spgap(h, "F" if "--flat" in sys.argv else "HCB") if "--spgap" in sys.argv else
                 __import__("bbbot.trackfit", fromlist=["run"]).run(h, "F" if "--flat" in sys.argv else "HCB")
                 if "--trackfit" in sys.argv else
                 __import__("bbbot.trackbias", fromlist=["run"]).run(h, "F" if "--flat" in sys.argv else "HCB",
@@ -1931,6 +1932,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--formlines", action="store_true", help="steamers: collateral form in Class 1-3/graded races")
     ap.add_argument("--high", action="store_true", help="valuetest: top-grade model (GB Class 1-3 only)")
     ap.add_argument("--low", action="store_true", help="valuetest: lower-grade model (GB Class 4-7 only)")
+    ap.add_argument("--spgap", action="store_true", help="steamers: bookie SP vs BSP gap")
     ap.add_argument("--trackfit", action="store_true", help="steamers: what it takes to win at each course (score 0-6)")
     ap.add_argument("--trackbias", action="store_true", help="steamers: track cheat sheets + track-fit backtest")
     ap.add_argument("--rain", action="store_true", help="steamers: rain after the going was declared")

@@ -182,3 +182,25 @@ def test_tenmin_report():
     t = steamers.run_tenmin(SimpleNamespace(db=db))
     assert "AROUND THE 10-MINUTE MARK" in t and "steady money" in t and "NEW favourite" in t
     assert "TAKE THE 10-MIN PRICE OR WAIT" in t and "2024-26" in t
+
+
+def test_spgap_report():
+    import itertools
+    import string
+    rng = random.Random(11)
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT, course TEXT, type TEXT, region TEXT, hcap INTEGER)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse TEXT, sp REAL)")
+    db.execute("CREATE TABLE bfhist (day TEXT, venue TEXT, name TEXT, bsp REAL, won INTEGER)")
+    tags = ["".join(t) for t in itertools.product(string.ascii_lowercase, repeat=3)]
+    for r in range(900):
+        day = ["2017-03-01", "2021-03-01", "2025-03-01"][r % 3]
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?,?)", (f"r{r}", day, "Kelso", "Hurdle", "GB", r % 2))
+        w = rng.randrange(6)
+        for h in range(6):
+            nm = f"{tags[r]} {chr(97 + h)}"
+            sp = [3.0, 4.5, 6.0, 9.0, 15.0, 26.0][h]
+            db.execute("INSERT INTO runs VALUES (?,?,?)", (f"r{r}", nm, sp))
+            db.execute("INSERT INTO bfhist VALUES (?,?,?,?,?)", (day, "Kelso", nm, sp * rng.uniform(0.95, 1.4), int(h == w)))
+    t = steamers.run_spgap(SimpleNamespace(db=db))
+    assert "BOOKIE SP vs BETFAIR SP GAP" in t and "CLOSER than normal" in t and "2024-26" in t

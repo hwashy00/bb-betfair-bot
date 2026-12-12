@@ -905,3 +905,88 @@ def run_tenmin(hist, codes: str = "HCB") -> str:
         out.append("    handicaps " + block([r for r in rows if f(r) and r[9]]))
         out.append("    non-hcap  " + block([r for r in rows if f(r) and not r[9]]))
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ bookie SP vs BSP gap
+def collect_spgap(hist, codes: str = "HCB") -> list[dict]:
+    from .factors import _bfnorm, _clean_course, code
+
+    db = hist.db
+    bf = {}
+    for day, venue, name, bsp, won in db.execute("SELECT day, venue, name, bsp, won FROM bfhist"):
+        bsp = _num(bsp)
+        if bsp and 1 < bsp <= 100:
+            bf[(day, _bfnorm(venue), _bfnorm(name))] = (bsp, int(won or 0))
+    out = []
+    for day, course, typ, horse, sp, hcap in db.execute(
+            "SELECT ra.date, ra.course, ra.type, r.horse, r.sp, ra.hcap FROM runs r JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= '2016-01-01' AND ra.region IN ('GB', 'IRE') AND r.sp > 1"):
+        if code(str(typ or "")) not in codes:
+            continue
+        hit = bf.get((day, _bfnorm(_clean_course(course or "")), _bfnorm(horse or "")))
+        per = next((k for k, (_l, a, b) in enumerate(PERIODS) if a <= day <= b), None)
+        if hit and per is not None and sp <= 51:
+            bsp, won = hit
+            net = 1 + (bsp - 1) * 0.98
+            out.append({"per": per, "sp": float(sp), "bsp": bsp, "won": won, "gap": net / float(sp) - 1,
+                        "hcap": int(hcap or 0)})
+    return out
+
+
+SP_BANDS = ((1, 3, "under 2/1"), (3, 5, "2/1-4/1"), (5, 10, "4/1-9/1"), (10, 20, "9/1-19/1"), (20, 52, "20/1+"))
+
+
+def run_spgap(hist, codes: str = "HCB") -> str:
+    rows = collect_spgap(hist, codes)
+    if not rows:
+        return "No SP/BSP matched - needs the factor index and Betfair history."
+    # what's a normal gap for each SP band (median), so horses can be compared with others at their price
+    norm = {}
+    for lo, hi, lab in SP_BANDS:
+        g = sorted(r["gap"] for r in rows if lo <= r["sp"] < hi)
+        if g:
+            norm[lab] = g[len(g) // 2]
+    for r in rows:
+        lab = next(lab for lo, hi, lab in SP_BANDS if lo <= r["sp"] < hi)
+        r["band"] = lab
+        r["rel"] = r["gap"] - norm.get(lab, 0)
+    agg: dict = {}
+    for r in rows:
+        k = (r["per"], _band(r["bsp"]))
+        a = agg.setdefault(k, [0, 0.0])
+        a[0] += r["won"]
+        a[1] += 1 / r["bsp"]
+    rate = {k: w / e for k, (w, e) in agg.items() if e}
+
+    def block(g):
+        n = len(g)
+        if n < 200:
+            return f"n{n} (too few)"
+        w = sum(r["won"] for r in g)
+        adj = sum(rate.get((r["per"], _band(r["bsp"])), 1.0) / r["bsp"] for r in g)
+        z = (w - adj) / math.sqrt(max(sum(rate.get((r["per"], _band(r["bsp"])), 1.0) / r["bsp"] * (1 - 1 / r["bsp"])
+                                          for r in g), 1e-9))
+        rs = sum((r["sp"] - 1) if r["won"] else -1 for r in g) / n
+        rb = sum(((r["bsp"] - 1) * 0.98) if r["won"] else -1 for r in g) / n
+        return f"n{n:<7} won {w / n:.0%} · vs same price {w / adj:.2f} (z{z:+.1f}) · ROI at SP {rs:+.1%} · at BSP {rb:+.1%}"
+    out = [f"BOOKIE SP vs BETFAIR SP GAP · {'FLAT' if codes == 'F' else 'JUMPS'} 2016-26 · gap = BSP after 2% commission"
+           " ÷ bookie SP - 1", "Theory: when the two markets agree (small gap) the horse has a good chance. "
+           "'vs same price' >1 = wins more than its BSP says", "",
+           "NORMAL GAP BY PRICE: " + " · ".join(f"{lab} {v:+.0%}" for lab, v in norm.items()), "",
+           "BY RAW GAP:"]
+    for lo, hi, lab in ((-9, 0, "BSP SMALLER than SP"), (0, 0.05, "0-5% bigger"), (0.05, 0.10, "5-10%"),
+                        (0.10, 0.20, "10-20%"), (0.20, 0.40, "20-40%"), (0.40, 99, "40%+")):
+        out.append(f"  {lab:20} " + block([r for r in rows if lo <= r["gap"] < hi]))
+    out += ["", "GAP COMPARED WITH NORMAL FOR ITS PRICE (the fair test):"]
+    for lo, hi, lab in ((-9, -0.10, "10%+ CLOSER than normal"), (-0.10, -0.03, "3-10% closer"),
+                        (-0.03, 0.03, "about normal"), (0.03, 0.10, "3-10% wider"), (0.10, 99, "10%+ WIDER")):
+        out.append(f"  {lab:24} " + block([r for r in rows if lo <= r["rel"] < hi]))
+    out += ["", "CLOSER THAN NORMAL (3%+), BY PRICE / PERIOD / RACE:"]
+    close = [r for r in rows if r["rel"] <= -0.03]
+    for _lo, _hi, lab in SP_BANDS:
+        out.append(f"  SP {lab:9} " + block([r for r in close if r["band"] == lab]))
+    for i, (pname, _a, _b) in enumerate(PERIODS):
+        out.append(f"  {pname}  " + block([r for r in close if r["per"] == i]))
+    out.append("  handicaps " + block([r for r in close if r["hcap"]]))
+    out.append("  non-hcap  " + block([r for r in close if not r["hcap"]]))
+    return "\n".join(out)

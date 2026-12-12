@@ -413,6 +413,20 @@ def _sp_vs_bsp(fs, sp, bsp, y, exam, pb, cb) -> list[str]:
                        f"back all at SP {roi(m, sp, 0)} · at BSP {roi(m, bsp, 0.02)}")
     out.append(f"  THE LIVE RULE picks n{int(live.sum())}: at bookie SP {roi(live, sp, 0)} · at BSP {roi(live, bsp, 0.02)} · "
                f"at the night-before price {roi(live, fs, 0)}")
+    # Harry's theory: when SP and BSP agree, the horse has a good chance - our value picks by gap vs normal
+    gap = np.where(has, (1 + (bsp - 1) * 0.98) / np.where(sp > 1, sp, 1) - 1, 0.0)
+    rel = np.zeros_like(gap)
+    for lo, hi in ((1, 3), (3, 5), (5, 10), (10, 20), (20, 51)):
+        m = has & (sp >= lo) & (sp < hi)
+        if m.sum():
+            rel[m] = gap[m] - np.median(gap[m])
+    out.append("  OUR VALUE PICKS by the SP/BSP gap compared with normal for their price (live rule):")
+    for lo, hi, lab in ((-9, -0.03, "CLOSER than normal (3%+)"), (-0.03, 0.03, "about normal"),
+                        (0.03, 99, "WIDER than normal (3%+)")):
+        m = live & (rel >= lo) & (rel < hi)
+        if m.sum() >= 20:
+            out.append(f"    {lab:26} n{int(m.sum()):<5} won {y[m].mean():.0%} · at night-before price {roi(m, fs, 0)} · "
+                       f"at bookie SP {roi(m, sp, 0)} · at BSP {roi(m, bsp, 0.02)}")
     return out
 
 
