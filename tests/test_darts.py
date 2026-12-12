@@ -140,3 +140,32 @@ def test_dartsprobe_flags_accepted(flag):
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsprobe", lambda c: called.append(c)):
         m.main(["dartsprobe", flag])
     assert called
+
+
+def test_mc_probe(monkeypatch):
+    monkeypatch.setattr(darts.time, "sleep", lambda s: None)
+
+    class R:
+        def __init__(self, status, text):
+            self.status_code, self.text = status, text
+
+    def get(url):
+        if url.endswith("robots.txt"):
+            return R(200, "User-agent: *\nDisallow: /admin")
+        return R(200, '<div class="match row"><span class="player">Nathan Aspinall</span>'
+                      '<span class="avg" style="x">99.26</span></div>')
+
+    out = darts.mc_probe(get)
+    assert "Disallow: /admin" in out and "match×1" in out and "Nathan Aspinall" in out and "99.26" in out
+    assert 'style="x"' not in out
+    assert "not found" in darts.mc_probe(get, name="Nobody")
+
+
+def test_mc_flag():
+    from unittest import mock
+
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsprobe", lambda c: called.append(c)):
+        m.main(["dartsprobe", "--mc"])
+    assert called

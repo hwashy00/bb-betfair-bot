@@ -322,3 +322,38 @@ def scripts_info(page: str) -> str:
     if apis:
         out.append("  api urls: " + ", ".join(apis))
     return "\n".join(out)
+
+
+def mc_probe(get=None, day: str = "2019/09/14", name: str = "Aspinall") -> str:
+    """Mastercaller: robots.txt + the raw HTML layout around one known match on one matchcenter day page."""
+    if get is None:
+        import requests
+
+        def get(url):
+            return requests.get(url, headers=UA, timeout=30)
+    out = ["MASTERCALLER PROBE"]
+    try:
+        r = get("https://mastercaller.com/robots.txt")
+        out.append(f"robots.txt HTTP {r.status_code}:")
+        out += ["  " + ln for ln in r.text.splitlines()[:30]]
+    except Exception as e:  # noqa: BLE001
+        out.append(f"robots.txt ERROR {str(e)[:120]}")
+    time.sleep(2)
+    url = f"https://mastercaller.com/matchcenter/{day}"
+    try:
+        r = get(url)
+        page = r.text
+        out.append(f"\n{url}: HTTP {r.status_code}, {len(page) // 1024} KB")
+        classes = Counter(c for cs in re.findall(r'class="([^"]+)"', page) for c in cs.split())
+        out.append("top classes: " + ", ".join(f"{c}×{n}" for c, n in classes.most_common(30)))
+        i = page.find(name)
+        if i < 0:
+            out.append(f"'{name}' not found on the page")
+        else:
+            body = re.sub(r"\s+", " ", page[max(0, i - 2500):i + 1500])
+            body = re.sub(r'(src|srcset|style)="[^"]*"', "", body)
+            out.append(f"HTML around '{name}':")
+            out.append(body)
+    except Exception as e:  # noqa: BLE001
+        out.append(f"{url} ERROR {str(e)[:120]}")
+    return "\n".join(out)

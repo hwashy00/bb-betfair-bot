@@ -1799,6 +1799,9 @@ def cmd_dartsprobe(cfg: Config) -> None:
     if "--files" in sys.argv:  # which 'Other Sports' MATCH_ODDS files are darts (downloads ~450 small files)
         print(darts.sample_files(_bf(cfg)))
         return
+    if "--mc" in sys.argv:  # Mastercaller robots.txt + raw layout of one matchcenter day page
+        print(darts.mc_probe())
+        return
     if "--pages" in sys.argv:  # one Orakel result page + Mastercaller tournament/matchcenter, scripts included
         print(darts.page_probe())
         return
@@ -1903,6 +1906,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--files", action="store_true", help="dartsprobe: sample Other Sports files for darts")
     ap.add_argument("--pages", action="store_true", help="dartsprobe: result-page probe (Orakel, Mastercaller)")
     ap.add_argument("--web", action="store_true", help="dartsprobe: websites only")
+    ap.add_argument("--mc", action="store_true", help="dartsprobe: Mastercaller robots + page layout")
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
     ap.add_argument("--extra", action="store_true", help="dartsbfdl: handicap/totals/180s markets for known darts events")
