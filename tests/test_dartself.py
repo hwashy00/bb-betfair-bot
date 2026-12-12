@@ -81,5 +81,7 @@ def test_hours_and_dissect():
     assert "open 5.00-10.00        n2" in out
     assert "opened 12-36h before" in out and "opened <3h before off" in out
     assert "<5 pre-play trades" in out and "15+ trades" in out
-    assert "still ~there at 10am   n1" in out and "@10am price" in out and "gone by 10am (-5%+) n1" in out
+    lines = {ln.strip().split("  ")[0]: ln for ln in out.splitlines()}
+    assert " n1 " in lines["still ~there at 10am"] and " n1 " in lines["gone by 10am (-5%+)"]
+    assert "@10am price" in out
     assert e._dissect([], {}) == []
