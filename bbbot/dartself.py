@@ -33,7 +33,8 @@ def norm(name: str) -> str:
 
 def matches(db) -> list[dict]:
     """One dict per match, time order, both runners with prices."""
-    sql = """SELECT m.market_id, m.day, COALESCE(m.inplay_at, m.sched), r.name, r.won, r.open, r.pre
+    sql = """SELECT m.market_id, m.day, COALESCE(m.inplay_at, m.sched), r.name, r.won, r.open, r.pre,
+                    r.am10, r.open_at, r.ticks
              FROM dbf m JOIN dbf_run r USING (market_id)
              WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%'
                AND m.day >= '2019-01-01' AND m.day <= date('now')
@@ -41,18 +42,28 @@ def matches(db) -> list[dict]:
              ORDER BY 3, 1, r.sel"""
     by = defaultdict(list)
     order = []
-    for mid, day, t, name, won, op, pre in db.execute(sql):
+    for mid, day, t, name, won, op, pre, am10, open_at, ticks in db.execute(sql):
         if mid not in by:
             order.append((mid, day, t))
-        by[mid].append((norm(name), won, op, pre))
+        by[mid].append((norm(name), won, op, pre, am10, _hours(open_at, t), ticks or 0))
     out = []
     for mid, day, t in order:
         rs = by[mid]
         if len(rs) != 2 or sum(r[1] for r in rs) != 1 or rs[0][0] == rs[1][0]:
             continue
         out.append({"id": mid, "day": day, "p": [r[0] for r in rs], "won": [r[1] for r in rs],
-                    "open": [r[2] for r in rs], "pre": [r[3] for r in rs]})
+                    "open": [r[2] for r in rs], "pre": [r[3] for r in rs], "am10": [r[4] for r in rs],
+                    "open_h": [r[5] for r in rs], "ticks": [r[6] for r in rs]})
     return out
+
+
+def _hours(a, b):
+    """Hours from a to b (ISO strings), None if either is missing."""
+    from datetime import datetime
+    try:
+        return (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return None
 
 
 def market_prob(prices) -> float | None:
@@ -141,7 +152,8 @@ def report(ms) -> str:
         out.append(f"  {label:22} {_avg_ll([(fn(r), r['won'][0]) for r in both]):.4f}  (n {len(both)})")
 
     # all-runner win rate by price bucket (test period) for 'vs same price'
-    for when in ("open", "pre"):
+    blend_open_picks = []
+    for when in ("open", "am10", "pre"):
         base = defaultdict(lambda: [0, 0])
         for r in test:
             for i in (0, 1):
@@ -158,12 +170,55 @@ def report(ms) -> str:
                     price = r[when][i]
                     if price and 1.01 <= price <= 50 and price >= EDGE / pi:
                         picks[r["day"][:4]].append((price, r["won"][i]))
-            out += ["", f"BETS: {model} vs Betfair {'OPENING' if when == 'open' else 'LAST PRE-PLAY'} price "
-                        f"(back when price >= {EDGE:.2f} x our fair price)"]
+                        if model == "blend" and when == "open":
+                            blend_open_picks.append((r, i, price))
+            label = {"open": "OPENING", "am10": "10AM", "pre": "LAST PRE-PLAY"}[when]
+            out += ["", f"BETS: {model} vs Betfair {label} price (back when price >= {EDGE:.2f} x our fair price)"]
             for y in sorted(picks) + ["ALL"]:
                 ps = [x for v in picks.values() for x in v] if y == "ALL" else picks[y]
                 out.append(_line(y, ps, base))
+    out += _dissect(blend_open_picks, f)
     return "\n".join(out)
+
+
+def _dissect(picks, f) -> list[str]:
+    """Where do the blend-vs-OPENING bets come from? If the edge lives only in stale, thin first trades
+    (one small bet a day early) it isn't real money. Same bets, split up; 'base' = all test runners."""
+    if not picks:
+        return []
+    out = ["", "BLEND vs OPENING - WHERE THE BETS COME FROM (same bets as above, split)"]
+
+    def show(label, sel):
+        bets = [(price, r["won"][i]) for r, i, price in sel]
+        out.append(_line(label[:22].ljust(22), bets, defaultdict(lambda: [0, 0])).replace(" vs same price 0.00", ""))
+
+    for lo, hi in ((1.01, 2.0), (2.0, 3.0), (3.0, 5.0), (5.0, 10.0), (10.0, 51.0)):
+        sel = [x for x in picks if lo <= x[2] < hi]
+        if sel:
+            show(f"open {lo:.2f}-{hi:.2f}", sel)
+    for lo, hi, lab in ((None, 3, "opened <3h before off"), (3, 12, "opened 3-12h before"),
+                        (12, 36, "opened 12-36h before"), (36, 1e9, "opened 36h+ before")):
+        sel = [x for x in picks if x[0]["open_h"][x[1]] is not None
+               and (lo is None or x[0]["open_h"][x[1]] >= lo) and x[0]["open_h"][x[1]] < hi]
+        if sel:
+            show(lab, sel)
+    for lo, hi, lab in ((0, 5, "<5 pre-play trades"), (5, 15, "5-14 trades"), (15, 10 ** 6, "15+ trades")):
+        sel = [x for x in picks if lo <= x[0]["ticks"][x[1]] < hi]
+        if sel:
+            show(lab, sel)
+    held = [x for x in picks if x[0]["am10"][x[1]] and x[0]["am10"][x[1]] >= x[2] * 0.95]
+    gone = [x for x in picks if x[0]["am10"][x[1]] and x[0]["am10"][x[1]] < x[2] * 0.95]
+    if held:
+        show("still ~there at 10am", held)
+        out.append("    (same bets settled at the 10am price instead:)")
+        out.append(_line("  @10am price".ljust(22), [(r["am10"][i], r["won"][i]) for r, i, _ in held],
+                         defaultdict(lambda: [0, 0])).replace(" vs same price 0.00", ""))
+    if gone:
+        show("gone by 10am (-5%+)", gone)
+    out.append(_line("  ALL @ last pre-play".ljust(22), [(r["pre"][i], r["won"][i]) for r, i, _ in picks
+                                                        if r["pre"][i]], defaultdict(lambda: [0, 0]))
+               .replace(" vs same price 0.00", ""))
+    return out
 
 
 def _line(label, bets, base) -> str:

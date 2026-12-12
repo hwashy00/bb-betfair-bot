@@ -70,3 +70,16 @@ def test_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartself", lambda c: called.append(c)):
         m.main(["dartself"])
     assert called
+
+
+def test_hours_and_dissect():
+    assert e._hours("2026-11-14T13:00+00:00", "2026-11-15T13:00+00:00") == 24
+    assert e._hours(None, "2026-11-15T13:00+00:00") is None
+    r = {"won": [1, 0], "am10": [6.5, 1.2], "pre": [5.0, 1.25], "open_h": [30.0, 30.0], "ticks": [3, 3]}
+    r2 = {"won": [0, 1], "am10": [4.0, 1.4], "pre": [4.0, 1.4], "open_h": [2.0, 2.0], "ticks": [20, 20]}
+    out = "\n".join(e._dissect([(r, 0, 6.0), (r2, 0, 6.0)], {}))
+    assert "open 5.00-10.00        n2" in out
+    assert "opened 12-36h before" in out and "opened <3h before off" in out
+    assert "<5 pre-play trades" in out and "15+ trades" in out
+    assert "still ~there at 10am   n1" in out and "@10am price" in out and "gone by 10am (-5%+) n1" in out
+    assert e._dissect([], {}) == []
