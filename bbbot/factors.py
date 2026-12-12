@@ -655,7 +655,38 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     # Irish raider
     if t["region"] == "GB" and last and last["region"] == "IRE":
         f["Irish raider"] = "yes"
+
+    # what it takes to win at THIS course (Harry's track read), top grades only: in Class 1-3 the market
+    # under-rates it a little (score 5-6 vs same price 1.02, 0-2 just 0.95; stays further at a stiff Class 3 1.06)
+    m_cls = re.search(r"(\d)", str(t.get("cls") or ""))
+    if m_cls and int(m_cls.group(1)) <= 3 and prev:
+        f.update(_track_fit(t, prev, grp))
     return f
+
+
+def _track_fit(t: dict, prev: list[dict], grp: str) -> dict:
+    from .trackfit import _key, _side, hand
+    dist = t.get("dist")
+    if not dist or grp == "?":
+        return {}
+    pl = [p for p in prev if not p["nf"] and p["pos"] is not None and p["pos"] <= 3]
+    ck, hd, sd = _key(t["course"]), hand(t["course"]), _side(t["going"])
+    box = {"course": any(_key(p["course"]) == ck for p in pl)}
+    if grp == "stiff":
+        box["trip"] = any(p.get("dist") and p["dist"] >= dist + 2 for p in pl)
+    elif grp == "sharp":
+        box["trip"] = any(p.get("dist") and p["dist"] <= dist for p in pl)
+    else:
+        box["trip"] = any(p.get("dist") and abs(p["dist"] - dist) <= 2 for p in pl)
+    box["similar"] = any(track_group(p["course"], p["type"]) == grp for p in pl)
+    box["direction"] = any(hand(p["course"]) == hd for p in pl)
+    box["jumping"] = code(t["type"]) == "F" or not any(p.get("err") or p["nf"] for p in prev[-4:])
+    box["going"] = any(_side(p["going"]) == sd for p in pl)
+    score = sum(box.values())
+    out = {"TOP-GRADE track fit": "0-2" if score <= 2 else "3-4" if score <= 4 else "5-6"}
+    if grp == "stiff":
+        out["TOP-GRADE stays further, stiff track"] = "yes" if box["trip"] else "no"
+    return out
 
 
 RUN_SQL = """SELECT r.race_id, r.horse_id, r.horse, r.pos, r.nf, r.ovr, r.rating, r.rpr, r.bsp, r.wt, r.age, r.style,

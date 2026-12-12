@@ -357,6 +357,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
                     lab = f"{lo:.0%}+" if hi > 5 else f"{lo:.0%}-{hi:.0%}"
                     out.append(f"  edge {lab:8} {slab:6} " + line(pick, exam))
     out += _moves_section(hist, d, ii, fs, y, exam, samp, pb, line)
+    out += _sp_vs_bsp(fs, sp_ii, bsp_ii, y, exam, pb, np.array(d.cband, dtype=object)[ii] if d.cband else None)
     out += _lay_section(fs, bsp_ii, y, exam, samp, pb, line, np.array(d.cband, dtype=object)[ii] if d.cband else None,
                         p_form[ii])
     out += ["", "EACH-WAY on the exam (standard terms: 5-7 runners 2 places ¼ · 8+ 3 places ⅕ · handicaps 12-15 "
@@ -393,6 +394,26 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
     out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def _sp_vs_bsp(fs, sp, bsp, y, exam, pb, cb) -> list[str]:
+    """Bookie SP vs Betfair SP: how much bigger is BSP (after 2% commission) and what our value picks return at each."""
+    has = exam & (sp > 1) & (bsp > 1) & (bsp <= 50)
+    hc = np.array(["handicap" in str(c) and "non-handicap" not in str(c) for c in cb]) if cb is not None else has
+    live = has & (pb * fs >= 1.10) & (fs >= 5) & (fs <= 20) & hc
+
+    def roi(m, px, comm):
+        return f"{np.where(y[m] > 0, (px[m] - 1) * (1 - comm), -1.0).mean():+.1%}" if m.sum() else "-"
+    out = ["", "BOOKIE SP vs BETFAIR SP (exam runners with both). BSP shown after 2% commission:"]
+    for lo, hi, lab in ((1, 3, "under 2/1"), (3, 5, "2/1-4/1"), (5, 10, "4/1-9/1"), (10, 20, "9/1-19/1"), (20, 51, "20/1+")):
+        m = has & (sp >= lo) & (sp < hi)
+        if m.sum() >= 50:
+            ratio = np.median(1 + (bsp[m] - 1) * 0.98) / np.median(sp[m])
+            out.append(f"  SP {lab:9} n{int(m.sum()):<6} BSP (net) is {ratio - 1:+.0%} bigger than SP (median) · "
+                       f"back all at SP {roi(m, sp, 0)} · at BSP {roi(m, bsp, 0.02)}")
+    out.append(f"  THE LIVE RULE picks n{int(live.sum())}: at bookie SP {roi(live, sp, 0)} · at BSP {roi(live, bsp, 0.02)} · "
+               f"at the night-before price {roi(live, fs, 0)}")
+    return out
 
 
 def _lay_section(fs, bsp, y, exam, samp, pb, line, cb, pf) -> list[str]:

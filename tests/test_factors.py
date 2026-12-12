@@ -91,3 +91,12 @@ def test_old_index_without_draw_column_still_works(tmp_path):
     h.db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT)")
     assert "NULL AS draw" in run_sql(h.db)
     assert run_sql(h.db, RUN_SQL) != RUN_SQL
+
+
+def test_top_grade_track_fit_token():
+    from bbbot.factors import _track_fit
+    t = {"course": "Cheltenham", "type": "Chase", "going": "Soft", "dist": 20.0, "cls": "Class 2"}
+    prev = [{"course": "Cheltenham", "type": "Chase", "going": "Soft", "dist": 24.0, "pos": 2, "nf": 0, "err": 0},
+            {"course": "Newbury", "type": "Chase", "going": "Good", "dist": 20.0, "pos": 1, "nf": 0, "err": 0}]
+    f = _track_fit(t, prev, "stiff")
+    assert f["TOP-GRADE track fit"] == "5-6" and f["TOP-GRADE stays further, stiff track"] == "yes"
