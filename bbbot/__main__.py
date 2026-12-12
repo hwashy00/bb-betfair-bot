@@ -1871,6 +1871,36 @@ def cmd_dartsluck(cfg: Config) -> None:
     print(dartsluck.run(darts.connect(darts.db_file(cfg))) + f"\n({time.time() - t:.0f}s)")
 
 
+def cmd_dartsmcdl(cfg: Config) -> None:
+    """Mastercaller results with 3-dart averages -> darts.sqlite (mc_match). One page per day, 3s apart, resumable.
+    --day=YYYY-MM-DD: just print what one day parses to (nothing saved). --from= (default 2019-01-01) --to=
+    (default today). --summary: report what is stored."""
+    from datetime import date as _d
+
+    from . import darts, dartsmc
+
+    arg = lambda k, dflt: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k + "=")), dflt)  # noqa: E731
+    day = arg("--day", None)
+    if day:
+        for r in dartsmc.fetch_day(_d.fromisoformat(day)):
+            print(f"{r['tournament'][:28]:28} {r['round'] or '':14} {r['time'] or '':5} "
+                  f"{r['p1_name']} {r['p1_avg']} {r['p1_score']}-{r['p2_score']} {r['p2_name']} {r['p2_avg']}"
+                  f"  winner {r['winner']}")
+        return
+    db = darts.connect(darts.db_file(cfg))
+    if "--summary" not in sys.argv:
+        start = _d.fromisoformat(arg("--from", "2019-01-01"))
+        end = _d.fromisoformat(arg("--to", _d.today().isoformat()))
+        t = time.time()
+        days, n, errors = dartsmc.download(db, start, end)
+        print(f"fetched {days} days, {n} matches, {start} to {end}, in {(time.time() - t) / 60:.0f} min")
+        if errors:
+            print(f"ERRORS ({len(errors)}):")
+            for e in errors[:10]:
+                print("  " + e)
+    print(dartsmc.summary(db))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="bbbot")
     ap.add_argument("--edges", action="store_true", help="histreport: discover/confirm split test")
@@ -1942,7 +1972,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -1951,7 +1981,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself, "dartsluck": cmd_dartsluck}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself, "dartsluck": cmd_dartsluck, "dartsmcdl": cmd_dartsmcdl}[
         args.command
     ](cfg)
 

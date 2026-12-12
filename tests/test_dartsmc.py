@@ -1,0 +1,83 @@
+import sqlite3
+from datetime import date
+from unittest import mock
+
+from bbbot import dartsmc as mc
+
+SVG = '<svg xmlns="x" class="mr-1 w-4 h-4" viewBox="0 0 20 20"><path d="M10 18a8"/></svg>'
+
+
+def _player(slug, name, avg):
+    a = f'<div class="text-base">{avg}</div>' if avg is not None else ""
+    return (f'<div class="flex-1 order-1"><a href="https://mastercaller.com/players/{slug}" class="flex">'
+            f'<img class="border w-5" alt=""><span class="font-medium tracking-tight truncate">{name}</span></a> {a}</div>')
+
+
+def _box(n, colour):
+    return f'<div class="grid flex-shrink-0 place-items-center w-7 h-7 text-base font-semibold text-white {colour} rounded-md"> {n} </div>'
+
+
+def _match(t, p1, s1, c1, p2, s2, c2):
+    return (f'<span class="flex md:hidden">{SVG} {t} </span><span class="hidden md:flex">{SVG} {t} </span>'
+            + _player(*p1) + SVG + _box(s1, c1) + _box(s2, c2) + SVG + _player(*p2))
+
+
+PAGE = ('<h3 class="text-lg font-semibold text-yellow-500"> International Darts Open 2019 </h3>'
+        '<div class="md:pr-3 text-lg font-semibold bg-[#181818]"> Last 32 </div>'
+        + _match("13:00", ("nathan-aspinall", "Nathan Aspinall", "99.26"), 6, "bg-green-500",
+                 ("justin-pipe", "Justin Pipe", "96.79"), 3, "bg-red-500")
+        + _match("13:20", ("joe-cullen", "Joe Cullen", "91.00"), 2, "bg-red-500",
+                 ("dimitri-van-den-bergh", "Dimitri Van den Bergh", "94.10"), 6, "bg-green-500")
+        + '<h3 class="x"> Ukraine Open Men 2019 </h3>'
+        '<div class="md:pr-3 text-lg font-semibold bg-[#181818]"> Final </div>'
+        + _match("18:00", ("a-b", "A B", None), 5, "bg-green-500", ("c-d", "C D", None), 1, "bg-red-500")
+        + _match("20:00", ("e-f", "E F", "88.0"), "", "", ("g-h", "G H", "90.0"), "", "").replace(
+            '<div class="grid flex-shrink-0 place-items-center w-7 h-7 text-base font-semibold text-white  rounded-md">  </div>', ""))
+
+
+def test_parse_page():
+    rows = mc.parse(PAGE, "2019-09-14")
+    assert len(rows) == 4
+    a = rows[0]
+    assert (a["tournament"], a["round"], a["time"]) == ("International Darts Open 2019", "Last 32", "13:00")
+    assert (a["p1"], a["p1_avg"], a["p1_score"], a["p2"], a["p2_avg"], a["p2_score"], a["winner"]) == \
+        ("nathan-aspinall", 99.26, 6, "justin-pipe", 96.79, 3, 1)
+    assert rows[1]["winner"] == 2 and rows[1]["p2_name"] == "Dimitri Van den Bergh" and rows[1]["time"] == "13:20"
+    c = rows[2]
+    assert c["tournament"] == "Ukraine Open Men 2019" and c["round"] == "Final" and c["p1_avg"] is None
+    assert c["winner"] == 1 and c["p1_score"] == 5
+    d = rows[3]
+    assert d["p1_score"] is None and d["winner"] == 0 and d["p2_avg"] == 90.0
+
+
+def test_download_resumes_and_stops_on_errors(monkeypatch):
+    db = sqlite3.connect(":memory:")
+    calls = []
+
+    class R:
+        status_code, text = 200, PAGE
+
+    def get(url):
+        calls.append(url)
+        return R()
+
+    days, n, errors = mc.download(db, date(2019, 9, 14), date(2019, 9, 15), get=get, pause=0)
+    assert days == 2 and n == 8 and not errors
+    assert calls[0].endswith("/matchcenter/2019/09/14")
+    assert mc.download(db, date(2019, 9, 14), date(2019, 9, 15), get=get, pause=0)[0] == 0  # resumable
+    assert "days fetched 2, with matches 2" in mc.summary(db)
+
+    def bad(url):
+        raise OSError("blocked")
+
+    days, n, errors = mc.download(db, date(2020, 1, 1), date(2020, 3, 1), get=bad, pause=0)
+    assert errors[-1] == "stopped: 20 errors in a row" and days == 20
+
+
+def test_cli_day(capsys):
+    import bbbot.__main__ as m
+    with mock.patch.object(m, "Config"), mock.patch.object(mc, "fetch_day", lambda d: mc.parse(PAGE, d.isoformat())), \
+            mock.patch.object(m.sys, "argv", ["bbbot", "dartsmcdl", "--day=2019-09-14"]):
+        m.main(["dartsmcdl", "--day=2019-09-14"])
+    out = capsys.readouterr().out
+    assert "Nathan Aspinall 99.26 6-3 Justin Pipe 96.79  winner 1" in out
