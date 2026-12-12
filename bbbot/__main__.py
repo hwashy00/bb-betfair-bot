@@ -1160,6 +1160,8 @@ def cmd_steamers(cfg: Config) -> None:
                 steamers.run_favdrift(h, "F" if "--flat" in sys.argv else "HCB") if "--favdrift" in sys.argv else
                 steamers.run_plot(h, "F" if "--flat" in sys.argv else "HCB") if "--plot" in sys.argv else
                 steamers.run_tenmin(h, "F" if "--flat" in sys.argv else "HCB") if "--tenmin" in sys.argv else
+                __import__("bbbot.trackbias", fromlist=["run"]).run(h, "F" if "--flat" in sys.argv else "HCB",
+                                                                    str(base)) if "--trackbias" in sys.argv else
                 __import__("bbbot.weather", fromlist=["run_rain"]).run_rain(h, "F" if "--flat" in sys.argv else "HCB")
                 if "--rain" in sys.argv else
                 __import__("bbbot.weather", fromlist=["run_nr"]).run_nr(h, "F" if "--flat" in sys.argv else "HCB")
@@ -1909,6 +1911,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--formlines", action="store_true", help="steamers: collateral form in Class 1-3/graded races")
     ap.add_argument("--high", action="store_true", help="valuetest: top-grade model (GB Class 1-3 only)")
     ap.add_argument("--low", action="store_true", help="valuetest: lower-grade model (GB Class 4-7 only)")
+    ap.add_argument("--trackbias", action="store_true", help="steamers: track cheat sheets + track-fit backtest")
     ap.add_argument("--rain", action="store_true", help="steamers: rain after the going was declared")
     ap.add_argument("--nr", action="store_true", help="steamers: non-runners changing the pace")
     ap.add_argument("--yardday", action="store_true", help="steamers: top trainers/jockeys through the day")
