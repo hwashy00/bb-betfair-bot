@@ -85,3 +85,27 @@ def test_hours_and_dissect():
     assert " n1 " in lines["still ~there at 10am"] and " n1 " in lines["gone by 10am (-5%+)"]
     assert "@10am price" in out
     assert e._dissect([], {}) == []
+
+
+def test_sweep_runs():
+    out = e.sweep(e.matches(_db()))
+    assert "split 2023 · min 10" in out and "split 2024 · min 40" in out
+    assert "edge 1.05 cap 10" in out and "edge 1.10 cap 50" in out and "edge 1.30 cap 10" in out
+    assert "A/E@pre" in out or "no bets" in out
+
+
+def test_blend_open_bets_respects_cap_and_split():
+    r = {"day": "2024-05-01", "n": (30, 30), "open": [12.0, 1.05], "pre": [11.0, 1.06], "won": [1, 0], "diff": 0.0}
+    f = {"a": 0.5, "b": 0.0}  # heavy shrink: the 12.0 outsider looks big
+    assert e.blend_open_bets([r], f, "2024-01-01", 20, 1.10, 10.0) == []
+    assert e.blend_open_bets([r], f, "2024-01-01", 20, 1.10, 50.0) == [("2024-05-01", 12.0, 1, 11.0)]
+    assert e.blend_open_bets([r], f, "2025-01-01", 20, 1.10, 50.0) == []
+    assert e._sum([])["n"] == 0
+
+
+def test_cli_sweep_flag():
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartself", lambda c: called.append(c)):
+        m.main(["dartself", "--sweep"])
+    assert called

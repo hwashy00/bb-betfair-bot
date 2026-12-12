@@ -1851,7 +1851,11 @@ def cmd_dartself(cfg: Config) -> None:
     from . import darts, dartself
 
     t = time.time()
-    print(dartself.run(darts.connect(darts.db_file(cfg))) + f"\n({time.time() - t:.0f}s)")
+    db = darts.connect(darts.db_file(cfg))
+    if "--sweep" in sys.argv:  # robustness: same rule under many settings
+        print(dartself.sweep(dartself.matches(db)) + f"\n({time.time() - t:.0f}s)")
+        return
+    print(dartself.run(db) + f"\n({time.time() - t:.0f}s)")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1894,6 +1898,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
     ap.add_argument("--extra", action="store_true", help="dartsbfdl: handicap/totals/180s markets for known darts events")
     ap.add_argument("--summary", action="store_true", help="dartsbfdl: report what is stored")
+    ap.add_argument("--sweep", action="store_true", help="dartself: robustness sweep of the blend-vs-opening rule")
     ap.add_argument("--comm", default=None, help="formscan: Betfair commission, e.g. 0.02")
     ap.add_argument("--odds", action="store_true", help="statsprobe: check historical corner / card odds instead")
     ap.add_argument("--top5", action="store_true", help="gapmodel: only the 5 leagues with Understat xG")

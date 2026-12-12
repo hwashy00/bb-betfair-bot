@@ -108,11 +108,11 @@ def blend(m, a, b) -> float | None:
     return 1 / (1 + math.exp(-(a * _logit(pm) + b * m["diff"] / 400 * math.log(10))))
 
 
-def fit(ms) -> dict:
+def fit(ms, split: str = SPLIT, min_m: int = MIN_MATCHES) -> dict:
     """K by Elo log loss on train (rated pairs only); then a, b for the blend by a coarse grid on train."""
     best_k = min(KS, key=lambda k: _avg_ll([(r["elo"], r["won"][0]) for r in elo_pass(ms, k)
-                                           if r["day"] < SPLIT and min(r["n"]) >= MIN_MATCHES]))
-    rated = [r for r in elo_pass(ms, best_k) if r["day"] < SPLIT and min(r["n"]) >= MIN_MATCHES
+                                           if r["day"] < split and min(r["n"]) >= min_m]))
+    rated = [r for r in elo_pass(ms, best_k) if r["day"] < split and min(r["n"]) >= min_m
              and market_prob(r["open"]) is not None]
     grid = [(a / 10, b / 20) for a in range(6, 13) for b in range(0, 11)]
     a, b = min(grid, key=lambda ab: _avg_ll([(blend(r, *ab), r["won"][0]) for r in rated])) if rated else (1.0, 0.0)
@@ -236,3 +236,64 @@ def _line(label, bets, base) -> str:
 
 def run(db) -> str:
     return report(matches(db))
+
+
+# ---------------------------------------------------------------- robustness sweep
+
+def blend_open_bets(rows, f, split, min_m, edge, cap) -> list[tuple]:
+    """Blend-vs-OPENING bets on test matches: (day, open price, won, last pre-play price)."""
+    out = []
+    for r in rows:
+        if r["day"] < split or min(r["n"]) < min_m:
+            continue
+        p0 = blend(r, f["a"], f["b"])
+        if p0 is None:
+            continue
+        for i, pi in ((0, p0), (1, 1 - p0)):
+            price = r["open"][i]
+            if price and 1.01 <= price <= cap and price >= edge / pi:
+                out.append((r["day"], price, r["won"][i], r["pre"][i]))
+    return out
+
+
+def _sum(bets) -> dict:
+    n = len(bets)
+    if not n:
+        return {"n": 0}
+    wins = sum(b[2] for b in bets)
+    pnl = sum((b[1] - 1) * (1 - COMM) if b[2] else -1 for b in bets)
+    exp = sum(1 / b[1] for b in bets)
+    var = sum((1 / b[1]) * (1 - 1 / b[1]) for b in bets)
+    pre = [b for b in bets if b[3]]
+    return {"n": n, "roi": pnl / n, "ae": wins / exp, "z": (wins - exp) / math.sqrt(var) if var else 0.0,
+            "ae_pre": sum(b[2] for b in pre) / sum(1 / b[3] for b in pre) if pre else 0.0}
+
+
+def sweep(ms) -> str:
+    """Same blend-vs-opening rule under many settings. A real edge holds across most of them and in every test
+    year; one lucky combination doesn't. Each row: all test bets, then A/E per test year, then 'A/E@pre' = the
+    same picks judged against the last pre-play price (>1 = they beat even the closing market)."""
+    out = ["DARTS BLEND vs OPENING - ROBUSTNESS SWEEP",
+           "split = first test day (model fitted only before it) · min = rated matches each player needs ·",
+           "edge = opening price must be >= edge x our fair price · cap = max price backed", ""]
+    for split in ("2023-01-01", "2024-01-01"):
+        for min_m in (10, 20, 40):
+            f = fit(ms, split, min_m)
+            rows = elo_pass(ms, f["k"])
+            out.append(f"split {split[:4]} · min {min_m} · fitted K={f['k']} a={f['a']:.1f} b={f['b']:.2f}")
+            for cap in (10.0, 50.0):
+                for edge in (1.05, 1.10, 1.15, 1.20, 1.30):
+                    if cap == 50.0 and edge != 1.10:
+                        continue
+                    bets = blend_open_bets(rows, f, split, min_m, edge, cap)
+                    t = _sum(bets)
+                    if not t["n"]:
+                        out.append(f"  edge {edge:.2f} cap {cap:.0f}: no bets")
+                        continue
+                    years = sorted({b[0][:4] for b in bets})
+                    per = " ".join(f"{y[2:]}:{_sum([b for b in bets if b[0].startswith(y)])['ae']:.2f}"
+                                   for y in years)
+                    out.append(f"  edge {edge:.2f} cap {cap:2.0f}: n{t['n']:<5} ROI {t['roi']:+6.1%} A/E {t['ae']:.2f} "
+                               f"z {t['z']:+.1f} A/E@pre {t['ae_pre']:.2f} | {per}")
+            out.append("")
+    return "\n".join(out)
