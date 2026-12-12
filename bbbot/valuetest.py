@@ -574,7 +574,7 @@ def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40) 
     return out
 
 
-def _late_rule(db, d, ii, y, exam, value, live, line) -> list[str]:
+def _late_rule(db, d, ii, y, exam, value, live, line, d_fs=None) -> list[str]:
     """The paper bot's exact rule with REAL late prices (bflate: 10 min and 1 min before the actual off):
     skip if the 1-min price is 10%+ shorter than the 10-min price, else back - at the 1-min price or at BSP."""
     from .factors import _bfnorm, _clean_course
@@ -606,6 +606,7 @@ def _late_rule(db, d, ii, y, exam, value, live, line) -> list[str]:
         return f"{np.where(y[pick] > 0, (px[pick] - 1) * 0.98, -1.0).mean():+.1%}"
     skip = has & (p1 * 1.10 <= p10)
     bet = has & ~skip
+    fs_ = d_fs if d_fs is not None else None
     out = ["", f"  THE PAPER BOT'S RULE WITH REAL 1-MIN PRICES ({int((has & exam).sum()):,} exam runs with late prices)."
            " Skip if 10%+ shorter at 1 min than at 10 min:"]
     for lab, base in (("all value picks", value), ("THE LIVE RULE", live)):
@@ -614,6 +615,24 @@ def _late_rule(db, d, ii, y, exam, value, live, line) -> list[str]:
             if pick.sum() >= 15:
                 out.append(f"    {lab:16} {g:19} " + line(pick, exam).split(" · ROI")[0]
                            + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
+    if fs_ is not None:
+        out.append("  BIG DRIFTERS from the bookie's opening price to the 1-min Betfair price (bot BETS only, live rule):")
+        ratio = np.where(fs_ > 0, p1 / np.where(fs_ > 0, fs_, 1), 0)
+        for lo, hi, lab in ((0, 1.5, "under 1.5x opening"), (1.5, 2.0, "1.5-2x"), (2.0, 3.0, "2-3x"),
+                            (3.0, 99, "3x+ (e.g. 12/1 -> 40/1+)")):
+            pick = live & bet & (ratio >= lo) & (ratio < hi)
+            if pick.sum() >= 15:
+                out.append(f"    {lab:26} " + line(pick, exam).split(" · ROI")[0]
+                           + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
+            else:
+                out.append(f"    {lab:26} n{int(pick.sum())} (too few)")
+        for cap in (2.0, 3.0):
+            pick = live & bet & (ratio < cap)
+            out.append(f"    BOT RULE + skip if {cap:.0f}x+ opening  " + line(pick, exam).split(" · ROI")[0]
+                       + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
+        pick = live & bet & (p1 <= 31)
+        out.append("    BOT RULE + skip if over 30/1 at 1 min " + line(pick, exam).split(" · ROI")[0]
+                   + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
     return out
 
 
@@ -669,7 +688,7 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
                 out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
     out += _still_value(fs, pb, bsp, mv, y, exam, has, hc, line)
     out += _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc)
-    out += _late_rule(db, d, ii, y, exam, value, live, line)
+    out += _late_rule(db, d, ii, y, exam, value, live, line, fs)
     out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
     for s_ in ("F", "P", "M", "H"):
         for g, m in (("all", np.ones(n, bool)), ("backed 10%+", mv <= -0.10 / 1.10), ("not backed", mv > -0.10 / 1.10)):
