@@ -90,13 +90,15 @@ def run(hist, codes: str = "HCB", sheet_dir: str | None = None) -> str:
     rows = collect(hist, codes)
     if not rows:
         return "No data matched - needs the factor index, race comments (styles) and Betfair history."
-    train = [r for r in rows if r["day"] <= TRAIN_END]
-    test = [r for r in rows if r["day"] > TRAIN_END]
+    days = sorted(r["day"] for r in rows)
+    cut = days[len(days) // 2]  # running styles only exist from 2024: learn on the first half, test on the second
+    train = [r for r in rows if r["day"] <= cut]
+    test = [r for r in rows if r["day"] > cut]
     prof_tr = profiles(train)
     prof_te = profiles(test)
     # stability: same lean in both periods?
     both = [(prof_tr[k][0], prof_te[k][0], min(prof_tr[k][1], prof_te[k][1])) for k in prof_tr if k in prof_te]
-    strong = [(a, b) for a, b, n in both if n >= 300 and (a >= 1.08 or a <= 0.93)]
+    strong = [(a, b) for a, b, n in both if n >= 150 and (a >= 1.08 or a <= 0.93)]
     same = sum((a > 1) == (b > 1) for a, b in strong)
     agg: dict = {}
     for r in test:
@@ -127,11 +129,12 @@ def run(hist, codes: str = "HCB", sheet_dir: str | None = None) -> str:
             return -1 if r["front"] else 1
         return 0
     lab = "FLAT/AW" if codes == "F" else "JUMPS"
-    out = [f"TRACK BIAS CHEAT SHEETS · {lab} · bias learned on 2016-21, tested on 2022-26 races it never saw",
+    out = [f"TRACK BIAS CHEAT SHEETS · {lab} · bias learned on {days[0]} to {cut}, tested on {cut} to {days[-1]} "
+           "(races it never saw)",
            "bias = how front-runners/prominent did vs their price ÷ how mid-division/held-up did (>1 = front)",
-           f"STABLE? {same} of {len(strong)} course-goings with a clear lean in 2016-21 leaned the SAME way in 2022-26"
+           f"STABLE? {same} of {len(strong)} course-goings with a clear lean in the first half leaned the SAME way in the second"
            f" ({same / max(len(strong), 1):.0%}; 50% = pure chance)", "",
-           "TRACK FIT on 2022-26 (+1 = its usual style suits the course's bias on that going):"]
+           "TRACK FIT on the test half (+1 = its usual style suits the course's bias on that going):"]
     for v, name in ((1, "+1 suits the bias"), (0, " 0 no clear bias"), (-1, "-1 against the bias")):
         out.append(f"  {name:22} " + block([r for r in test if fit(r) == v]))
     out.append("  suits it, by style:")
