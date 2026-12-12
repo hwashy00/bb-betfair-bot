@@ -3,7 +3,7 @@
 From the exam (unseen 2026 races): handicap value picks at BSP +13%; the ones backed 10%+ from 10 min
 before the off lost (-5%), the rest made about +21%. The bot watches each pick on Betfair:
   ~10 min before the scheduled off  -> notes the best back price
-  ~1 min before                     -> shortened 10%+ ? SKIP : BET at BSP (paper - no money)
+  ~1 min before                     -> shortened 10%+ or over 30/1 ? SKIP : BET at BSP (paper - no money)
 then stores the actual BSP once the race has gone off. Results settle from the nightly results.
 Every decision goes to Telegram. Runs once a day from cron and exits after the last pick.
 
@@ -27,6 +27,7 @@ try:
 except Exception:  # noqa: BLE001
     _LONDON = None
 SHORTEN = 1.10  # skip if the 1-min price is 10%+ shorter than the 10-min price
+MAX_PRICE = 31.0  # skip anything over 30/1 at 1 min (exam: bets +19.9% -> +25.0% at BSP with this cap)
 AT_10 = timedelta(minutes=10, seconds=30)
 AT_1 = timedelta(seconds=75)
 GIVE_UP_BSP = timedelta(minutes=60)
@@ -119,6 +120,8 @@ def decide(p10: float | None, p1: float | None) -> str:
         return "missed"
     if p10 and p1 * SHORTEN <= p10:
         return "skip"
+    if p1 > MAX_PRICE:
+        return "long"
     return "bet"
 
 
@@ -135,7 +138,8 @@ def message(p: dict) -> str:
                 f"1m {p['p1']:.2f} ({p['p1'] / p['p10'] - 1:+.0%})")
     p10 = f"{p['p10']:.2f}" if p.get("p10") else "-"
     p1 = f"{p['p1']:.2f}" if p.get("p1") else "-"
-    head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "missed": "⚠️ missed (no price)"}
+    head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "long": "⏭️ SKIP (over 30/1)",
+            "missed": "⚠️ missed (no price)"}
     mv = ""
     if p.get("p10") and p.get("p1"):
         mv = f" ({p['p1'] / p['p10'] - 1:+.0%})"
@@ -260,7 +264,7 @@ class Bot:
                 log.exception("bspbot step")
             time.sleep(poll)
         bets = [p for p in picks if p["decision"] == "bet" and p["kind"] == "value"]
-        skips = [p for p in picks if p["decision"] == "skip"]
+        skips = [p for p in picks if p["decision"] in ("skip", "long")]
         hb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "holdup"]
         self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
                        f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
@@ -296,7 +300,7 @@ def report(hist) -> str:
     """Settled paper bets (and the skips/passes, to see whether the filter helps), from stored BSP + results."""
     ensure(hist.db)
     parts = []
-    for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"))),
+    for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"), ("long", "skipped over 30/1"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels))
         for dec, lab in labels:

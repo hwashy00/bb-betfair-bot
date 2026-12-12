@@ -29,6 +29,7 @@ def test_match_decide_and_step(tmp_path):
     assert {p["sel"] for p in picks} == {11, 21}
     assert bspbot.decide(10.0, 8.5) == "skip" and bspbot.decide(10.0, 9.5) == "bet" and bspbot.decide(None, 9) == "bet"
     assert bspbot.decide(10.0, None) == "missed"
+    assert bspbot.decide(40.0, 41.0) == "long" and bspbot.decide(30.0, 31.0) == "bet" and bspbot.decide(50.0, 40.0) == "skip"
 
     prices = {"1.1": [10.0, 8.0], "1.2": [20.0, 21.0]}
     bot = bspbot.Bot(SimpleNamespace(), h.db, FakeNote(), "2026-12-11")
