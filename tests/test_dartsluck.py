@@ -48,3 +48,46 @@ def test_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsluck", lambda c: called.append(c)):
         m.main(["dartsluck"])
     assert called
+
+
+def _mc(db, day, tm, tour, n1, a1, n2, a2, w):
+    from bbbot import dartsmc
+    dartsmc.ensure(db)
+    db.execute("INSERT INTO mc_match VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (day, tour, "R", tm, n1.lower(), n1, a1, 6 if w == 1 else 3, n2.lower(), n2, a2, 6 if w == 2 else 3, w))
+
+
+def test_stat_group():
+    assert L.stat_group(False, 4.0) == "lost, avg 3+ higher"
+    assert L.stat_group(False, 1.0) == "lost, avg 0-3 higher"
+    assert L.stat_group(False, -2.0) == "lost, avg lower"
+    assert L.stat_group(True, -0.5) == "won, avg lower"
+    assert L.stat_group(True, 5.0) == "won, avg 3+ higher"
+
+
+def test_previous_mc_twin_and_same_day_rounds():
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    _mc(db, "2026-11-01", "13:00", "PC 1", "Anna Smith", 99.0, "Bob Jones", 94.0, 2)   # Anna unlucky
+    _mc(db, "2026-11-04", "12:00", "PC 2", "Anna Smith", 90.0, "Carl Ray", 95.0, 1)    # Anna lucky win, round 1
+    _mc(db, "2026-11-04", "14:00", "PC 2", "Anna Smith", 92.0, "Dave Lee", 91.0, 2)    # round 2 (on Betfair)
+    tl = L.mc_timelines(db)
+    prev, twin = L.previous_mc(tl, "anna smith", "dave lee", "2026-11-04")
+    assert twin and prev[3] == "carl ray" and prev[4] is True and prev[5] == -5.0
+    prev, twin = L.previous_mc(tl, "anna smith", "zed", "2026-11-03")   # not on Mastercaller: last before the day
+    assert not twin and prev[3] == "bob jones" and prev[4] is False and prev[5] == 5.0
+    assert L.previous_mc(tl, "nobody", "x", "2026-11-03") == (None, False)
+
+
+def test_run_stats():
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    _mc(db, "2026-11-01", "13:00", "PC 1", "Anna Smith", 99.0, "Bob Jones", 94.0, 2)
+    _mc(db, "2026-11-05", "13:00", "PC 2", "Anna Smith", 95.0, "Carl Ray", 93.0, 1)
+    _add(db, "1.2", "2026-11-05", "Anna Smith", "Carl Ray", 1, [1.5], [3.0], pa=2.2, pb=1.7)
+    out = L.run_stats(db)
+    assert "found on Mastercaller: 1 of 1 (100%)" in out
+    assert "lost, avg 3+ higher      n1      wins 1" in out and "BY YEAR" in out
+    db2 = sqlite3.connect(":memory:")
+    dartsbf.ensure(db2)
+    assert "No Mastercaller matches" in L.run_stats(db2)

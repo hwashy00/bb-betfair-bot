@@ -113,3 +113,92 @@ def _depth(rows) -> list[str]:
                 buckets[b].append((r["open"], r["won"]))
         last[r["player"]] = r
     return [_line(f"in-play low {b}", stats(buckets[b])) for b in ("1.01-1.10", "1.10-1.20", "1.20-1.30")]
+
+
+# ---------------------------------------------------------------- the stats version (Mastercaller averages)
+
+STAT_GROUPS = ("lost, avg 3+ higher", "lost, avg 0-3 higher", "lost, avg lower",
+               "won, avg lower", "won, avg 0-3 higher", "won, avg 3+ higher")
+
+
+def stat_group(won: bool, diff: float) -> str:
+    """diff = own 3-dart average minus opponent's in the previous match."""
+    if won:
+        return "won, avg lower" if diff < 0 else "won, avg 0-3 higher" if diff < 3 else "won, avg 3+ higher"
+    return "lost, avg lower" if diff < 0 else "lost, avg 0-3 higher" if diff < 3 else "lost, avg 3+ higher"
+
+
+def mc_timelines(db) -> dict:
+    """player (normalised name) -> his Mastercaller matches in order: (day, time, tournament, opp, won, diff)."""
+    from .dartsmc import ensure as mc_ensure
+    mc_ensure(db)
+    tl = defaultdict(list)
+    for day, tm, tour, n1, a1, n2, a2, w in db.execute(
+            "SELECT day, time, tournament, p1_name, p1_avg, p2_name, p2_avg, winner FROM mc_match WHERE winner > 0"):
+        d = (a1 - a2) if a1 and a2 else None
+        tl[norm(n1)].append((day, tm or "", tour, norm(n2), w == 1, d))
+        tl[norm(n2)].append((day, tm or "", tour, norm(n1), w == 2, -d if d is not None else None))
+    for v in tl.values():
+        v.sort(key=lambda x: (x[0], x[2], x[1]))
+    return tl
+
+
+def _days(a: str, b: str) -> int:
+    return (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+
+def previous_mc(tl, player: str, opp: str, day: str):
+    """The player's Mastercaller match before this Betfair match. If the Betfair match itself is on Mastercaller
+    (same opponent, within a day), take the one just before it - that handles earlier rounds the same day."""
+    t = tl.get(player)
+    if not t:
+        return None, False
+    twin = next((i for i, x in enumerate(t) if x[3] == opp and abs(_days(x[0], day)) <= 1), None)
+    if twin is not None:
+        return (t[twin - 1] if twin > 0 else None), True
+    before = [x for x in t if x[0] < day]
+    return (before[-1] if before else None), False
+
+
+def run_stats(db) -> str:
+    rows = load(db)
+    tl = mc_timelines(db)
+    if not tl:
+        return "No Mastercaller matches yet - run dartsmcdl first."
+    # Betfair match -> both runners; opponent of each
+    by = defaultdict(list)
+    for r in rows:
+        by[r["market_id"]].append(r)
+    pairs, linked, total = [], 0, 0
+    for rs in by.values():
+        if len(rs) != 2:
+            continue
+        total += 1
+        found = False
+        for me, opp in ((rs[0], rs[1]), (rs[1], rs[0])):
+            prev, twin = previous_mc(tl, me["player"], opp["player"], me["day"])
+            found = found or twin
+            if prev and prev[5] is not None and 0 <= _days(prev[0], me["day"]) <= NEXT_DAYS:
+                pairs.append((stat_group(prev[4], prev[5]), me))
+        linked += found
+    out = ["DARTS 'UNLUCKY LOSERS' - STATS VERSION (Mastercaller 3-dart averages)",
+           f"Betfair matches found on Mastercaller: {linked} of {total} ({linked / total:.0%})" if total else "",
+           f"previous match within {NEXT_DAYS} days with both averages: {len(pairs)} next matches", ""]
+    if total and linked / total < 0.6:
+        out += ["⚠ under 60% of Betfair matches link to Mastercaller - names don't match well; treat with care.", ""]
+    for when, label in (("open", "OPENING"), ("pre", "LAST PRE-PLAY")):
+        out.append(f"NEXT MATCH, backed at the {label} price (group = how the previous match went)")
+        for g in STAT_GROUPS:
+            out.append(_line(g, stats([(r[when], r["won"]) for gg, r in pairs if gg == g])))
+        out.append("")
+    years = sorted({r["day"][:4] for _, r in pairs})
+    out.append("BY YEAR - A/E at opening / last pre-play price (n)")
+    for g in STAT_GROUPS:
+        parts = []
+        for y in years:
+            sel = [r for gg, r in pairs if gg == g and r["day"].startswith(y)]
+            so, sp = stats([(r["open"], r["won"]) for r in sel]), stats([(r["pre"], r["won"]) for r in sel])
+            if so["n"]:
+                parts.append(f"{y[2:]}:{so['ae']:.2f}/{sp['ae']:.2f}({so['n']})")
+        out.append(f"  {g:20} " + " ".join(parts))
+    return "\n".join(out)

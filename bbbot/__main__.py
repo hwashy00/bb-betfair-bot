@@ -1868,7 +1868,11 @@ def cmd_dartsluck(cfg: Config) -> None:
     from . import darts, dartsluck
 
     t = time.time()
-    print(dartsluck.run(darts.connect(darts.db_file(cfg))) + f"\n({time.time() - t:.0f}s)")
+    db = darts.connect(darts.db_file(cfg))
+    if "--stats" in sys.argv:  # unlucky = lost with the higher 3-dart average (Mastercaller)
+        print(dartsluck.run_stats(db) + f"\n({time.time() - t:.0f}s)")
+        return
+    print(dartsluck.run(db) + f"\n({time.time() - t:.0f}s)")
 
 
 def cmd_dartsmcdl(cfg: Config) -> None:
@@ -1938,6 +1942,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pages", action="store_true", help="dartsprobe: result-page probe (Orakel, Mastercaller)")
     ap.add_argument("--web", action="store_true", help="dartsprobe: websites only")
     ap.add_argument("--mc", action="store_true", help="dartsprobe: Mastercaller robots + page layout")
+    ap.add_argument("--stats", action="store_true", help="dartsluck: unlucky losers by 3-dart average")
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
     ap.add_argument("--extra", action="store_true", help="dartsbfdl: handicap/totals/180s markets for known darts events")
