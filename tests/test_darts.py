@@ -169,3 +169,18 @@ def test_mc_flag():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsprobe", lambda c: called.append(c)):
         m.main(["dartsprobe", "--mc"])
     assert called
+
+
+def test_mc_probe_custom_url(monkeypatch):
+    monkeypatch.setattr(darts.time, "sleep", lambda s: None)
+    seen = []
+
+    class R:
+        status_code, text = 200, "<div>Last 128 <span>Paul Krohne</span></div>"
+
+    def get(url):
+        seen.append(url)
+        return R()
+
+    out = darts.mc_probe(get, url="https://mastercaller.com/tournaments/x/results", name="Last 128")
+    assert seen[-1] == "https://mastercaller.com/tournaments/x/results" and "Paul Krohne" in out

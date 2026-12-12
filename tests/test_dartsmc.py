@@ -23,12 +23,15 @@ def _match(t, p1, s1, c1, p2, s2, c2):
 
 
 PAGE = ('<h3 class="text-lg font-semibold text-yellow-500"> International Darts Open 2019 </h3>'
+        '<div class="relative ml-auto"><a href="https://mastercaller.com/tournaments/international-darts-open/2019/results"'
+        ' class="font-semibold">See All Results</a></div>'
         '<div class="md:pr-3 text-lg font-semibold bg-[#181818]"> Last 32 </div>'
         + _match("13:00", ("nathan-aspinall", "Nathan Aspinall", "99.26"), 6, "bg-green-500",
                  ("justin-pipe", "Justin Pipe", "96.79"), 3, "bg-red-500")
         + _match("13:20", ("joe-cullen", "Joe Cullen", "91.00"), 2, "bg-red-500",
                  ("dimitri-van-den-bergh", "Dimitri Van den Bergh", "94.10"), 6, "bg-green-500")
         + '<h3 class="x"> Ukraine Open Men 2019 </h3>'
+        '<a href="https://mastercaller.com/tournaments/ukraine-open/2019-men/results">See All Results</a>'
         '<div class="md:pr-3 text-lg font-semibold bg-[#181818]"> Final </div>'
         + _match("18:00", ("a-b", "A B", None), 5, "bg-green-500", ("c-d", "C D", None), 1, "bg-red-500")
         + _match("20:00", ("e-f", "E F", "88.0"), "", "", ("g-h", "G H", "90.0"), "", "").replace(
@@ -81,3 +84,27 @@ def test_cli_day(capsys):
         m.main(["dartsmcdl", "--day=2019-09-14"])
     out = capsys.readouterr().out
     assert "Nathan Aspinall 99.26 6-3 Justin Pipe 96.79  winner 1" in out
+
+
+def test_result_links_and_events_table():
+    links = mc.result_links(PAGE)
+    assert links == [("International Darts Open 2019",
+                      "https://mastercaller.com/tournaments/international-darts-open/2019/results"),
+                     ("Ukraine Open Men 2019", "https://mastercaller.com/tournaments/ukraine-open/2019-men/results")]
+    db = sqlite3.connect(":memory:")
+    mc.ensure(db)
+    mc.save_links(db, links[:1], "2019-09-14")
+    mc.save_links(db, links[:1], "2019-09-13")
+    mc.save_links(db, links[:1], "2019-09-15")
+    assert db.execute("SELECT first_day, last_day FROM mc_events").fetchall() == [("2019-09-13", "2019-09-15")]
+
+
+def test_download_saves_links():
+    db = sqlite3.connect(":memory:")
+
+    class R:
+        status_code, text = 200, PAGE
+
+    mc.download(db, date(2019, 9, 14), date(2019, 9, 14), get=lambda u: R(), pause=0)
+    assert db.execute("SELECT COUNT(*) FROM mc_events").fetchone()[0] == 2
+    assert "tournaments with a results page: 2 (fetched 0)" in mc.summary(db)

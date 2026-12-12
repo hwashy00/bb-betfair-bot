@@ -46,6 +46,9 @@ def ensure(db) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS mc_p1 ON mc_match (p1, day)")
     db.execute("CREATE INDEX IF NOT EXISTS mc_p2 ON mc_match (p2, day)")
     db.execute("CREATE TABLE IF NOT EXISTS mc_days (day TEXT PRIMARY KEY, matches INTEGER, fetched TEXT)")
+    # every tournament's full results page (day pages only show part of a Players Championship: the final)
+    db.execute("""CREATE TABLE IF NOT EXISTS mc_events (url TEXT PRIMARY KEY, tournament TEXT, first_day TEXT,
+                  last_day TEXT, fetched TEXT, matches INTEGER)""")
     db.commit()
 
 
@@ -99,17 +102,40 @@ def parse(page: str, day: str) -> list[dict]:
     return out
 
 
+_LINK = re.compile(r'<h3[^>]*>\s*(?P<tour>[^<]+?)\s*</h3>'
+                   r'|href="(?P<url>https://mastercaller\.com/tournaments/[^"]+/results)"', re.S)
+
+
+def result_links(page: str) -> list[tuple[str, str]]:
+    """(tournament, its 'See All Results' url) for every tournament on a day page."""
+    out, tour = [], None
+    for m in _LINK.finditer(page):
+        if m.group("tour"):
+            tour = _html.unescape(m.group("tour")).strip()
+        elif tour and (not out or out[-1][1] != m.group("url")):
+            out.append((tour, m.group("url")))
+    return out
+
+
+def save_links(db, links, day: str) -> None:
+    for tour, url in links:
+        db.execute("""INSERT INTO mc_events (url, tournament, first_day, last_day) VALUES (?, ?, ?, ?)
+                      ON CONFLICT(url) DO UPDATE SET first_day = MIN(first_day, excluded.first_day),
+                      last_day = MAX(last_day, excluded.last_day)""", (url, tour, day, day))
+
+
 def _get(url):
     import requests
 
     return requests.get(url, headers=UA, timeout=30)
 
 
-def fetch_day(d: date, get=None) -> list[dict]:
+def fetch_day(d: date, get=None, with_links: bool = False):
     r = (get or _get)(f"{BASE}{d.year}/{d.month:02d}/{d.day:02d}")
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
-    return parse(r.text, d.isoformat())
+    rows = parse(r.text, d.isoformat())
+    return (rows, result_links(r.text)) if with_links else rows
 
 
 def save(db, rows) -> None:
@@ -135,8 +161,9 @@ def download(db, start: date, end: date, get=None, pause: float | None = None) -
             d += timedelta(days=1)
             continue
         try:
-            rows = fetch_day(d, get)
+            rows, links = fetch_day(d, get, with_links=True)
             save(db, rows)
+            save_links(db, links, iso)
             db.execute("INSERT OR REPLACE INTO mc_days VALUES (?, ?, datetime('now'))", (iso, len(rows)))
             db.commit()
             n += len(rows)
@@ -165,6 +192,8 @@ def summary(db) -> str:
     top = db.execute("""SELECT tournament, COUNT(*) FROM mc_match GROUP BY
                         rtrim(tournament, '0123456789 ') ORDER BY 2 DESC LIMIT 12""").fetchall()
     out.append("  biggest tournaments: " + ", ".join(f"{t[:30]}:{c}" for t, c in top))
+    ev = db.execute("SELECT COUNT(*), SUM(fetched IS NOT NULL) FROM mc_events").fetchone()
+    out.append(f"  tournaments with a results page: {ev[0]} (fetched {ev[1] or 0})")
     days = db.execute("SELECT COUNT(*), SUM(matches > 0) FROM mc_days").fetchone()
     out.append(f"  days fetched {days[0]}, with matches {days[1] or 0}")
     return "\n".join(out)

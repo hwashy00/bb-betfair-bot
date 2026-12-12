@@ -324,7 +324,7 @@ def scripts_info(page: str) -> str:
     return "\n".join(out)
 
 
-def mc_probe(get=None, day: str = "2019/09/14", name: str = "Aspinall") -> str:
+def mc_probe(get=None, day: str = "2019/09/14", name: str = "Aspinall", url: str | None = None) -> str:
     """Mastercaller: robots.txt + the raw HTML layout around one known match on one matchcenter day page."""
     if get is None:
         import requests
@@ -339,7 +339,7 @@ def mc_probe(get=None, day: str = "2019/09/14", name: str = "Aspinall") -> str:
     except Exception as e:  # noqa: BLE001
         out.append(f"robots.txt ERROR {str(e)[:120]}")
     time.sleep(2)
-    url = f"https://mastercaller.com/matchcenter/{day}"
+    url = url or f"https://mastercaller.com/matchcenter/{day}"
     try:
         r = get(url)
         page = r.text

@@ -1801,7 +1801,8 @@ def cmd_dartsprobe(cfg: Config) -> None:
         print(darts.sample_files(_bf(cfg)))
         return
     if "--mc" in sys.argv:  # Mastercaller robots.txt + raw layout of one matchcenter day page
-        print(darts.mc_probe())
+        arg = lambda k, dflt: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k + "=")), dflt)  # noqa: E731
+        print(darts.mc_probe(url=arg("--url", None), name=arg("--find", "Aspinall")))
         return
     if "--pages" in sys.argv:  # one Orakel result page + Mastercaller tournament/matchcenter, scripts included
         print(darts.page_probe())
@@ -1943,6 +1944,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--web", action="store_true", help="dartsprobe: websites only")
     ap.add_argument("--mc", action="store_true", help="dartsprobe: Mastercaller robots + page layout")
     ap.add_argument("--stats", action="store_true", help="dartsluck: unlucky losers by 3-dart average")
+    ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
+    ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
     ap.add_argument("--extra", action="store_true", help="dartsbfdl: handicap/totals/180s markets for known darts events")
