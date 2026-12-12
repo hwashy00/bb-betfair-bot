@@ -216,6 +216,15 @@ def run_late(hist, codes: str = "HCB") -> str:
     for i, (name, _a, _b) in enumerate(PERIODS):
         g = [r for r in rows if r[0] == i and _moved(r, P10, P1, -9, -0.10)]
         out.append(f"  {name} " + _late_stats(g, rate, P1))
+    out += ["", "🐢 HELD-UP horses backed 10%+ from 10 → 1 min, by price cap (1-min price):"]
+    held = [r for r in rows if r[1] == "H" and _moved(r, P10, P1, -9, -0.10)]
+    for cap, lab in ((999, "all prices"), (31.0, "30/1 or shorter"), (21.0, "20/1 or shorter"),
+                     (11.0, "10/1 or shorter")):
+        out.append(f"  {lab:16} " + _late_stats([r for r in held if r[P1] and r[P1] <= cap], rate, P1))
+    out.append(f"  {'over 30/1 only':16} " + _late_stats([r for r in held if r[P1] and r[P1] > 31.0], rate, P1))
+    for i, (name, _a, _b) in enumerate(PERIODS):
+        out.append(f"  30/1 or shorter, {name} " + _late_stats([r for r in held if r[0] == i and r[P1] and r[P1] <= 31.0],
+                                                             rate, P1))
     return "\n".join(out)
 
 
