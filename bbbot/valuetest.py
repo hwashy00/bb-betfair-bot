@@ -920,6 +920,11 @@ def fit_live(hist, path, min_count: int = 200, codes: str = "HCB") -> str:
     json.dump({"fitted": time.strftime("%Y-%m-%d"), "tokens": [d.names[k] for k in keep],
                "w": [float(x) for x in w_all], "blend": [float(x) for x in wb], "runs": int(n_all),
                "blend_runs": len(m)}, open(path, "w"))
+    try:  # keep each week's fit so a replay can use the model a past list was really made with
+        import shutil
+        shutil.copy(path, str(path).replace(".json", f"_{time.strftime('%Y-%m-%d')}.json"))
+    except OSError:
+        pass
     return (f"{'FLAT ' if codes == 'F' else ''}Value model saved: {T} factors from {n_all:,} runs · blend on {len(m):,} priced runs "
             f"(weight on form odds {wb[2]:.2f}) · {time.time() - t0:.0f}s")
 
