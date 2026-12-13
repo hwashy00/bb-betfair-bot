@@ -153,6 +153,8 @@ class Bot:
     def __init__(self, bf, db, note, day: str):
         self.bf, self.db, self.note, self.day = bf, db, note, day
         ensure(db)
+        # fail fast if a heavy job holds the DB: a 120s wait would miss other races' 1-min checks
+        db.execute("PRAGMA busy_timeout = 3000")
 
     def markets(self) -> list[dict]:
         f = self.bf.filters

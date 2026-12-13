@@ -760,6 +760,50 @@ def _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, bot, samp=None) -> lis
     return out
 
 
+def _ranking_section(d, ii, fs, pb, bsp, y, pick, samp) -> list[str]:
+    """Does ranking the day's list pick better bets? Each day's live-rule picks are ranked by a score and split
+    into the top / middle / bottom third OF THAT DAY, then ROI at the night-before bookie price and at BSP."""
+    n = len(ii)
+    cb = np.array(d.cband, dtype=object)[ii] if d.cband else np.array(["?"] * n, dtype=object)
+    days = np.array([d.key[i][0] for i in ii], dtype=object)
+    gap = pb * fs
+    band = np.where((fs >= 8) & (fs <= 12), 1.15, np.where(fs < 7, 0.85, 1.0))
+    irl = np.array([str(c).startswith("Ireland") for c in cb])
+    top_grade = np.array([str(c).startswith(("Class 1", "Class 3")) for c in cb])
+    scores = (("EDGE only (biggest edge first)", gap),
+              ("PRICE BAND only (7/1-11/1 first)", band + gap * 1e-3),
+              ("CLAUDE'S METHOD (edge x price band x Ireland x not Class 1-3)",
+               gap * band * np.where(irl, 1.10, 1.0) * np.where(top_grade, 0.90, 1.0)),
+              ("RANDOM order (the baseline)", np.random.default_rng(7).random(n)))
+    out = ["", "RANKING THE DAY'S LIST - each day's live-rule picks ranked, split into that day's top / middle / "
+           "bottom third (days with 3+ picks). ROI at the night-before bookie price · at BSP (exam):"]
+
+    def roi(m, px):
+        return np.where(y[m] > 0, px[m] - 1, -1.0).mean() if m.sum() else 0.0
+
+    for lab, sc in scores:
+        third = np.full(n, -1)
+        for day in np.unique(days[pick]):
+            idx = np.flatnonzero(pick & (days == day))
+            if len(idx) < 3:
+                continue
+            order = idx[np.argsort(-sc[idx], kind="stable")]
+            k = len(order)
+            for pos, j in enumerate(order):
+                third[j] = min(2, pos * 3 // k)
+        out.append(f"  {lab}:")
+        for t, name in ((0, "top third"), (1, "middle third"), (2, "bottom third")):
+            m = third == t
+            mb = m & (bsp > 1)
+            rb = np.where(y[mb] > 0, (bsp[mb] - 1) * 0.98, -1.0).mean() if mb.sum() else 0.0
+            extra = ""
+            if samp is not None and (m & samp).sum() >= 15:
+                extra = f" · random sample n{int((m & samp).sum())} night-before {roi(m & samp, fs):+.0%}"
+            out.append(f"    {name:13} n{int(m.sum()):<5} won {int(y[m].sum()):<4} · night-before {roi(m, fs):+6.1%}"
+                       f" · at BSP {rb:+6.1%}{extra}")
+    return out
+
+
 def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
     """Value picks split by what the Betfair market did from 10 min before the off to BSP, and by running style.
     The move is only known at the off, so the 'bet at BSP' column is the one a late bot could actually get
@@ -812,6 +856,7 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
                 out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
     out += _still_value(fs, pb, bsp, mv, y, exam, has, hc, line)
     out += _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc)
+    out += _ranking_section(d, ii, fs, pb, bsp, y, live & has, samp)
     out += _late_rule(db, d, ii, y, exam, value, live, line, fs)
     out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
     for s_ in ("F", "P", "M", "H"):
