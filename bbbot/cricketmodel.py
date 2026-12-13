@@ -290,6 +290,11 @@ CHASE_FEATS = ["target_vs_par", "wkts_1st_inns", "chase_bat_vs_bowl_sr", "chase_
 
 
 def break_price(ip: list, b1: int, k: int):
+    got = break_at(ip, b1, k)
+    return got[1] if got else None
+
+
+def break_at(ip: list, b1: int, k: int):
     """Betfair LTP for runner k during the innings break, or None.
     The break is found as a flat stretch (5+ minutes, prices within 4%) near where the first innings should end
     (balls in the 1st innings x over rate). Minutes with no trade carry the last price forward (max 3 minutes)."""
@@ -327,7 +332,7 @@ def break_price(ip: list, b1: int, k: int):
             m = e
         else:
             m += 1
-    return best[1] if best else None
+    return best
 
 
 def run_break(db, exam_from: str = "2023-01-01") -> str:
@@ -396,6 +401,11 @@ def run_break(db, exam_from: str = "2023-01-01") -> str:
     out.append("side check (blend 10%+): " + " | ".join(
         f"{lab} " + _line(sel, ex & (sel["side"] == s) & (sel["blend"] * sel["price"] >= 1.10), ex)
         for s, lab in ((0, "back chaser"), (1, "back defender"))))
+    pick10 = ex & (sel["blend"] * sel["price"] >= 1.10)
+    out.append("is it just 'back the outsider'? price band at the break: ALL sides | blend 10%+ bets")
+    for lo, hi in ((1.0, 1.5), (1.5, 2.0), (2.0, 3.0), (3.0, 5.0), (5.0, MAXP)):
+        band = (sel["price"] > lo) & (sel["price"] <= hi)
+        out.append(f"  {lo:>4}-{hi:<4} " + _line(sel, ex & band, ex) + " | " + _line(sel, pick10 & band, ex))
     out.append("market alone by side (all exam): " + " | ".join(
         f"{lab} " + _line(sel, ex & (sel["side"] == s), ex) for s, lab in ((0, "chaser"), (1, "defender"))))
     return "\n".join(out)
@@ -440,3 +450,89 @@ def run_sides(db) -> str:
     for lo, hi, lab in ((1.0, 1.8, "chaser odds-on"), (1.8, 2.3, "chaser near evens"), (2.3, MAXP, "chaser odds-against")):
         out.append(f"  {lab:20} " + _line(sel, ok & side & (sel["price"] > lo) & (sel["price"] <= hi), ok))
     return "\n".join(out)
+
+
+def run_lines(db) -> str:
+    """Mate's angle: always back UNDER on overs-runs lines. Actual runs from Cricsheet's over-by-over scores.
+    1st-innings lines at the last pre-off line; 2nd-innings lines at the innings break (break found from the match
+    odds price path, line = last trade on the line market at or before that minute)."""
+    import json as _json
+    mo = {}
+    for day, ev, mid, flip, ip in db.execute(
+            "SELECT c.day, c.event, l.match_id, l.flip, c.ip FROM cbf c JOIN cbf_link l ON l.market_id=c.market_id"
+            " WHERE l.ok=1"):
+        mo[(day, ev)] = (mid, ip)
+    cm = {m: (mt, meth, b1, d) for m, mt, meth, b1, d in
+          db.execute("SELECT match_id, mtype, method, b1, day FROM cm")}
+    co = defaultdict(dict)
+    for mid, inn, ovr, runs in db.execute("SELECT match_id, inn, ovr, runs FROM co"):
+        co[(mid, inn)][ovr] = runs
+    res = []  # (fmt, mtype, year, line, actual, early)
+    skipped = defaultdict(int)
+    for day, ev, mt, inn, ovr, pre, ip in db.execute("SELECT day, event, mtype, inn, ovr, line_pre, ip FROM cbl"):
+        got = mo.get((day, ev))
+        if not got:
+            skipped["no match odds link"] += 1
+            continue
+        mid, mo_ip = got
+        fmt, meth, b1, d = cm.get(mid, (None, None, None, None))
+        if fmt is None or meth:
+            skipped["no Cricsheet match / D-L"] += 1
+            continue
+        sc = co.get((mid, inn))
+        if not sc:
+            skipped["no over-by-over score"] += 1
+            continue
+        if inn == 1:
+            line = pre
+        else:
+            line = None
+            if mo_ip and b1:
+                br = break_at(_json.loads(mo_ip), b1, 0)
+                path = _json.loads(ip) if ip else []
+                if br:
+                    vals = [v for m, v in path if br[0] - 20 <= m <= br[0] + 2]
+                    line = vals[-1] if vals else None
+        if not line or line < 5:
+            skipped["no line at that time"] += 1
+            continue
+        last = max(sc)
+        early = ovr > last if ovr else False
+        actual = sc[last] if (ovr == 0 or early) else sc.get(ovr)
+        if actual is None or actual == line:
+            skipped["push / missing"] += 1
+            continue
+        res.append(("T20" if fmt in ("T20", "IT20") else "50-over", mt, d[:4], line, actual, early))
+    out = [f"ALWAYS BACK UNDER on overs-runs lines (evens, 2% commission) · {len(res)} markets · skipped: "
+           + ", ".join(f"{k} {v}" for k, v in skipped.items()),
+           "  market: n · under won % · ROI backing under · z · avg line / avg actual · (n that ended early)"]
+
+    def row(sub):
+        n = len(sub)
+        u = sum(a < ln for _, _, _, ln, a, _ in sub)
+        roi = (u * 0.98 - (n - u)) / n
+        z = (u - n / 2) / math.sqrt(n / 4)
+        return (f"n{n:<5} under {u / n:.1%} · ROI {roi:+.1%} · z {z:+.1f} · line {np.mean([r[3] for r in sub]):.1f}"
+                f" / actual {np.mean([r[4] for r in sub]):.1f} ({sum(r[5] for r in sub)} early)")
+    groups = defaultdict(list)
+    for r in res:
+        groups[(r[0], r[1])].append(r)
+    for fmt in ("T20", "50-over"):
+        out.append(f"{fmt}:")
+        keys = sorted([k for k in groups if k[0] == fmt], key=lambda k: (k[1][0], int(LINE_OVR(k[1]))))
+        for k in keys:
+            if len(groups[k]) >= 20:
+                out.append(f"  {k[1]:22} " + row(groups[k]))
+        allf = [r for r in res if r[0] == fmt]
+        if allf:
+            out.append(f"  {'ALL ' + fmt:22} " + row(allf))
+            for y in sorted({r[2] for r in allf}):
+                sub = [r for r in allf if r[2] == y]
+                if len(sub) >= 20:
+                    out.append(f"    {y} " + row(sub))
+    return "\n".join(out)
+
+
+def LINE_OVR(mt: str) -> str:
+    parts = [p for p in mt.split("_") if p.isdigit()]
+    return parts[1] if len(parts) > 1 else "99"

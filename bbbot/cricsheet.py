@@ -37,6 +37,9 @@ def ensure(db) -> None:
                   bat_b INTEGER, bat_out INTEGER, bowl_b INTEGER, bowl_r INTEGER, bowl_w INTEGER,
                   PRIMARY KEY (match_id, pid))""")
     db.execute("CREATE INDEX IF NOT EXISTS cp_pid ON cp (pid)")
+    # running score at the end of every over: innings 1/2, overs completed, runs, wickets (for overs-runs lines)
+    db.execute("""CREATE TABLE IF NOT EXISTS co (match_id TEXT, inn INTEGER, ovr INTEGER, runs INTEGER, wkts INTEGER,
+                  PRIMARY KEY (match_id, inn, ovr))""")
     db.commit()
 
 
@@ -111,6 +114,41 @@ def parse(d: dict, match_id: str):
            tot[0][1], tot[0][2], tot[0][3], tot[1][1], tot[1][2], tot[1][3], target)
     prow = [(match_id, p[0], reg.get(n, n), n, *p[1:]) for n, p in players.items() if n]
     return row, prow
+
+
+def overs_rows(d: dict, match_id: str) -> list[tuple]:
+    rows = []
+    inns = [i for i in d.get("innings") or [] if not i.get("super_over")]
+    for k, inn in enumerate(inns[:2], 1):
+        r = w = 0
+        for ov in inn.get("overs") or []:
+            for dl in ov.get("deliveries") or []:
+                r += (dl.get("runs") or {}).get("total", 0)
+                w += sum(wk.get("kind") not in ("retired hurt", "retired not out") for wk in dl.get("wickets") or [])
+            rows.append((match_id, k, int(ov.get("over", 0)) + 1, r, w))
+    return rows
+
+
+def build_overs(db, zip_path: str) -> int:
+    """Fill co for stored matches that don't have it yet (one pass over the zip)."""
+    ensure(db)
+    want = {m for (m,) in db.execute("SELECT match_id FROM cm WHERE match_id NOT IN (SELECT DISTINCT match_id FROM co)")}
+    n = 0
+    with zipfile.ZipFile(zip_path) as z:
+        for name in z.namelist():
+            mid = os.path.basename(name)[:-5]
+            if not name.endswith(".json") or mid not in want:
+                continue
+            try:
+                db.executemany("INSERT OR REPLACE INTO co VALUES (?,?,?,?,?)", overs_rows(json.loads(z.read(name)), mid))
+            except Exception as e:  # noqa: BLE001
+                log.warning("cricsheet overs %s: %s", name, str(e)[:120])
+                continue
+            n += 1
+            if n % 2000 == 0:
+                db.commit()
+    db.commit()
+    return n
 
 
 def build(db, zip_path: str) -> tuple[int, int]:

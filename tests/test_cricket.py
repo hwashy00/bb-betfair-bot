@@ -223,3 +223,45 @@ def test_run_sides(tmp_path):
     db = _synthetic(tmp_path)
     out = cmod.run_sides(db)
     assert "BACK THE TEAM BATTING 2ND" in out and "900 matches" in out and "by year" in out
+
+
+def test_overs_rows_and_build_overs(tmp_path):
+    rows = cs.overs_rows(_match(), "123")
+    assert rows == [("123", 1, 1, 6, 2), ("123", 2, 1, 3, 0)]  # super over ignored
+    zp = tmp_path / "all.zip"
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr("123.json", json.dumps(_match()))
+    db = cs.connect(str(tmp_path / "c.sqlite"))
+    cs.build(db, str(zp))
+    assert cs.build_overs(db, str(zp)) == 1 and cs.build_overs(db, str(zp)) == 0
+
+
+def test_parse_line_market():
+    d = {"marketType": "2_INNING_10_OVR_LINE", "marketTime": START, "eventName": "Surrey v Essex",
+         "inPlay": False, "status": "OPEN", "runners": [{"id": 9, "name": "Runs"}]}
+    msgs = [{"pt": T0 - 3600_000, "mc": [{"id": "1.5", "marketDefinition": d, "rc": [{"id": 9, "ltp": 80.5}]}]},
+            {"pt": T0 - 60_000, "mc": [{"id": "1.5", "rc": [{"id": 9, "ltp": 82.5}]}]},
+            {"pt": T0, "mc": [{"id": "1.5", "marketDefinition": dict(d, inPlay=True)}]},
+            {"pt": T0 + 95 * 60000, "mc": [{"id": "1.5", "rc": [{"id": 9, "ltp": 77.5}]}]}]
+    r = bc.parse_line(_lines(msgs))
+    assert len(r) == bc.LCOL
+    assert r[4:10] == ("2_INNING_10_OVR_LINE", 2, 10, 80.5, 82.5, 2)
+    assert json.loads(r[11]) == [[95, 77.5]]
+    assert bc.parse_line(_lines([{"pt": T0, "mc": [{"id": "1.6", "marketDefinition": dict(d, marketType="MATCH_ODDS")}]}])) is None
+    assert bc.LINE_RE.match("1_INNINGS_RUNS_LINE").group(2) is None
+
+
+def test_run_lines_synthetic(tmp_path):
+    from bbbot import cricketmodel as cmod
+    db = _synthetic(tmp_path, n=200)
+    db.execute("UPDATE cbf SET event = r1 || ' v ' || r2")
+    lines = []
+    for k in range(200):
+        mid = f"m{k}"
+        db.executemany("INSERT INTO co VALUES (?,?,?,?,?)", [(mid, 1, o, 8 * o, o // 4) for o in range(1, 21)])
+        ev, day = db.execute("SELECT event, day FROM cbf WHERE market_id=?", (f"1.{k}",)).fetchone()
+        lines.append((f"9.{k}", day, "", ev, "1_INNING_6_OVR_LINE", 1, 6, 50.5, 50.5, 3, None, None, 1))
+    db.executemany("INSERT INTO cbl VALUES (" + ",".join("?" * 13) + ")", lines)
+    db.commit()
+    out = cmod.run_lines(db)
+    assert "200 markets" in out and "1_INNING_6_OVR_LINE" in out and "under 100.0%" in out  # 48 < 50.5

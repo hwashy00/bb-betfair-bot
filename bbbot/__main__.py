@@ -1720,6 +1720,7 @@ def cmd_cricketdl(cfg: Config) -> None:
     print("downloaded new zip" if got else "using zip already on disk", f"({Path(zp).stat().st_size / 1e6:.0f} MB)")
     new, skipped = cricsheet.build(db, zp)
     print(f"{new} new limited-overs matches stored, {skipped} other files skipped ({time.time() - t:.0f}s)")
+    print(f"over-by-over scores added for {cricsheet.build_overs(db, zp)} matches")
     print(cricsheet.summary(db))
 
 
@@ -1737,6 +1738,17 @@ def cmd_bfcricketdl(cfg: Config) -> None:
     t = time.time()
     if "--markets" in sys.argv:
         print(bfcricket.market_types(_bf(cfg), _d.today() - _td(days=365), _d.today() - _td(days=6)))
+        return
+    if "--lines" in sys.argv:   # overs-runs LINE markets (separate table, resumable)
+        start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2020-01-01"))
+        errors = _C()
+        n = bfcricket.download(db, _bf(cfg), start, _d.today() - _td(days=1), errors, mtypes=bfcricket.LINE_TYPES,
+                               parser=bfcricket.parse_line, table="cbl")
+        print(f"processed {n} line market files in {time.time() - t:.0f}s")
+        for msg, c in errors.most_common(8):
+            print(f"  ERROR {c} · {msg}")
+        for mt, c in db.execute("SELECT mtype, COUNT(*) FROM cbl GROUP BY 1 ORDER BY 2 DESC").fetchall():
+            print(f"  {mt}: {c}")
         return
     if "--link" not in sys.argv:
         bf = _bf(cfg)
@@ -1768,7 +1780,8 @@ def cmd_cricket(cfg: Config) -> None:
     db = cricketmodel.connect(str(base / "cricket.sqlite"))
     t = time.time()
     exam = next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2023-01-01")
-    text = (cricketmodel.run_sides(db) if "--sides" in sys.argv else cricketmodel.run_break(db, exam)
+    text = (cricketmodel.run_lines(db) if "--lines" in sys.argv else cricketmodel.run_sides(db)
+            if "--sides" in sys.argv else cricketmodel.run_break(db, exam)
             if "--innings" in sys.argv else cricketmodel.run(db, exam)) \
         + f"\n({time.time() - t:.0f}s)"
     print(text)
@@ -2062,6 +2075,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--probe", action="store_true", help="bftennisdl: compare file counts with/without the country filter")
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
     ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
+    ap.add_argument("--lines", action="store_true", help="bfcricketdl: overs-runs line markets; cricket: unders test")
     ap.add_argument("--sides", action="store_true", help="cricket: back the team batting 2nd (pre-off price)")
     ap.add_argument("--innings", action="store_true", help="cricket: innings-break chase price test (in-play)")
     ap.add_argument("--markets", action="store_true", help="bfcricketdl / bftennisdl: list market types and stop")

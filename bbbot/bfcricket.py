@@ -35,6 +35,12 @@ def ensure(db) -> None:
                   draw_won INTEGER)""")
     db.execute("CREATE INDEX IF NOT EXISTS cbf_day ON cbf (day)")
     db.execute("CREATE TABLE IF NOT EXISTS cbf_files (path TEXT PRIMARY KEY)")
+    # overs-runs LINE markets: inn/ovr from the market type (2_INNING_10_OVR_LINE -> 2, 10; whole innings -> 0)
+    db.execute("""CREATE TABLE IF NOT EXISTS cbl (market_id TEXT PRIMARY KEY, day TEXT, start TEXT, event TEXT,
+                  mtype TEXT, inn INTEGER, ovr INTEGER, line_open REAL, line_pre REAL, ticks INTEGER, ip_at TEXT,
+                  ip TEXT, closed INTEGER)""")
+    db.execute("CREATE INDEX IF NOT EXISTS cbl_ev ON cbl (day, event)")
+    db.execute("CREATE TABLE IF NOT EXISTS cbl_files (path TEXT PRIMARY KEY)")
     # Betfair market -> Cricsheet match. flip=1: Betfair runner 1 is Cricsheet team2. ok=1: same winner.
     db.execute("""CREATE TABLE IF NOT EXISTS cbf_link (market_id TEXT PRIMARY KEY, match_id TEXT, flip INTEGER,
                   ok INTEGER)""")
@@ -101,6 +107,52 @@ def parse(lines) -> tuple | None:
             json.dumps(ip, separators=(",", ":")) if ip else None, draw_won)
 
 
+LCOL = 13
+LINE_RE = re.compile(r"^(\d)_INNINGS?_(?:(\d+)_OVR_LINE|RUNS_LINE)$")
+LINE_TYPES = tuple(f"{i}_INNING_{o}_OVR_LINE" for i in (1, 2) for o in (3, 4, 6, 8, 10, 12, 15, 18, 20, 30, 40, 50)) \
+    + ("1_INNINGS_RUNS_LINE", "2_INNINGS_RUNS_LINE")
+
+
+def parse_line(lines) -> tuple | None:
+    """One overs-runs LINE market -> cbl row. In Betfair line markets the traded 'price' IS the runs line (bets
+    are matched at evens), so LTP = the line. We keep the first line, the last line before the off, and the
+    in-play path per minute (JSON [[minute, line], ...]) for lines that are only bet once the match is on."""
+    defn, mid, ticks, inplay_at = {}, None, [], None
+    for line in lines:
+        msg = json.loads(line)
+        pt = msg.get("pt")
+        for mc in msg.get("mc") or []:
+            mid = mc.get("id", mid)
+            d = mc.get("marketDefinition")
+            if d:
+                if d.get("inPlay") and inplay_at is None and pt:
+                    inplay_at = pt
+                defn = d
+            for rc in mc.get("rc") or []:
+                if "ltp" in rc and pt:
+                    ticks.append((pt, rc["ltp"]))
+    mt = defn.get("marketType") or ""
+    m = LINE_RE.match(mt)
+    if not m or not mid:
+        return None
+    try:
+        start = datetime.fromisoformat(defn["marketTime"].replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return None
+    cutoff = inplay_at if inplay_at is not None else start.timestamp() * 1000
+    pre = [p for t, p in ticks if t <= cutoff]
+    ip = {}
+    if inplay_at is not None:
+        for t, p in ticks:
+            if t > inplay_at:
+                ip[int((t - inplay_at) // 60000)] = p
+    return (mid, start.date().isoformat(), start.isoformat(), defn.get("eventName") or "", mt, int(m.group(1)),
+            int(m.group(2) or 0), pre[0] if pre else None, pre[-1] if pre else None, len(pre),
+            datetime.fromtimestamp(inplay_at / 1000, tz=timezone.utc).isoformat() if inplay_at else None,
+            json.dumps([[k, v] for k, v in sorted(ip.items())], separators=(",", ":")) if ip else None,
+            int(defn.get("status") == "CLOSED"))
+
+
 def purchased(bf) -> str | None:
     try:
         mine = bf.client.historic.get_my_data()
@@ -135,10 +187,10 @@ def market_types(bf, start: date, end: date) -> str:
             + "\ncountries: " + ", ".join(f"{c.get('name')}:{c.get('count')}" for c in cs[:25]))
 
 
-def _countries(bf, a, b, errors):
+def _countries(bf, a, b, errors, mtypes=("MATCH_ODDS",)):
     for attempt in range(3):
         try:
-            opts = _opts(bf, a, b, ["MATCH_ODDS"])
+            opts = _opts(bf, a, b, list(mtypes))
             return sorted({c["name"] for c in opts.get("countriesCollection") or [] if c.get("name")})
         except Exception as e:  # noqa: BLE001
             if attempt == 2:
@@ -147,14 +199,14 @@ def _countries(bf, a, b, errors):
     return []
 
 
-def _file_list_daily(bf, a, b, countries, errors):
+def _file_list_daily(bf, a, b, countries, errors, mtypes=("MATCH_ODDS",)):
     files, d = [], a
     while d <= b:
         for attempt in range(3):
             try:
                 files += bf.client.historic.get_file_list(
                     SPORT, PLAN, str(d.day), str(d.month), str(d.year), str(d.day), str(d.month), str(d.year),
-                    market_types_collection=["MATCH_ODDS"], countries_collection=countries,
+                    market_types_collection=list(mtypes), countries_collection=countries,
                     file_type_collection=["M"])
                 break
             except Exception as e:  # noqa: BLE001
@@ -165,18 +217,22 @@ def _file_list_daily(bf, a, b, countries, errors):
     return sorted(set(files))
 
 
-def download(db, bf, start: date, end: date, errors: Counter | None = None) -> int:
+def download(db, bf, start: date, end: date, errors: Counter | None = None, mtypes=("MATCH_ODDS",),
+             parser=None, table: str = "cbf") -> int:
+    """Resumable month-by-month download. Default = match odds into cbf; lines: mtypes=LINE_TYPES,
+    parser=parse_line, table='cbl'."""
     ensure(db)
+    parser = parser or parse
     errors = Counter() if errors is None else errors
-    done = {p for (p,) in db.execute("SELECT path FROM cbf_files")}
+    done = {p for (p,) in db.execute(f"SELECT path FROM {table}_files")}
     tmp = tempfile.mkdtemp(prefix="bfc")
     n = 0
     m = date(start.year, start.month, 1)
     while m <= end:
         nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
         a, b = max(m, start), min(end, nxt - timedelta(days=1))
-        countries = _countries(bf, a, b, errors)
-        files = _file_list_daily(bf, a, b, countries, errors) if countries else []
+        countries = _countries(bf, a, b, errors, mtypes)
+        files = _file_list_daily(bf, a, b, countries, errors, mtypes) if countries else []
         todo = [f for f in files if f not in done]
         log.info("bfcricket %s: %d countries, %d files (%d new)", m.strftime("%Y-%m"), len(countries), len(files),
                  len(todo))
@@ -192,7 +248,7 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
                     time.sleep(1 + 2 * attempt)
             try:
                 with bz2.open(local, "rt") as fh:
-                    return parse(fh)
+                    return parser(fh)
             finally:
                 os.remove(local)
 
@@ -210,18 +266,19 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
                 paths.append((futs[fut],))
                 n += 1
                 if i % 300 == 0:
-                    _flush(db, batch, paths)
+                    _flush(db, batch, paths, table)
                     batch, paths = [], []
                     log.info("bfcricket %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
                     bf.keep_alive()
-        _flush(db, batch, paths)
+        _flush(db, batch, paths, table)
         m = nxt
     return n
 
 
-def _flush(db, batch, paths):
-    db.executemany("INSERT OR REPLACE INTO cbf VALUES (" + ",".join("?" * NCOL) + ")", batch)
-    db.executemany("INSERT OR IGNORE INTO cbf_files VALUES (?)", paths)
+def _flush(db, batch, paths, table="cbf"):
+    n = NCOL if table == "cbf" else LCOL
+    db.executemany(f"INSERT OR REPLACE INTO {table} VALUES (" + ",".join("?" * n) + ")", batch)
+    db.executemany(f"INSERT OR IGNORE INTO {table}_files VALUES (?)", paths)
     db.commit()
 
 
