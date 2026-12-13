@@ -35,7 +35,7 @@ def _db(n=2500, seed=3):
 
 def test_ratings_use_only_earlier_days():
     ms = [{"day": "2024-01-02", "p": ["anna", "bob"]}, {"day": "2024-01-03", "p": ["anna", "bob"]}]
-    mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0)]
+    mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0, 1)]
     out = A.attach_ratings(ms, mc, prior=85.0, prior_n=3)
     assert out[0]["ar"] == (85.0, 85.0) and out[0]["an"] == (0, 0)  # same-day result not seen yet
     assert out[1]["an"] == (1, 1) and abs(out[1]["ar"][0] - (100 + 255) / 4) < 1e-9 and out[1]["ar"][1] < 85
@@ -64,3 +64,19 @@ def test_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsavg", lambda c: called.append(c)):
         m.main(["dartsavg"])
     assert called
+
+
+def test_finishing_factor_rewards_winning_with_lower_average():
+    ms = [{"day": "2024-02-01", "p": ["anna", "bob"]}]
+    mc = [("2024-01-0%d" % d, "Anna", 90.0, "Bob", 95.0, 1) for d in range(1, 9)]  # Anna keeps winning while outscored
+    out = A.attach_ratings(ms, mc)
+    fa, fb = out[0]["fin"]
+    assert fa > 0.1 and fb < -0.1
+    assert out[0]["ar"][0] < out[0]["ar"][1]  # but her scoring rating is lower
+
+
+def test_report_has_finishing_models():
+    rows, _ = A.prepare(_db(3000))
+    out = A.report(rows)
+    assert "finishing skill" in out and "quad (+finishing)" in out
+    assert "BETS: last price + finishing vs LAST PRE-PLAY price (>= 1.05 x our price" in out

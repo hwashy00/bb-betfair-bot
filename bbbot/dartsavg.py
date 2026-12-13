@@ -18,16 +18,21 @@ from .dartself import (EDGE, MIN_MATCHES, SPLIT, _avg_ll, _bucket, _line, _logit
                        market_prob, matches, norm)
 
 HALF_LIFE = 15
+# finishing skill: matches won beyond what the match's own averages implied (a 4-point gap in a match ~ 73%)
+IN_MATCH_SLOPE = 0.25
+FIN_HALF_LIFE = 40
+FIN_PRIOR_N = 10
 PRIOR_AVG = 85.0
 PRIOR_N = 3
 MIN_AVG_MATCHES = 5
 CAP = 10.0
+PRE_EDGE = 1.05  # the last pre-play price is sharper: a 5% gap there is worth as much as 10% at the open
 
 
 def _mc_rows(db):
     from .dartsmc import ensure
     ensure(db)
-    return db.execute("""SELECT day, p1_name, p1_avg, p2_name, p2_avg FROM mc_match
+    return db.execute("""SELECT day, p1_name, p1_avg, p2_name, p2_avg, winner FROM mc_match
                          WHERE p1_avg IS NOT NULL AND p2_avg IS NOT NULL AND winner > 0 ORDER BY day""").fetchall()
 
 
@@ -37,6 +42,11 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
     priced before that day's Mastercaller results are added."""
     decay = 0.5 ** (1 / half_life)
     s, w, n = defaultdict(float), defaultdict(float), defaultdict(int)
+    fs, fw = defaultdict(float), defaultdict(float)  # finishing: won minus what the match averages said
+    fdecay = 0.5 ** (1 / FIN_HALF_LIFE)
+
+    def finishing(p):
+        return fs[p] / (fw[p] + FIN_PRIOR_N)
 
     def rating(p):
         return (s[p] + prior * prior_n) / (w[p] + prior_n)
@@ -49,24 +59,32 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
             a, b = out[k]["p"]
             out[k]["ar"] = (rating(a), rating(b))
             out[k]["an"] = (n[a], n[b])
+            out[k]["fin"] = (finishing(a), finishing(b))
         else:
-            _, n1, a1, n2, a2 = mc_rows[k]
-            for name, avg in ((norm(n1), a1), (norm(n2), a2)):
+            _, n1, a1, n2, a2 = mc_rows[k][:5]
+            win = mc_rows[k][5] if len(mc_rows[k]) > 5 else 0
+            p1 = 1 / (1 + math.exp(-IN_MATCH_SLOPE * (a1 - a2)))  # chance the match averages gave player 1
+            for name, avg, res in ((norm(n1), a1, (win == 1) - p1), (norm(n2), a2, (win == 2) - (1 - p1))):
                 s[name] = s[name] * decay + avg
                 w[name] = w[name] * decay + 1
                 n[name] += 1
+                if win:
+                    fs[name] = fs[name] * fdecay + res
+                    fw[name] = fw[name] * fdecay + 1
     return out
 
 
-def _p(m, a, b, e, c_only=None):
-    """Our chance for player 0. c_only: averages alone (logistic(c x diff))."""
+def _p(m, a, b, e, g=0.0, c_only=None, price="open"):
+    """Our chance for player 0. c_only: averages alone (logistic(c x diff)). g: weight on the finishing gap.
+    price='pre': built on the last pre-play price instead of the opening one."""
     diff = m["ar"][0] - m["ar"][1]
     if c_only is not None:
         return 1 / (1 + math.exp(-c_only * diff))
-    pm = market_prob(m["open"])
+    pm = market_prob(m[price])
     if pm is None:
         return None
-    z = a * _logit(pm) + b * diff + e * m["elo_diff"] / 400 * math.log(10)
+    fin = m.get("fin", (0.0, 0.0))
+    z = a * _logit(pm) + b * diff + e * m["elo_diff"] / 400 * math.log(10) + g * (fin[0] - fin[1])
     return 1 / (1 + math.exp(-z))
 
 
@@ -88,7 +106,13 @@ def fit(rows, split=SPLIT) -> dict:
     grid_e = [x / 20 for x in range(0, 9)]
     a3, b3, e3 = min(((a, b, e) for a in grid_a for b in grid_b[::2] for e in grid_e),
                      key=lambda t: ll(lambda m: _p(m, *t), withm))
-    return {"c": c, "avg": (a2, b2, 0.0), "triple": (a3, b3, e3), "train_n": len(withm)}
+    grid_g = [x / 2 for x in range(0, 11)]
+    g4 = min(grid_g, key=lambda g: ll(lambda m: _p(m, a3, b3, e3, g), withm))
+    withpre = [m for m in withm if market_prob(m["pre"]) is not None]
+    a5, g5 = min(((a, g) for a in grid_a for g in grid_g),
+                 key=lambda t: ll(lambda m: _p(m, t[0], 0, 0, t[1], price="pre"), withpre))
+    return {"c": c, "avg": (a2, b2, 0.0), "triple": (a3, b3, e3), "quad": (a3, b3, e3, g4),
+            "pre_fin": (a5, g5), "train_n": len(withm)}
 
 
 def prepare(db):
@@ -120,6 +144,9 @@ def report(rows, split=SPLIT) -> str:
     out.append(f"fitted on train ({f['train_n']} matches): averages alone c={f['c']:.3f} per point of average · "
                f"avg-blend a={f['avg'][0]:.1f} b={f['avg'][1]:.3f} · triple a={f['triple'][0]:.1f} "
                f"b={f['triple'][1]:.3f} elo={f['triple'][2]:.2f}  (b or elo 0 = adds nothing)")
+    out.append(f"finishing skill (won beyond own match averages): weight on top of triple g={f['quad'][3]:.1f} · "
+               f"on top of the LAST pre-play price alone g={f['pre_fin'][1]:.1f} (a={f['pre_fin'][0]:.1f})  "
+               f"(0 = finishing adds nothing)")
     test = [m for m in rows if m["day"] >= split and _ok(m) and market_prob(m["open"]) and market_prob(m["pre"])]
     if len(test) < 1000:
         out.append(f"⚠ only {len(test)} test matches - small sample.")
@@ -130,30 +157,37 @@ def report(rows, split=SPLIT) -> str:
         "averages alone": lambda m: _p(m, 0, 0, 0, c_only=f["c"]),
         "avg-blend (open+avg)": lambda m: _p(m, *f["avg"]),
         "triple (open+avg+Elo)": lambda m: _p(m, *f["triple"]),
+        "quad (+finishing)": lambda m: _p(m, *f["quad"]),
+        "last price + finishing": lambda m: _p(m, f["pre_fin"][0], 0, 0, f["pre_fin"][1], price="pre"),
     }
     out += ["", "LOG LOSS on test matches (lower = better)"]
     for label, fn in models.items():
         out.append(f"  {label:24} {_avg_ll([(fn(m), m['won'][0]) for m in test]):.4f}  (n {len(test)})")
 
-    base = defaultdict(lambda: [0, 0])
+    bases = {w: defaultdict(lambda: [0, 0]) for w in ("open", "pre")}
     for m in test:
-        for i in (0, 1):
-            base[_bucket(m["open"][i])][0] += m["won"][i]
-            base[_bucket(m["open"][i])][1] += 1
-    for label in ("averages alone", "avg-blend (open+avg)", "triple (open+avg+Elo)"):
+        for w in ("open", "pre"):
+            for i in (0, 1):
+                bases[w][_bucket(m[w][i])][0] += m["won"][i]
+                bases[w][_bucket(m[w][i])][1] += 1
+    for label in ("averages alone", "avg-blend (open+avg)", "triple (open+avg+Elo)", "quad (+finishing)",
+                  "last price + finishing"):
+        when = "pre" if label.startswith("last price") else "open"
         picks, at_pre = defaultdict(list), []
         for m in test:
             p0 = models[label](m)
             for i, pi in ((0, p0), (1, 1 - p0)):
-                price = m["open"][i]
-                if price and 1.01 <= price <= CAP and price >= EDGE / pi:
+                price = m[when][i]
+                if price and 1.01 <= price <= CAP and price >= (EDGE if when == "open" else PRE_EDGE) / pi:
                     picks[m["day"][:4]].append((price, m["won"][i]))
                     if m["pre"][i]:
                         at_pre.append((m["pre"][i], m["won"][i]))
-        out += ["", f"BETS: {label} vs OPENING price (>= {EDGE:.2f} x our price, max {CAP:.0f})"]
+        edge_txt = f">= {EDGE:.2f} x our price" if when == "open" else f">= {PRE_EDGE:.2f} x our price"
+        out += ["", f"BETS: {label} vs {'OPENING' if when == 'open' else 'LAST PRE-PLAY'} price ({edge_txt}, "
+                    f"max {CAP:.0f})"]
         for y in sorted(picks) + ["ALL"]:
             ps = [x for v in picks.values() for x in v] if y == "ALL" else picks[y]
-            out.append(_line(y, ps, base))
+            out.append(_line(y, ps, bases[when]))
         out.append(_line("@pre", at_pre, defaultdict(lambda: [0, 0])).replace(" vs same price 0.00", "")
                    + "   <- same picks at the last pre-play price")
     return "\n".join(out)
