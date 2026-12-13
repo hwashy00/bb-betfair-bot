@@ -290,9 +290,13 @@ class Bot:
                        f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
 
 
-def _settle(hist, table: str, decisions: tuple) -> dict:
+NEW_RULES = "2026-12-13"  # no late-money skip, 30/1 cap, 🐢 cap + leaves value picks alone
+
+
+def _settle(hist, table: str, decisions: tuple, since: str = "") -> dict:
     rows = hist.db.execute(f"SELECT day, race_id, horse_id, horse, decision, bsp, p1 FROM {table}"
-                           f" WHERE decision IN ({','.join('?' * len(decisions))})", decisions).fetchall()
+                           f" WHERE decision IN ({','.join('?' * len(decisions))}) AND day >= ?",
+                           (*decisions, since)).fetchall()
     days = {r[0] for r in rows}
     won, by_name, res_bsp = {}, {}, {}
     if days:
@@ -327,13 +331,18 @@ def _settle(hist, table: str, decisions: tuple) -> dict:
 def report(hist) -> str:
     """Settled paper bets (and the skips/passes, to see whether the filter helps), from stored BSP + results."""
     ensure(hist.db)
+    return (_report(hist, NEW_RULES, f"Paper bots, NEW rules since {NEW_RULES[8:]}/{NEW_RULES[5:7]}")
+            + "\n" + _report(hist, "", "All days incl. old rules"))
+
+
+def _report(hist, since: str, title: str) -> str:
     parts = []
     for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"), ("long", "skipped over 30/1"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
                                          ("long", "held-up backed late, over 30/1")))):
-        agg = _settle(hist, table, tuple(k for k, _ in labels))
+        agg = _settle(hist, table, tuple(k for k, _ in labels), since)
         for dec, lab in labels:
             n, w, pl = agg[dec]
             if n:
                 parts.append(f"{lab}: {n} · {w} won · {pl:+.1f}pt (ROI {pl / n:+.0%})")
-    return "Paper bots so far (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "nothing settled yet")
+    return f"{title} (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "nothing settled yet")
