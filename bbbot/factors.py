@@ -207,6 +207,12 @@ def build_index(hist) -> dict:
             batch = []
     db.executemany("INSERT INTO pstyle VALUES (?,?,?)", batch)
     db.execute("CREATE INDEX pstyle_i ON pstyle(race_id)")
+    # who rides for each yard, day by day (Harry: the stable's pecking order of jockeys)
+    db.execute("DROP TABLE IF EXISTS tj_day")
+    db.execute("""CREATE TABLE tj_day AS SELECT r.trainer_id AS tid, r.jockey_id AS jid, ra.date AS date, COUNT(*) AS n
+        FROM runs r JOIN races2 ra USING(race_id) WHERE r.trainer_id IS NOT NULL AND r.jockey_id IS NOT NULL
+        GROUP BY 1, 2, 3""")
+    db.execute("CREATE INDEX tj_day_i ON tj_day(tid, date)")
     for who in ("trainer", "jockey"):
         db.execute(f"DROP TABLE IF EXISTS {who}_day")
         db.execute(f"""CREATE TABLE {who}_day AS SELECT r.{who}_id AS id, ra.date AS date, COUNT(*) AS n,
@@ -535,6 +541,30 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         f["yard form (14 days vs own year)"] = ("honking (2x+, 4+ wins)" if w14 >= 4 and sr >= 2 * base else
                                                 "cold (0 wins, 10+ runs)" if w14 == 0 and n14 >= 10 else "normal")
         f["yard ran well 14d (top3/≤5L)"] = _bucket(g14 / n14, [0.25, 0.45], ["<25%", "25-45%", "45%+"])
+
+    # Harry: the yard's pecking order - a 3rd-string (weak) jockey is a red flag, but an outside booking of a
+    # strong jockey who rarely rides for the yard is not the same thing
+    if t.get("trainer_id") and t.get("jockey_id"):
+        start = date.fromordinal(tday.toordinal() - 365).isoformat()
+        try:
+            rides = db.execute("SELECT jid, SUM(n) FROM tj_day WHERE tid=? AND date>=? AND date<? GROUP BY jid"
+                               " ORDER BY 2 DESC", (t["trainer_id"], start, t["date"])).fetchall()
+        except Exception:  # noqa: BLE001 - index built before tj_day existed
+            rides = []
+        total = sum(n for _j, n in rides)
+        if total >= 20:
+            rank = next((k for k, (j, _n) in enumerate(rides, 1) if j == t["jockey_id"]), None)
+            mine = next((n for j, n in rides if j == t["jockey_id"]), 0)
+            jn, jw, _jg = _form(db, "jockey_day", t["jockey_id"], t["date"], 365)
+            sr = jw / jn if jn >= 20 else None
+            q = "strong" if sr is not None and sr >= 0.12 else "weak" if sr is not None and sr < 0.08 else (
+                "average" if sr is not None else "few rides")
+            if rank in (1, 2):
+                f["STABLE JOCKEY pecking order × jockey"] = f"yard's no.{rank}, {q}"
+            elif mine >= 3:
+                f["STABLE JOCKEY pecking order × jockey"] = f"yard's 3rd+ choice, {q}"
+            else:
+                f["STABLE JOCKEY pecking order × jockey"] = f"rarely rides for yard, {q}"
 
     # Harry: a weak claimer on board (taking weight off but hasn't been winning) is a red flag
     if t.get("claim") and t.get("jockey_id"):

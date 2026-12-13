@@ -140,7 +140,12 @@ def flags(r: dict) -> list[str]:
     toks = set(r.get("toks") or [])
     out = [lab for lab, tok in FLAGS if tok in toks]
     cf = _claimer_flag(toks)
-    return out + [cf] if cf else out
+    if cf:
+        out.append(cf)
+    sj = next((x.split(" = ", 1)[1] for x in toks if x.startswith("STABLE JOCKEY pecking order × jockey = ")), "")
+    if sj.endswith(", weak") and ("3rd+" in sj or "rarely" in sj):
+        out.append(f"🚩 {sj.replace(', weak', '')} jockey, weak record")
+    return out
 
 
 def markers(r: dict, edge: float) -> list[str]:
@@ -420,7 +425,7 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
            "min = still 10%+ over our price (skip below it) · +% = edge · C4/IRE = class · ⭐ = most likely to be "
            "backed by the off (edge 30%+, lowest mark, dropped 5lb+, won this race last year) - be on early · "
            "⚠️ flopped on its comeback but has won fresh = think twice (our picks -37% at BSP) · ✅ needs-a-run type "
-           "second time back · 🔥 on its winning mark after a hot win · 🚩 weak claimer (no wins lately)"]
+           "second time back · 🔥 on its winning mark after a hot win · 🚩 weak claimer (no wins lately) / yard's lesser jockey with a weak record"]
     by_bk: dict = {}
     for (race, horse), r in rows.items():
         by_bk.setdefault(r["bookie"], []).append((race, horse, r))
