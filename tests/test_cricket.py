@@ -1,4 +1,5 @@
 import io
+import math
 import json
 import sqlite3
 import zipfile
@@ -131,3 +132,59 @@ def test_link_matches_gender_flip_and_winner(tmp_path):
     got = {r[0]: r[1:] for r in db.execute("SELECT * FROM cbf_link")}
     assert got == {"1.1": ("m1", 1, 1), "1.2": ("w1", 0, 1)}
     assert "linked 2/2" in out
+
+
+def _synthetic(tmp_path, n=900):
+    import random
+    from bbbot import cricketmodel as cmod
+    rnd = random.Random(1)
+    db = cmod.connect(str(tmp_path / "s.sqlite"))
+    teams = [f"Team{i}" for i in range(8)]
+    strength = {t: i / 7 for i, t in enumerate(teams)}
+    cbf, links = [], []
+    for k in range(n):
+        a, b = rnd.sample(teams, 2)
+        day = f"{2018 + k * 8 // n}-{1 + k % 12:02d}-{1 + k % 27:02d}"
+        pa = 1 / (1 + math.exp(-(strength[a] - strength[b]) * 2))
+        win = a if rnd.random() < pa else b
+        mid = f"m{k}"
+        db.execute("INSERT INTO cm VALUES (" + ",".join("?" * 24) + ")",
+                   (mid, day, "", "Blast", "male", "T20", 20, a, b, f"V{k % 5}", "", a, "bat", win, "win", None, a,
+                    160, 6, 120, 150, 7, 120, None))
+        for t in (a, b):
+            for j in range(11):
+                sr = 1.1 + strength[t] * 0.4
+                db.execute("INSERT INTO cp VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           (mid, t, f"{t}p{j}", f"{t}p{j}", int(15 * sr), 15, 1, 12, int(12 * (1.5 - strength[t] * .3)),
+                            1))
+        m1 = min(20, max(1.05, 1 / pa * 1.02 * rnd.uniform(.9, 1.1)))
+        m2 = min(20, max(1.05, 1 / (1 - pa) * 1.02 * rnd.uniform(.9, 1.1)))
+        row = [None] * 22
+        row[:19] = [f"1.{k}", day, "", "", "GB", 2, a, b, 0 if win == a else 1, m1, m2, m1, m2, m1, m2, m1, m2, None, 5]
+        cbf.append(row)
+        links.append((f"1.{k}", mid, 0, 1))
+    db.executemany("INSERT INTO cbf VALUES (" + ",".join("?" * 22) + ")", cbf)
+    db.executemany("INSERT INTO cbf_link VALUES (?,?,?,?)", links)
+    db.commit()
+    return db
+
+
+def test_cricketmodel_runs_and_learns(tmp_path):
+    from bbbot import cricketmodel as cmod
+    db = _synthetic(tmp_path)
+    rows = cmod.build(db)
+    assert len(rows) == 900 and rows[0]["early"] is None and rows[-1]["early"] is not None
+    out = cmod.run(db, "2024-01-01")
+    assert "=== 3H price" in out and "=== PRE price" in out and "BASELINE" in out and "by year" in out
+    w_line = next(line for line in out.splitlines() if line.startswith("weights") )
+    assert "elo +" in w_line  # stronger team by Elo helps
+
+
+def test_fit_logit_recovers_sign():
+    import numpy as np
+    from bbbot import cricketmodel as cmod
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(2000, 2))
+    y = (rng.random(2000) < 1 / (1 + np.exp(-(1.5 * X[:, 0] - 0.5 * X[:, 1])))).astype(float)
+    w = cmod.fit_logit(X, y)
+    assert w[1] > 1.0 and w[2] < -0.2

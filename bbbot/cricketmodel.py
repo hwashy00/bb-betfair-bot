@@ -1,0 +1,254 @@
+"""Cricket T20 own odds vs Betfair match odds (cricket.sqlite: Cricsheet cm/cp + Betfair cbf/cbf_link).
+
+One pass through every T20 / T20I match in date order. Before each match we describe both teams using ONLY earlier
+matches, then update:
+  players  - batting strike rate + average, bowling economy + balls per wicket; decayed per appearance and pulled
+             towards the league average (so a newcomer starts average). Team = top 7 batters / top 5 bowlers of the XI.
+  team Elo - per gender; picks up whatever the player numbers miss.
+  venue    - home side (the team that plays there most) and how often chasing sides win there.
+Two versions of each match:
+  EARLY - each team's PREVIOUS XI, no toss (what's known hours before; compared with the 24h / 3h prices)
+  PRE   - the actual XI + who bats first (known at the toss; compared with the last price before the off)
+A logistic model is fitted on matches before the exam start, then a blend (model + Betfair price) is fitted on the
+priced training matches. Value bets on the exam: back when Betfair's price is X% bigger than our price,
+2% commission, prices above 21 ignored."""
+from __future__ import annotations
+
+import math
+import sqlite3
+from collections import defaultdict
+
+import numpy as np
+
+DEC = 0.96          # weight kept per appearance
+K_SR, K_AVG, K_EC, K_BSR = 60.0, 3.0, 60.0, 3.0
+COMM = 0.02
+MAXP = 21.0
+BANDS = np.array([1.5, 2.0, 3.0, 5.0, 10.0])
+FEATS = ["elo", "bat_sr", "bat_avg", "econ", "bowl_sr", "exp", "unknown", "home"]
+TOSS_FEATS = ["bats_first", "bf_x_venue"]
+
+
+class State:
+    def __init__(self):
+        self.p = defaultdict(lambda: np.zeros(6))  # R, B, O, BB, BR, BW (decayed)
+        self.lg = defaultdict(lambda: np.zeros(6) + 1e-9)  # per gender totals
+        self.elo = defaultdict(lambda: 1500.0)
+        self.last_xi: dict = {}
+        self.venue_team = defaultdict(int)
+        self.venue_chase = defaultdict(lambda: [0, 0])  # chasing wins, games
+
+    def means(self, g):
+        R, B, O, BB, BR, BW = self.lg[g]
+        return R / B, R / max(O, 1e-9), BR / BB, BB / max(BW, 1e-9)
+
+    def team(self, g, xi):
+        mu_sr, mu_avg, mu_ec, mu_bsr = self.means(g)
+        rows = [self.p[pid] for pid in xi] or [np.zeros(6)]
+        bat = sorted(rows, key=lambda r: -r[1])[:7]
+        bowl = sorted(rows, key=lambda r: -r[3])[:5]
+        sr = np.mean([(r[0] + K_SR * mu_sr) / (r[1] + K_SR) for r in bat])
+        avg = np.mean([(r[0] + K_AVG * mu_avg) / (r[2] + K_AVG) for r in bat])
+        ec = np.mean([(r[4] + K_EC * mu_ec) / (r[3] + K_EC) for r in bowl])
+        bsr = np.mean([(r[3] + K_BSR * mu_bsr) / (r[5] + K_BSR) for r in bowl])
+        exp = math.log1p(sum(r[1] for r in bat)) + math.log1p(sum(r[3] for r in bowl))
+        unk = np.mean([r[1] + r[3] < 30 for r in rows])
+        return sr, avg, ec, bsr, exp, unk
+
+    def home(self, venue, a, b):
+        ca, cb = self.venue_team[(venue, a)], self.venue_team[(venue, b)]
+        return (ca >= 3 and ca > 2 * cb) - (cb >= 3 and cb > 2 * ca)
+
+    def feats(self, g, venue, a, b, xa, xb):
+        ta, tb = self.team(g, xa), self.team(g, xb)
+        return [(self.elo[(g, a)] - self.elo[(g, b)]) / 400, (ta[0] - tb[0]) * 10, (ta[1] - tb[1]) / 10,
+                (tb[2] - ta[2]) * 10, (tb[3] - ta[3]) / 10, ta[4] - tb[4], ta[5] - tb[5], self.home(venue, a, b)]
+
+    def chase_adv(self, venue):
+        w, n = self.venue_chase[venue]
+        return (w + 10 * 0.5) / (n + 10) - 0.5
+
+    def update(self, g, venue, a, b, winner, chaser, players):
+        for pid, st in players:
+            self.p[pid] = self.p[pid] * DEC + st
+            self.lg[g] = self.lg[g] * 0.9995 + st
+        if winner in (a, b):
+            ea = 1 / (1 + 10 ** ((self.elo[(g, b)] - self.elo[(g, a)]) / 400))
+            s = 1.0 if winner == a else 0.0
+            self.elo[(g, a)] += 24 * (s - ea)
+            self.elo[(g, b)] -= 24 * (s - ea)
+            if chaser:
+                self.venue_chase[venue][0] += winner == chaser
+                self.venue_chase[venue][1] += 1
+        self.venue_team[(venue, a)] += 1
+        self.venue_team[(venue, b)] += 1
+
+
+def build(db) -> list[dict]:
+    """Feature rows for every T20 / T20I match with a winner (team1's view; y = team1 won)."""
+    pl = defaultdict(list)
+    for mid, team, pid, br, bb, bo, wb, wr, ww in db.execute(
+            "SELECT cp.match_id, team, pid, bat_r, bat_b, bat_out, bowl_b, bowl_r, bowl_w FROM cp "
+            "JOIN cm ON cm.match_id=cp.match_id WHERE cm.mtype IN ('T20','IT20')"):
+        pl[mid].append((team, pid, np.array([br, bb, bo, wb, wr, ww], float)))
+    st = State()
+    out = []
+    for (mid, day, comp, g, mt, a, b, venue, tw, td, win, res, bat1) in db.execute(
+            "SELECT match_id, day, comp, gender, mtype, team1, team2, venue, toss_win, toss_dec, winner, result, bat1"
+            " FROM cm WHERE mtype IN ('T20','IT20') ORDER BY day, match_id").fetchall():
+        rows = pl.get(mid, [])
+        xa = [pid for t, pid, _ in rows if t == a]
+        xb = [pid for t, pid, _ in rows if t == b]
+        if bat1 is None and tw in (a, b) and td in ("bat", "field"):
+            bat1 = tw if td == "bat" else (b if tw == a else a)
+        chaser = (b if bat1 == a else a) if bat1 in (a, b) else None
+        if len(xa) >= 11 and len(xb) >= 11 and win in (a, b) and res != "tie":
+            r = {"mid": mid, "day": day, "comp": comp if mt == "T20" else "T20I", "g": g, "y": int(win == a)}
+            r["pre"] = st.feats(g, venue, a, b, xa, xb)
+            bf = 0 if bat1 not in (a, b) else (1 if bat1 == a else -1)
+            r["toss"] = [bf, bf * st.chase_adv(venue) * -10]  # + = team1 batting first at a defending ground
+            la, lb = st.last_xi.get((g, a)), st.last_xi.get((g, b))
+            r["early"] = st.feats(g, venue, a, b, la, lb) if la and lb else None
+            out.append(r)
+        st.update(g, venue, a, b, win, chaser, [(pid, s) for _, pid, s in rows])
+        if len(xa) >= 11:
+            st.last_xi[(g, a)] = xa
+        if len(xb) >= 11:
+            st.last_xi[(g, b)] = xb
+    return out
+
+
+def fit_logit(X, y, l2=1.0, iters=30):
+    X = np.column_stack([np.ones(len(X)), X])
+    w = np.zeros(X.shape[1])
+    reg = np.eye(len(w)) * l2
+    reg[0, 0] = 0
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-X @ w))
+        grad = X.T @ (p - y) + reg @ w
+        hess = (X * (p * (1 - p))[:, None]).T @ X + reg
+        step = np.linalg.solve(hess, grad)
+        w -= step
+        if np.abs(step).max() < 1e-8:
+            break
+    return w
+
+
+def predict(w, X):
+    return 1 / (1 + np.exp(-(np.column_stack([np.ones(len(X)), X]) @ w)))
+
+
+def _ll(p, y):
+    p = np.clip(p, 1e-6, 1 - 1e-6)
+    return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
+
+
+def _logit(p):
+    p = np.clip(p, 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def prices(db) -> dict:
+    """match_id -> {when: (price team1, price team2)} from linked Betfair markets where Betfair's winner agrees."""
+    out = {}
+    for mid, flip, d1, d2, e1, e2, p1, p2 in db.execute(
+            "SELECT l.match_id, l.flip, d1, d2, e1, e2, pre1, pre2 FROM cbf_link l JOIN cbf ON cbf.market_id=l.market_id"
+            " WHERE l.ok=1 AND cbf.nrun=2"):
+        pr = {"24h": (d1, d2), "3h": (e1, e2), "pre": (p1, p2)}
+        out[mid] = {k: (v[::-1] if flip else v) for k, v in pr.items()}
+    return out
+
+
+def run(db, exam_from: str = "2023-01-01") -> str:
+    rows = build(db)
+    px = prices(db)
+    out = [f"CRICKET T20 own odds vs Betfair · train before {exam_from}, exam from {exam_from}",
+           f"matches with features: {len(rows)} · with a linked Betfair price: {sum(r['mid'] in px for r in rows)}"]
+    for when, kind in (("24h", "early"), ("3h", "early"), ("pre", "pre")):
+        use = [r for r in rows if r[kind] is not None]
+        X = np.array([r[kind] + (r["toss"] if kind == "pre" else []) for r in use], float)
+        y = np.array([r["y"] for r in use], float)
+        tr = np.array([r["day"] < exam_from for r in use])
+        mu, sd = X[tr].mean(0), X[tr].std(0) + 1e-9
+        Z = (X - mu) / sd
+        w = fit_logit(Z[tr], y[tr])
+        pm = predict(w, Z)
+        names = FEATS + (TOSS_FEATS if kind == "pre" else [])
+        # Betfair price for team1 / team2 at this time, de-vigged
+        p1 = np.array([(px.get(r["mid"], {}).get(when) or (None, None))[0] or np.nan for r in use], float)
+        p2 = np.array([(px.get(r["mid"], {}).get(when) or (None, None))[1] or np.nan for r in use], float)
+        has = np.isfinite(p1) & np.isfinite(p2) & (p1 > 1) & (p2 > 1)
+        q = np.where(has, (1 / p1) / (1 / p1 + 1 / p2), np.nan)
+        btr, bex = has & tr, has & ~tr
+        out += ["", f"=== {when.upper()} price · {'previous XI, no toss' if kind == 'early' else 'actual XI + toss'}"
+                f" · train {int(tr.sum())} matches ({int(btr.sum())} priced) · exam priced {int(bex.sum())}",
+                "weights (per 1 sd, + = helps team): " + " ".join(f"{n} {v:+.2f}" for n, v in zip(names, w[1:]))]
+        if btr.sum() < 100 or bex.sum() < 50:
+            out.append("  too few priced matches for this test")
+            continue
+        wb = fit_logit(np.column_stack([_logit(q[btr]), _logit(pm[btr])]), y[btr], l2=0.1)
+        pb = np.full(len(use), np.nan)
+        pb[has] = predict(wb, np.column_stack([_logit(q[has]), _logit(pm[has])]))
+        out.append(f"log loss on exam (lower = better): Betfair {_ll(q[bex], y[bex]):.4f} · our model "
+                   f"{_ll(pm[bex], y[bex]):.4f} · blend {_ll(pb[bex], y[bex]):.4f} · blend weight on our model "
+                   f"{wb[2]:.2f} (0 = adds nothing)")
+        # both sides of every priced match as separate selections
+        S = [(i, 0) for i in np.where(has)[0]] + [(i, 1) for i in np.where(has)[0]]
+        sel = {
+            "price": np.array([p1[i] if s == 0 else p2[i] for i, s in S]),
+            "won": np.array([y[i] if s == 0 else 1 - y[i] for i, s in S]),
+            "q": np.array([q[i] if s == 0 else 1 - q[i] for i, s in S]),
+            "model": np.array([pm[i] if s == 0 else 1 - pm[i] for i, s in S]),
+            "blend": np.array([pb[i] if s == 0 else 1 - pb[i] for i, s in S]),
+            "exam": np.array([not tr[i] for i, _ in S]),
+            "year": np.array([use[i]["day"][:4] for i, _ in S]),
+            "comp": np.array([f"{use[i]['comp']}{' (W)' if use[i]['g'] == 'female' else ''}" for i, _ in S]),
+        }
+        out += report(sel)
+    return "\n".join(out)
+
+
+def _line(sel, pick, base):
+    pr, won, q = sel["price"], sel["won"], sel["q"]
+    n = int(pick.sum())
+    if not n:
+        return "n0"
+    ret = np.where(won[pick] > 0, (pr[pick] - 1) * (1 - COMM), -1.0)
+    bands = np.searchsorted(BANDS, pr, side="right")
+    adj = 0.0
+    for bnd in np.unique(bands[pick]):
+        m = base & (bands == bnd)
+        rate = won[m].sum() / max((1 / pr[m]).sum(), 1e-9) if m.sum() else 1.0
+        adj += (1 / pr[pick & (bands == bnd)]).sum() * rate
+    z = (won[pick].sum() - q[pick].sum()) / math.sqrt(max((q[pick] * (1 - q[pick])).sum(), 1e-9))
+    return (f"n{n:<5} won {int(won[pick].sum()):<4} ROI {ret.mean():+.1%} · A/E {won[pick].sum() / (1 / pr[pick]).sum():.2f}"
+            f" · vs same price {won[pick].sum() / max(adj, 1e-9):.2f} · z {z:+.1f}")
+
+
+def report(sel) -> list[str]:
+    ex = sel["exam"] & (sel["price"] <= MAXP)
+    out = ["BASELINE back every side: " + _line(sel, ex, ex)]
+    for lab in ("blend", "model"):
+        out.append(f"{'OUR ODDS (blend)' if lab == 'blend' else 'model only (no market)'} - back when Betfair is X% bigger:")
+        for gap in (0.0, 0.05, 0.10, 0.20):
+            pick = ex & (sel[lab] * sel["price"] >= 1 + gap)
+            out.append(f"  {gap:>4.0%}+ " + _line(sel, pick, ex))
+    pick = ex & (sel["blend"] * sel["price"] >= 1.10)
+    out.append("blend 10%+ by year:")
+    for yr in sorted(set(sel["year"][ex])):
+        out.append(f"  {yr} " + _line(sel, pick & (sel["year"] == yr), ex))
+    out.append("blend 10%+ by competition (10+ bets):")
+    comps = defaultdict(int)
+    for c in sel["comp"][pick]:
+        comps[c] += 1
+    for c, k in sorted(comps.items(), key=lambda x: -x[1]):
+        if k >= 10:
+            out.append(f"  {c[:34]:34} " + _line(sel, pick & (sel["comp"] == c), ex))
+    return out
+
+
+def connect(path: str) -> sqlite3.Connection:
+    from . import bfcricket, cricsheet
+    db = cricsheet.connect(path)
+    bfcricket.ensure(db)
+    return db
