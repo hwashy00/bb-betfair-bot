@@ -124,7 +124,7 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
         p = _pos(r.get("position"))
         db.execute("INSERT OR IGNORE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             rid, r.get("horse_id"), r.get("horse"), p, int(p is None), _num(r.get("btn")), _num(r.get("ovr_btn")),
-            _num(r.get("or")), _num(r.get("rpr")), _f(r.get("bsp")), _num(r.get("weight_lbs")), _num(r.get("age")),
+            _num(r.get("or")), _num(r.get("rpr") or r.get("performance_rating")), _f(r.get("bsp")), _num(r.get("weight_lbs")), _num(r.get("age")),
             style_of_comment(c), int(bool(EASY.search(c))), int(bool(JUMP_ERR.search(c))),
             int(bool(TRAVEL.search(c))), int(bool(STAYED.search(c))), r.get("trainer_id"), r.get("jockey_id"),
             r.get("headgear") or "", _f(r.get("sp_dec")), _num(r.get("jockey_claim_lbs")), _num(r.get("draw"))))
