@@ -74,3 +74,11 @@ def test_cli_lag():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsover", lambda c: called.append(c)):
         m.main(["dartsover", "--lag=2"])
     assert called
+
+
+def test_twin_guard_in_h2h_and_diagnostic():
+    db = _db()
+    # Anna v Bob on Betfair on 2024-03-05; add their own match on Mastercaller dated a day earlier
+    _mc(db, "2024-03-04", "US Masters", "R1", "Anna Smith", 99.0, "Bob Jones", 85.0, 1)
+    out = O.run(db)
+    assert "dated EARLIER (the leak): 1 of 1" in out

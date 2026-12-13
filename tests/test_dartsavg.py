@@ -35,10 +35,13 @@ def _db(n=2500, seed=3):
 
 def test_ratings_use_only_earlier_days():
     ms = [{"day": "2024-01-02", "p": ["anna", "bob"]}, {"day": "2024-01-03", "p": ["anna", "bob"]}]
-    mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0, 1)]
+    mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0, 1)]  # same pair within 2 days -> held back (could be this match)
+    out = A.attach_ratings(ms, mc, prior=85.0, prior_n=3)
+    assert out[0]["an"] == (0, 0) and out[1]["an"] == (0, 0)
+    mc = [("2024-01-02", "Anna", 100.0, "Carl", 80.0, 1)]  # a different opponent: counts from the next day
     out = A.attach_ratings(ms, mc, prior=85.0, prior_n=3)
     assert out[0]["ar"] == (85.0, 85.0) and out[0]["an"] == (0, 0)  # same-day result not seen yet
-    assert out[1]["an"] == (1, 1) and abs(out[1]["ar"][0] - (100 + 255) / 4) < 1e-9 and out[1]["ar"][1] < 85
+    assert out[1]["an"] == (1, 0) and abs(out[1]["ar"][0] - (100 + 255) / 4) < 1e-9
 
 
 def test_report_learns_from_averages():
@@ -115,7 +118,17 @@ def test_combo_report_runs():
 
 
 def test_lag_hides_recent_results():
-    ms = [{"day": "2024-01-03", "p": ["anna", "bob"]}]
+    ms = [{"day": "2024-01-03", "p": ["anna", "zed"]}]
     mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0, 1)]
-    assert A.attach_ratings(ms, mc)[0]["an"] == (1, 1)
+    assert A.attach_ratings(ms, mc)[0]["an"] == (1, 0)
     assert A.attach_ratings(ms, mc, lag=2)[0]["an"] == (0, 0)  # within 2 days: not counted
+
+
+def test_twin_guard_holds_back_the_match_itself():
+    # Betfair match Anna v Bob on the 3rd; Mastercaller has the same match dated the 2nd (time zones)
+    ms = [{"day": "2024-01-03", "p": ["anna", "bob"]}, {"day": "2024-01-05", "p": ["anna", "carl"]}]
+    mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0, 1),      # the twin: must NOT count for the 3rd
+          ("2024-01-01", "Anna", 90.0, "Dave", 90.0, 1)]      # a genuine earlier match: counts
+    out = A.attach_ratings(ms, mc)
+    assert out[0]["an"] == (1, 0)          # Anna: only the Dave match; Bob: nothing yet
+    assert out[1]["an"][0] == 2            # by the 5th the Bob match has happened and counts

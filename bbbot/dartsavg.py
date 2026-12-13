@@ -40,6 +40,30 @@ def _mc_rows(db):
                          WHERE p1_avg IS NOT NULL AND p2_avg IS NOT NULL AND winner > 0 ORDER BY day""").fetchall()
 
 
+TWIN_DAYS = 2
+
+
+def _twins(ms):
+    """pair (frozenset of names) -> Betfair days that pair played."""
+    idx = defaultdict(list)
+    for m in ms:
+        if "p" in m and len(m["p"]) == 2 and m["p"][0] != m["p"][1]:
+            idx[frozenset(m["p"])].append(m["day"])
+    return idx
+
+
+def _mc_key(r, lag, twins) -> str:
+    from datetime import date as _d
+    day = _shift(r[0], lag)
+    days = twins.get(frozenset((norm(r[1]), norm(r[3]))))
+    if days:
+        mc = _d.fromisoformat(r[0])
+        later = [d for d in days if 0 <= (_d.fromisoformat(d) - mc).days <= TWIN_DAYS]
+        if later:
+            day = max(day, max(later))
+    return day
+
+
 def _shift(day: str, lag: int) -> str:
     from datetime import date as _d, timedelta as _td
     return (_d.fromisoformat(day) + _td(days=lag)).isoformat() if lag else day
@@ -72,7 +96,12 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
         return (s[p] + prior * prior_n) / (w[p] + prior_n)
 
     # lag: a Mastercaller result only counts from `lag` days after its date (leak check: dates can differ by a day)
-    events = [(m["day"], 0, i) for i, m in enumerate(ms)] + [(_shift(r[0], lag), 1, j) for j, r in enumerate(mc_rows)]
+    # TWIN GUARD: a Mastercaller record of the SAME pair within TWIN_DAYS of a Betfair match may be that very match
+    # dated differently (time zones) - it is held back until after the latest such Betfair match, so a match's own
+    # result can never feed its own prediction.
+    twins = _twins(ms)
+    events = [(m["day"], 0, i) for i, m in enumerate(ms)] + [(_mc_key(r, lag, twins), 1, j)
+                                                              for j, r in enumerate(mc_rows)]
     events.sort()
     out = [dict(m) for m in ms]
     for _, kind, k in events:

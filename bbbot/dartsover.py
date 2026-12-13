@@ -106,12 +106,15 @@ def report(db) -> str:
     out = [f"DARTS - DOES THE MARKET OVER-REACT? ({len(pairs)} Betfair matches, 2% commission)"]
     if LAG:
         out.append(f"LEAK CHECK: only Mastercaller matches {LAG}+ days before the Betfair match count")
-    out += duplicates(db) + [""]
+    out += duplicates(db) + twin_diagnostic(db) + [""]
 
     spike, title, h2h, stage = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     for a, b in pairs:
         ha, hb = _before(hist.get(a["player"], []), a["day"]), _before(hist.get(b["player"], []), b["day"])
         for me, opp, hm, ho in ((a, b, ha, hb), (b, a, hb, ha)):
+            # twin guard: drop any record of THIS pair within 2 days - it may be this very match, dated differently
+            hm = [x for x in hm if not (x["opp"] == opp["player"] and _days(x["day"], me["day"]) <= 2)]
+            ho = [x for x in ho if not (x["opp"] == me["player"] and _days(x["day"], me["day"]) <= 2)]
             rec = (me["day"], me["open"], me["pre"], me["won"])
             # 1) one big game
             if hm and hm[-1]["dev"] is not None and _days(hm[-1]["day"], me["day"]) <= NEXT_DAYS:
@@ -197,3 +200,28 @@ def duplicates(db) -> list[str]:
                       HAVING COUNT(DISTINCT day) > 1)""").fetchone()[0]
     tot = db.execute("SELECT COUNT(*) FROM mc_match").fetchone()[0]
     return [f"Mastercaller matches stored twice under different days: {n} of {tot}"]
+
+
+def twin_diagnostic(db) -> list[str]:
+    """How often is a Betfair match ALSO on Mastercaller with an EARLIER date (the leak)?"""
+    from .dartsluck import _mapped
+    rows, _ = _mapped(db)
+    hist = mc_history(db)
+    by = defaultdict(list)
+    for r in rows:
+        by[r["market_id"]].append(r)
+    n = earlier = same = 0
+    for v in by.values():
+        if len(v) != 2:
+            continue
+        a, b = v
+        n += 1
+        for x in hist.get(a["player"], []):
+            if x["opp"] == b["player"] and abs(_days(x["day"], a["day"])) <= 2:
+                if x["day"] < a["day"]:
+                    earlier += 1
+                elif x["day"] == a["day"]:
+                    same += 1
+                break
+    return [f"Betfair matches whose own Mastercaller record is dated EARLIER (the leak): {earlier} of {n} "
+            f"({earlier / n:.1%}); same day: {same}" if n else "no matches"]
