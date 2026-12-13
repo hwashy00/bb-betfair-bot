@@ -91,3 +91,16 @@ def test_run_stats():
     db2 = sqlite3.connect(":memory:")
     dartsbf.ensure(db2)
     assert "No Mastercaller matches" in L.run_stats(db2)
+
+
+def test_links_report():
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    _mc(db, "2026-11-05", "13:00", "PC 2", "Anna Smith", 95.0, "Carl Ray", 93.0, 1)
+    _mc(db, "2026-11-06", "13:00", "PC 3", "Jonathan Wright", 95.0, "Carl Ray", 93.0, 1)
+    _add(db, "1.2", "2026-11-05", "Anna Smith", "Carl Ray", 1, [1.5], [3.0])
+    _add(db, "1.3", "2026-11-07", "Jon Wright", "Carl Ray", 1, [1.5], [3.0])
+    out = L.links_report(db)
+    row = next(ln for ln in out.splitlines() if ln.strip().startswith("2026"))
+    assert row.split() == ["2026", "2", "50%", "50%"]
+    assert "1 · Jon Wright" in out

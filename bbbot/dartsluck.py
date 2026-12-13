@@ -202,3 +202,52 @@ def run_stats(db) -> str:
                 parts.append(f"{y[2:]}:{so['ae']:.2f}/{sp['ae']:.2f}({so['n']})")
         out.append(f"  {g:20} " + " ".join(parts))
     return "\n".join(out)
+
+
+def links_report(db, top: int = 25) -> str:
+    """Why do Betfair matches fail to link to Mastercaller? Per year: share of Betfair matches where both names
+    exist in Mastercaller at all, and where the match itself is found (same opponent within a day). Then the
+    most common Betfair names Mastercaller has never heard of, with the closest Mastercaller name."""
+    import difflib
+    from collections import Counter
+
+    rows = load(db)
+    tl = mc_timelines(db)
+    if not tl:
+        return "No Mastercaller matches yet - run dartsmcdl first."
+    by = defaultdict(list)
+    for r in rows:
+        by[r["market_id"]].append(r)
+    per = defaultdict(lambda: [0, 0, 0])
+    missing = Counter()
+    unlinked_events = Counter()
+    for rs in by.values():
+        if len(rs) != 2:
+            continue
+        a, b = rs
+        y = a["day"][:4]
+        per[y][0] += 1
+        known = a["player"] in tl and b["player"] in tl
+        per[y][1] += known
+        _, twin = previous_mc(tl, a["player"], b["player"], a["day"])
+        per[y][2] += twin
+        for r in rs:
+            if r["player"] not in tl:
+                missing[r["name"]] += 1
+        if not twin and known:
+            unlinked_events[a["day"][:7]] += 1
+    out = ["BETFAIR <-> MASTERCALLER LINKING",
+           "  year  betfair matches  both names known  match itself found"]
+    for y in sorted(per):
+        n, k, t = per[y]
+        out.append(f"  {y}  {n:15}  {k / n:16.0%}  {t / n:18.0%}")
+    names = list(tl)
+    out += ["", f"MOST COMMON BETFAIR NAMES NOT IN MASTERCALLER (Betfair matches · closest Mastercaller name)"]
+    for name, c in missing.most_common(top):
+        close = difflib.get_close_matches(norm(name), names, n=1, cutoff=0.75)
+        out.append(f"  {c:5} · {name}" + (f"  ->  '{close[0]}'?" if close else ""))
+    out.append(f"  ({len(missing)} different Betfair names never seen on Mastercaller, "
+               f"{sum(missing.values())} runner appearances)")
+    out += ["", "MONTHS WITH MOST 'both names known but match not found' (date or coverage gaps)"]
+    out += [f"  {m}: {c}" for m, c in unlinked_events.most_common(8)]
+    return "\n".join(out)

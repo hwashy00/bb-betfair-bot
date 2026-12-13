@@ -1912,6 +1912,9 @@ def cmd_dartsluck(cfg: Config) -> None:
 
     t = time.time()
     db = darts.connect(darts.db_file(cfg))
+    if "--links" in sys.argv:  # why Betfair matches don't link to Mastercaller
+        print(dartsluck.links_report(db) + f"\n({time.time() - t:.0f}s)")
+        return
     if "--stats" in sys.argv:  # unlucky = lost with the higher 3-dart average (Mastercaller)
         print(dartsluck.run_stats(db) + f"\n({time.time() - t:.0f}s)")
         return
@@ -2006,6 +2009,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--web", action="store_true", help="dartsprobe: websites only")
     ap.add_argument("--mc", action="store_true", help="dartsprobe: Mastercaller robots + page layout")
     ap.add_argument("--stats", action="store_true", help="dartsluck: unlucky losers by 3-dart average")
+    ap.add_argument("--links", action="store_true", help="dartsluck: Betfair <-> Mastercaller name linking report")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
     ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")
