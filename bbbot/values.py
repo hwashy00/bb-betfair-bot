@@ -34,7 +34,20 @@ def _logit(p: float) -> float:
     return math.log(p / (1 - p))
 
 
-def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
+def day_plan(cards: list[dict]) -> dict:
+    """Which meetings each trainer and jockey is at that day (from the declarations) - for the jockey pecking order."""
+    tr: dict = {}
+    jk: dict = {}
+    for rc in cards:
+        for rn in rc.get("runners") or []:
+            if rn.get("trainer_id"):
+                tr.setdefault(rn["trainer_id"], set()).add(rc.get("course"))
+            if rn.get("jockey_id"):
+                jk.setdefault(rn["jockey_id"], set()).add(rc.get("course"))
+    return {"trainer": tr, "jockey": jk}
+
+
+def price_race(hist, model: dict, rc: dict, day: str, plan: dict | None = None) -> list[dict]:
     """Our odds for every runner in one race (form odds sum to 100%, then blended with the bookie price)."""
     runners = [rn for rn in rc.get("runners") or [] if rn.get("horse_id")]
     wts = [w for w in (_f(r.get("lbs")) for r in runners) if w]
@@ -51,6 +64,8 @@ def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
     for rn, t, prev in targets:
         best, bookie = max(bookie_prices(rn.get("odds")), default=(None, ""))
         t["pace_styles"] = pace
+        if plan is not None:
+            t["day_plan"] = plan
         f = factors_for(hist.db, t, prev)
         f.update(_ctx(t, best or 0.0, c))
         contrib = [(model["w"][model["idx"][f"{k} = {v}"]], f"{k} = {v}") for k, v in f.items()
@@ -88,10 +103,11 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
         return []
     cards = api.racecards("tomorrow") if day > date.today().isoformat() else api.racecards()
     picks = []
+    plan = day_plan(cards)
     for rc in cards:
         if str(rc.get("region", "")).upper() not in ("GB", "IRE") or code(str(rc.get("type") or "")) not in "HCB":
             continue
-        for r in price_race(hist, model, rc, day):
+        for r in price_race(hist, model, rc, day, plan):
             if r["ours"] and r["price"] and LO <= r["price"] <= HI and r["ours"] * r["price"] >= GAP:
                 name = str(rc.get("race_name") or "").lower()
                 hcap = "handicap" in name or "h'cap" in name
@@ -373,10 +389,11 @@ def moves(hist, api, model: dict | None, day: str) -> str:
     now = {}
     if model:
         cards = api.racecards("tomorrow") if day > date.today().isoformat() else api.racecards()
+        plan = day_plan(cards)
         for rc in cards:
             if not any(rn.get("horse_id") in logged for rn in rc.get("runners") or []):
                 continue
-            for r in price_race(hist, model, rc, day):
+            for r in price_race(hist, model, rc, day, plan):
                 if r["horse_id"] in logged:
                     now[r["horse_id"]] = r
     lines = [f"💷 Value list {day}: our price · price logged · best bookie price now (↓ = shortened, market agrees)"]

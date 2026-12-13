@@ -583,6 +583,26 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                 f["STABLE JOCKEY pecking order × jockey"] = f"yard's 3rd+ choice, {q}"
             else:
                 f["STABLE JOCKEY pecking order × jockey"] = f"rarely rides for yard, {q}"
+            # Harry: a lesser jockey is logistics when the yard is spread over several meetings or its no.1 is
+            # riding elsewhere - but a red flag when the no.1 was free and not used. Day's plans are known the
+            # night before (declarations): live passes them in t["day_plan"], the backtest reads the day's runs.
+            if rank != 1 and rides:
+                no1 = rides[0][0]
+                plan = t.get("day_plan")
+                if plan is not None:
+                    meets = len(plan.get("trainer", {}).get(t["trainer_id"], set()))
+                    no1_at = plan.get("jockey", {}).get(no1, set())
+                else:
+                    meets = db.execute("SELECT COUNT(DISTINCT ra.course) FROM runs r JOIN races2 ra USING(race_id)"
+                                       " WHERE r.trainer_id=? AND ra.date=?", (t["trainer_id"], t["date"])).fetchone()[0]
+                    no1_at = {c for (c,) in db.execute("SELECT DISTINCT ra.course FROM runs r JOIN races2 ra"
+                                                       " USING(race_id) WHERE r.jockey_id=? AND ra.date=?",
+                                                       (no1, t["date"]))}
+                elsewhere = bool(no1_at - {t["course"]})
+                who = "no.2" if rank == 2 else "3rd+/rare"
+                why = ("no.1 riding elsewhere" if elsewhere else "yard at 3+ meetings" if meets >= 3
+                       else "no.1 available, not used")
+                f["STABLE JOCKEY lesser jockey × why"] = f"{who}: {why}"
 
     # Harry: a weak claimer on board (taking weight off but hasn't been winning) is a red flag
     if t.get("claim") and t.get("jockey_id"):

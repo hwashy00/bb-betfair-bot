@@ -29,13 +29,15 @@ def todays(hist, api, model: dict | None, day: str, cards: list | None = None) -
     if cards is None:
         cards = api.racecards("tomorrow") if day > date.today().isoformat() else api.racecards()
     picks = []
+    from .values import day_plan
+    plan = day_plan(cards)
     for rc in cards:
         if str(rc.get("region", "")).upper() != "GB" or code(str(rc.get("type") or "")) != "F":
             continue
         name = str(rc.get("race_name") or "").lower()
         if not ("handicap" in name or "h'cap" in name) or (class_num(rc) or 0) < 5:
             continue
-        for r in price_race(hist, model, rc, day):
+        for r in price_race(hist, model, rc, day, plan):
             if r["ours"] and r["price"] and LO <= r["price"] <= HI and r["ours"] * r["price"] >= GAP:
                 field = len(rc.get("runners") or [])
                 picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {t24(rc.get('off_time'))}",

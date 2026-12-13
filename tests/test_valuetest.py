@@ -233,7 +233,7 @@ def test_flat_value_list(tmp_path, monkeypatch):
     h = History(str(tmp_path / "h.sqlite"))
     rows = [{"horse_id": "h1", "horse": "Sand Dancer", "price": 8.0, "bookie": "Bet365", "ours": 0.15, "why": []},
             {"horse_id": "h2", "horse": "Short One", "price": 3.0, "bookie": "Sky", "ours": 0.5, "why": []}]
-    monkeypatch.setattr(valuesflat, "price_race", lambda hist, model, rc, day: [dict(r) for r in rows])
+    monkeypatch.setattr(valuesflat, "price_race", lambda hist, model, rc, day, plan=None: [dict(r) for r in rows])
     cards = [{"region": "GB", "type": "Flat", "race_name": "Racing TV Handicap", "race_class": "Class 6",
               "course": "Wolverhampton", "off_time": "6:30", "race_id": "f1", "runners": [{}] * 9},
              {"region": "GB", "type": "Flat", "race_name": "Novice Stakes", "race_class": "Class 5",
