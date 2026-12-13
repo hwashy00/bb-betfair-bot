@@ -129,7 +129,9 @@ def decide_holdup(p10: float | None, p1: float | None) -> str:
     """Held-up horse: paper bet only if the money came - 10%+ shorter at 1 min than at 10 min."""
     if not p1 or not p10:
         return "missed"
-    return "bet" if p1 * SHORTEN <= p10 else "pass"
+    if p1 * SHORTEN > p10:
+        return "pass"
+    return "long" if p1 > MAX_PRICE else "bet"
 
 
 def message(p: dict) -> str:
@@ -191,7 +193,11 @@ class Bot:
         markets = self.markets()
         picks = [{**p, "kind": "value"} for p in match(picks_for(self.db, self.day), markets)]
         try:
-            picks += holdup_candidates(self.db, markets)
+            from .values import _ensure
+            _ensure(self.db)
+            # our value-list horses (watch ones too) are the main bot's job: held-up + backed late lost 19% on them
+            listed = {norm(r[0]) for r in self.db.execute("SELECT horse FROM valuepicks WHERE day=?", (self.day,))}
+            picks += [p for p in holdup_candidates(self.db, markets) if norm(p["horse"]) not in listed]
         except Exception:  # noqa: BLE001 - the value rule must run even if styles fail
             log.exception("bspbot: held-up candidates")
         for kind, table in TABLES.items():
@@ -301,7 +307,8 @@ def report(hist) -> str:
     ensure(hist.db)
     parts = []
     for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"), ("long", "skipped over 30/1"))),
-                          ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed")))):
+                          ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
+                                         ("long", "held-up backed late, over 30/1")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels))
         for dec, lab in labels:
             n, w, pl = agg[dec]

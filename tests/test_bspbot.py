@@ -85,6 +85,7 @@ def test_holdup_rule(tmp_path):
     c = bspbot.holdup_candidates(h.db, mk)
     assert [(p["horse"], p["market_id"]) for p in c] == [("Slow Coach", "1.5")]
     assert bspbot.decide_holdup(10.0, 8.8) == "bet" and bspbot.decide_holdup(10.0, 9.5) == "pass"
+    assert bspbot.decide_holdup(50.0, 40.0) == "long" and bspbot.decide_holdup(36.0, 31.0) == "bet"
     note = FakeNote()
     bot = bspbot.Bot(SimpleNamespace(), h.db, note, "2026-12-11")
     seq = iter([10.0, 8.5])
@@ -96,3 +97,26 @@ def test_holdup_rule(tmp_path):
     bot.step(c, t0 - timedelta(seconds=60))
     assert "HELD-UP + LATE MONEY" in note.sent[-1] and "Slow Coach" in note.sent[-1]
     assert h.db.execute("SELECT decision FROM holdpaper").fetchone()[0] == "bet"
+
+
+def test_holdup_skips_value_list_horses(tmp_path):
+    from bbbot import values
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    h.db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT)")
+    h.db.execute("CREATE TABLE runs (race_id TEXT, horse TEXT, style TEXT)")
+    today = datetime.now(timezone.utc).date()
+    for i in range(4):
+        d = (today - timedelta(days=30 * (i + 1))).isoformat()
+        h.db.execute("INSERT INTO races2 VALUES (?,?)", (f"x{i}", d))
+        for nm in ("Slow Coach", "Back Marker"):
+            h.db.execute("INSERT INTO runs VALUES (?,?,?)", (f"x{i}", nm, "H"))
+    t0 = datetime(2026, 12, 11, 13, 0, tzinfo=timezone.utc)
+    mk = [{"market_id": "1.5", "name": "2m4f Hcap Hrd", "venue": "Ludlow", "start": t0,
+           "runners": {5: "Slow Coach", 6: "Back Marker"}}]
+    values.log(h, [{"race_id": "r", "horse_id": "hx", "horse": "Slow Coach (IRE)", "race": "Ludlow 13:00",
+                    "ours": 0.2, "price": 9.0, "bookie": "Hill"}], "2026-12-11")
+    bot = bspbot.Bot(SimpleNamespace(), h.db, FakeNote(), "2026-12-11")
+    bot.markets = lambda: mk
+    picks = bot.load()
+    assert [(p["kind"], p["horse"]) for p in picks] == [("value", "Slow Coach (IRE)"), ("holdup", "Back Marker")]
