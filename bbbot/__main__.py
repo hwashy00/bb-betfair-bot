@@ -1871,7 +1871,8 @@ def cmd_dartsbfdl(cfg: Config) -> None:
         start = _d.fromisoformat(arg("--from", "2016-01-01"))
         end = _d.fromisoformat(arg("--to", (_d.today() - _td(days=1)).isoformat()))
         bf, errors, t = _bf(cfg), _C(), time.time()
-        n = dartsbf.download(db, bf, start, end, extra="--extra" in sys.argv, errors=errors)
+        n = dartsbf.download(db, bf, start, end, extra="--extra" in sys.argv, errors=errors,
+                             all_types="--alltypes" in sys.argv)
         print(f"read {n} files {start} to {end} in {(time.time() - t) / 60:.0f} min")
         if errors:
             print("ERRORS (count · message):")
@@ -2048,6 +2049,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--links", action="store_true", help="dartsluck: Betfair <-> Mastercaller name linking report")
     ap.add_argument("--combo", action="store_true", help="dartsavg: last price + finishing + form trend")
     ap.add_argument("--report", action="store_true", help="dartslive: paper test summary")
+    ap.add_argument("--alltypes", action="store_true", help="dartsbfdl --extra: every market type of known darts events")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
     ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")

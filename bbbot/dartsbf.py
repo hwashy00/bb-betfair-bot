@@ -134,11 +134,12 @@ def parse(lines) -> tuple | None:
 
 
 def _list_day(bf, d: date, mtypes, errors: Counter) -> list[str]:
+    """mtypes None = every market type (used to find all the darts side markets of known darts events)."""
     for attempt in range(3):
         try:
             return bf.client.historic.get_file_list(
                 SPORT, "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month), str(d.year),
-                market_types_collection=list(mtypes), file_type_collection=["M"])
+                market_types_collection=list(mtypes) if mtypes else None, file_type_collection=["M"])
         except Exception as e:  # noqa: BLE001
             if attempt == 2:
                 errors["day list: " + str(e)[:160]] += 1
@@ -146,14 +147,15 @@ def _list_day(bf, d: date, mtypes, errors: Counter) -> list[str]:
     return []
 
 
-def download(db, bf, start: date, end: date, extra: bool = False, errors: Counter | None = None) -> int:
+def download(db, bf, start: date, end: date, extra: bool = False, errors: Counter | None = None,
+             all_types: bool = False) -> int:
     """Day by day, resumable. extra=False: MATCH_ODDS (finds the darts events). extra=True: the other darts
     markets, only for events already known to be darts."""
     ensure(db)
     errors = Counter() if errors is None else errors
     done = {p for (p,) in db.execute("SELECT path FROM dbf_files")}
     events = {e for (e,) in db.execute("SELECT DISTINCT event_id FROM dbf")} if extra else None
-    mtypes = EXTRA_TYPES if extra else ("MATCH_ODDS",)
+    mtypes = (None if all_types else EXTRA_TYPES) if extra else ("MATCH_ODDS",)
     tmp = tempfile.mkdtemp(prefix="dartsbf")
     n, d, t0 = 0, start, time.time()
 
@@ -219,6 +221,8 @@ def download(db, bf, start: date, end: date, extra: bool = False, errors: Counte
 def summary(db) -> str:
     ensure(db)
     out = ["DARTS BETFAIR (darts.sqlite)"]
+    names = db.execute("""SELECT mtype, COUNT(*), MIN(market), MAX(market) FROM dbf WHERE mtype != 'MATCH_ODDS'
+                          GROUP BY 1 ORDER BY 2 DESC LIMIT 25""").fetchall()
     for mtype, c, teams in db.execute("SELECT mtype, COUNT(*), SUM(team) FROM dbf GROUP BY 1 ORDER BY 2 DESC"):
         out.append(f"  {mtype}: {c} markets ({teams or 0} team/pairs)")
     yrs = db.execute("SELECT substr(day,1,4), COUNT(*), SUM(inplay_at IS NOT NULL) FROM dbf "
@@ -240,6 +244,9 @@ def summary(db) -> str:
     out += [f"    e.g. {e!r} / {mk!r} in-play:{ip} runners: {rn}" for e, mk, ip, rn in odd]
     ipn = db.execute("SELECT COUNT(DISTINCT market_id), COUNT(*) FROM dbf_ip").fetchone()
     out.append(f"  in-play paths: {ipn[0]} markets, {ipn[1]} minute prices")
+    if names:
+        out.append("  side markets (type: count · example market names):")
+        out += [f"    {t}: {c} · e.g. {a!r} / {b!r}" for t, c, a, b in names]
     files = db.execute("SELECT COUNT(*), SUM(darts) FROM dbf_files").fetchone()
     out.append(f"  files read {files[0]}, darts {files[1] or 0}")
     return "\n".join(out)

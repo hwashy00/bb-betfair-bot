@@ -203,3 +203,22 @@ def test_inplay_path_one_price_per_minute_and_stored():
     d.ensure(db)
     db.executemany("INSERT INTO dbf_ip VALUES (?, ?, ?, ?)", ip)
     assert "in-play paths: 1 markets, 3 minute prices" in d.summary(db)
+
+
+def test_extra_all_types_lists_without_type_filter(monkeypatch):
+    monkeypatch.setattr(d, "SLEEP", 0)
+    seen = {}
+
+    class H(_Hist):
+        def get_file_list(self, *a, **k):
+            seen.update(k)
+            return list(self.files)
+
+    db = sqlite3.connect(":memory:")
+    d.ensure(db)
+    db.execute("INSERT INTO dbf VALUES ('1.0','111','MATCH_ODDS','2026-11-15','','','x','Match Odds','GB',0)")
+    bf = mock.Mock()
+    bf.client.historic = H(["/B/2026/Nov/15/111/dart-t.bz2", "/B/2026/Nov/15/999/dart-z.bz2"])
+    n = d.download(db, bf, date(2026, 11, 15), date(2026, 11, 15), extra=True, all_types=True)
+    assert seen["market_types_collection"] is None and n == 1
+    assert "side markets" in d.summary(db) or "MATCH_ODDS" in d.summary(db)
