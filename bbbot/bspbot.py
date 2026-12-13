@@ -132,6 +132,8 @@ def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: 
         return "edge30"
     if "flopped on comeback" in (flag or ""):  # Harry: goes well fresh but flopped on its return - our picks -37%
         return "flop"
+    if "inexperienced claimer" in (flag or ""):  # 7lb/10lb claimer, 1-4 wins in 12m - our picks -16% to -67% at BSP
+        return "claimer"
     # the late-money skip was dropped 13 Dec 2026: on the random sample the skipped horses still made ~+30% at BSP
     if p1 > MAX_PRICE:
         return "long"
@@ -155,7 +157,7 @@ def message(p: dict) -> str:
     p1 = f"{p['p1']:.2f}" if p.get("p1") else "-"
     head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "long": "⏭️ SKIP (over 30/1)",
             "c12": "⏭️ SKIP (Class 1-2)", "edge30": "⏭️ SKIP (edge 30%+)",
-            "flop": "⏭️ SKIP (flopped on comeback, has won fresh)",
+            "flop": "⏭️ SKIP (flopped on comeback, has won fresh)", "claimer": "⏭️ SKIP (inexperienced claimer)",
             "missed": "⚠️ missed (no price)"}
     mv = ""
     if p.get("p10") and p.get("p1"):
@@ -266,7 +268,7 @@ class Bot:
             p["decision"] = (decide_holdup(p["p10"], p["p1"]) if hold
                              else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls"), p.get("flag", "")))
             self.save(p)
-            if (not hold and p["decision"] not in ("c12", "edge30", "flop")) or p["decision"] == "bet":
+            if (not hold and p["decision"] not in ("c12", "edge30", "flop", "claimer")) or p["decision"] == "bet":
                 self.note.send(message(p))
         want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
                     and now < p["start"] + GIVE_UP_BSP]
@@ -288,8 +290,9 @@ class Bot:
         nv = sum(p["kind"] == "value" for p in picks)
         nh = len(picks) - nv
         nf = sum(p["kind"] == "value" and (p.get("cls") in TOP_CLASS or (p.get("edge") or 0) >= MAX_EDGE
-                                            or "flopped on comeback" in p.get("flag", "")) for p in picks)
-        self.note.send(f"🤖 Paper bots on (no money): {nv} value picks ({nf} left out: Class 1-2, edge 30%+ or comeback flop) – back "
+                                            or "flopped on comeback" in p.get("flag", "")
+                                            or "inexperienced claimer" in p.get("flag", "")) for p in picks)
+        self.note.send(f"🤖 Paper bots on (no money): {nv} value picks ({nf} left out: Class 1-2, edge 30%+, comeback flop or inexperienced claimer) – back "
                        f"at BSP at 1 min unless over 30/1 · 🐢 {nh} held-up jumpers watched – paper bet at BSP if "
                        f"backed 10%+ from 10 min to 1 min, 30/1 or shorter.")
         while True:
@@ -304,7 +307,7 @@ class Bot:
                 log.exception("bspbot step")
             time.sleep(poll)
         bets = [p for p in picks if p["decision"] == "bet" and p["kind"] == "value"]
-        skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30", "flop")]
+        skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30", "flop", "claimer")]
         hb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "holdup"]
         self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
                        f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
@@ -359,7 +362,8 @@ def _report(hist, since: str, title: str) -> str:
     parts = []
     for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"), ("long", "skipped over 30/1"),
                                          ("c12", "skipped Class 1-2"), ("edge30", "skipped edge 30%+"),
-                                         ("flop", "skipped comeback flop (won fresh)"))),
+                                         ("flop", "skipped comeback flop (won fresh)"),
+                                         ("claimer", "skipped inexperienced claimer"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
                                          ("long", "held-up backed late, over 30/1")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels), since)

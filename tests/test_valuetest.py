@@ -278,12 +278,14 @@ def test_harry_flags_on_slip():
 
 def test_weak_claimer_flag():
     from bbbot import values
-    assert values.flags({"toks": ["CLAIMER × jockey wins = 7lb, no wins ever"]}) == ["🚩 weak claimer (7lb, no wins ever)"]
-    assert values.flags({"toks": ["CLAIMER × jockey wins = 3lb, 5+ wins in 12m"]}) == []
+    assert values.flags({"toks": ["CLAIMER × jockey wins = 7lb, 1-4 wins in 12m"]}) == [
+        "🚩 inexperienced claimer (7lb, 1-4 wins in 12m)"]
+    assert values.flags({"toks": ["CLAIMER × jockey wins = 7lb, no wins ever"]}) == []
 
 
 def test_stable_jockey_flag():
     from bbbot import values
-    fl = values.flags({"toks": ["STABLE JOCKEY pecking order × jockey = yard's 3rd+ choice, weak"]})
-    assert fl == ["🚩 yard's 3rd+ choice jockey, weak record"]
-    assert values.flags({"toks": ["STABLE JOCKEY pecking order × jockey = rarely rides for yard, strong"]}) == []
+    assert values.flags({"toks": ["STABLE JOCKEY pecking order × jockey = yard's 3rd+ choice, weak"]}) == []
+    assert values.flags({"toks": ["STABLE JOCKEY pecking order × jockey = rarely rides for yard, strong",
+                                  "FANCIED FLOP LTO × class move = down in class"]}) == [
+        "✅ good jockey booked from outside the yard", "✅ fancied flop last time, dropping in class"]

@@ -128,11 +128,15 @@ FLAGS = ((FLAG_FLOP, "COMEBACK FLOP LTO × fresh record = has WON fresh"),
          ("🔥 on win mark, hot win", "WIN MARK × win race hot = below/on win mark, hot win"))
 
 
+FLAG_CLAIMER = "🚩 inexperienced claimer"
+
+
 def _claimer_flag(toks: set) -> str | None:
-    """🚩 a claimer who hasn't been winning (Harry) - shown for now, not yet used to skip (being tested)."""
+    """🚩 a 7lb/10lb claimer with only 1-4 wins in 12 months (Harry; exam: A/E 0.66-0.71, our picks -16% to -67% at
+    BSP). 'No wins ever' was NOT worse than its price - the market marks those down already."""
     t = next((x for x in toks if x.startswith("CLAIMER × jockey wins = ")), None)
-    if t and ("no wins ever" in t or "no wins in 12m" in t):
-        return "🚩 weak claimer (" + t.split(" = ", 1)[1] + ")"
+    if t and ("7lb, 1-4 wins in 12m" in t or "10lb, 1-4 wins in 12m" in t):
+        return f"{FLAG_CLAIMER} ({t.split(' = ', 1)[1]})"
     return None
 
 
@@ -143,8 +147,10 @@ def flags(r: dict) -> list[str]:
     if cf:
         out.append(cf)
     sj = next((x.split(" = ", 1)[1] for x in toks if x.startswith("STABLE JOCKEY pecking order × jockey = ")), "")
-    if sj.endswith(", weak") and ("3rd+" in sj or "rarely" in sj):
-        out.append(f"🚩 {sj.replace(', weak', '')} jockey, weak record")
+    if sj == "rarely rides for yard, strong":  # outside booking of a good jockey: our picks +74% / +47% at BSP
+        out.append("✅ good jockey booked from outside the yard")
+    if "FANCIED FLOP LTO × class move = down in class" in toks:  # our picks +118% / +109% at BSP (52)
+        out.append("✅ fancied flop last time, dropping in class")
     return out
 
 
@@ -425,7 +431,8 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
            "min = still 10%+ over our price (skip below it) · +% = edge · C4/IRE = class · ⭐ = most likely to be "
            "backed by the off (edge 30%+, lowest mark, dropped 5lb+, won this race last year) - be on early · "
            "⚠️ flopped on its comeback but has won fresh = think twice (our picks -37% at BSP) · ✅ needs-a-run type "
-           "second time back · 🔥 on its winning mark after a hot win · 🚩 weak claimer (no wins lately) / yard's lesser jockey with a weak record"]
+           "second time back · 🔥 on its winning mark after a hot win · 🚩 inexperienced 7lb/10lb claimer (1-4 wins in 12m) · ✅ good jockey booked from outside the yard · "
+           "✅ fancied flop last time, dropping in class"]
     by_bk: dict = {}
     for (race, horse), r in rows.items():
         by_bk.setdefault(r["bookie"], []).append((race, horse, r))
