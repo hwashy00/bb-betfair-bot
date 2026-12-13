@@ -40,11 +40,18 @@ def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
     wts = [w for w in (_f(r.get("lbs")) for r in runners) if w]
     c = code(str(rc.get("type") or ""))
     rows = []
+    from .factors import usual_style
+    targets = []
     for rn in runners:
-        best, bookie = max(bookie_prices(rn.get("odds")), default=(None, ""))
         t = _target(rc, rn, len(runners), wts, day)
         t["race_id"] = rc.get("race_id")
-        f = factors_for(hist.db, t, _prev_runs(hist.db, t["horse_id"], t["date"]))
+        targets.append((rn, t, _prev_runs(hist.db, t["horse_id"], t["date"])))
+    # the field's usual styles - the pace setup the backtest reads from pstyle (no result exists yet)
+    pace = {t["horse_id"]: st for _rn, t, prev in targets if (st := usual_style(prev))}
+    for rn, t, prev in targets:
+        best, bookie = max(bookie_prices(rn.get("odds")), default=(None, ""))
+        t["pace_styles"] = pace
+        f = factors_for(hist.db, t, prev)
         f.update(_ctx(t, best or 0.0, c))
         contrib = [(model["w"][model["idx"][f"{k} = {v}"]], f"{k} = {v}") for k, v in f.items()
                    if v is not None and f"{k} = {v}" in model["idx"]]

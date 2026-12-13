@@ -220,6 +220,16 @@ def build_index(hist) -> dict:
             "career_types": kinds, "unreadable": bad}
 
 
+def usual_style(prev: list[dict]) -> str | None:
+    """A horse's usual running style from its last 6 styled runs (2+ needed) - the rule pstyle uses."""
+    score = {"F": 1, "P": 2, "M": 3, "H": 4}
+    past = [p.get("style") for p in prev if p.get("style") in score][-6:]
+    if len(past) < 2:
+        return None
+    avg = sum(score[x] for x in past) / len(past)
+    return "F" if avg < 1.6 else "P" if avg < 2.5 else "M" if avg < 3.3 else "H"
+
+
 # ---------------------------------------------------------------- step 2: factors
 def _good(run) -> bool:
     return (run["pos"] is not None and run["pos"] <= 3) or (run["ovr"] is not None and run["ovr"] <= 5)
@@ -643,17 +653,29 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         if t["region"] == "GB" and last and last["region"] == "IRE" and cx["prize"]:
             f["Irish raider × prize"] = "£50k+" if cx["prize"] >= 50000 else "under £50k"
 
-    # pace setup of today's race (from every runner's usual style before today)
-    try:
-        styles = dict(db.execute("SELECT horse_id, style FROM pstyle WHERE race_id=?", (t["race_id"],)).fetchall())
-    except Exception:  # noqa: BLE001 - index built before pace setup existed
-        styles = {}
+    # pace setup of today's race (from every runner's usual style before today). Live, the night before, the
+    # race has no result yet, so the caller passes the field's styles in t["pace_styles"] (same rule as pstyle).
+    styles = t.get("pace_styles")
+    if styles is None:
+        try:
+            styles = dict(db.execute("SELECT horse_id, style FROM pstyle WHERE race_id=?", (t["race_id"],)).fetchall())
+        except Exception:  # noqa: BLE001 - index built before pace setup existed
+            styles = {}
     mine = styles.get(t["horse_id"])
     if mine and len(styles) >= 5:
         fronts = sum(1 for v in styles.values() if v == "F")
+        proms = sum(1 for v in styles.values() if v == "P")
         setup = "lone front runner" if fronts == 1 and mine == "F" else (
             "pace duel/collapse (3+ F)" if fronts >= 3 else "normal")
         f["pace setup × my style"] = f"{setup}, me {mine}"
+        # the fuller pace map: how many habitual front-runners (and handy types) line up, against my style
+        fb = "0" if fronts == 0 else "1" if fronts == 1 else "2" if fronts == 2 else "3+"
+        f["PACE MAP front-runners × my style"] = f"{fb} F, me {mine}"
+        early = fronts + proms
+        f["PACE MAP early-pace runners × my style"] = (
+            f"{'few (≤2)' if early <= 2 else 'some (3-4)' if early <= 4 else 'lots (5+)'} F/P, me {mine}")
+        f["PACE MAP field share held up"] = ("most held up" if sum(1 for v in styles.values() if v == "H") * 2 >= len(styles)
+                                             else "normal")
 
     # Flat: the draw (third of the field), by course, and with the horse's usual running style
     dr, fld = t.get("draw"), t.get("field") or 0

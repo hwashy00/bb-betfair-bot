@@ -100,3 +100,10 @@ def test_top_grade_track_fit_token():
             {"course": "Newbury", "type": "Chase", "going": "Good", "dist": 20.0, "pos": 1, "nf": 0, "err": 0}]
     f = _track_fit(t, prev, "stiff")
     assert f["TOP-GRADE track fit"] == "5-6" and f["TOP-GRADE stays further, stiff track"] == "yes"
+
+
+def test_usual_style_matches_pstyle_rule():
+    from bbbot.factors import usual_style
+    assert usual_style([{"style": "F"}]) is None
+    assert usual_style([{"style": "F"}, {"style": "F"}, {"style": "P"}]) == "F"
+    assert usual_style([{"style": "H"}, {"style": None}, {"style": "M"}, {"style": "H"}]) == "H"

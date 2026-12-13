@@ -400,9 +400,10 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
     top = np.argsort(-np.abs(w))[:12]
     for j in top:
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
-    rpr = [(math.exp(w[j]), d.names[keep[j]]) for j in range(T) if "RPR" in d.names[keep[j]]]
+    rpr = [(math.exp(w[j]), d.names[keep[j]]) for j in range(T) if "RPR" in d.names[keep[j]] or "PACE" in d.names[keep[j]]
+           or "pace setup" in d.names[keep[j]]]
     if rpr:
-        out.append("\nRPR vs OR factors (×odds of winning, other factors held equal):")
+        out.append("\nRPR vs OR + PACE factors (×odds of winning, other factors held equal):")
         for x, nm in sorted(rpr, key=lambda z: z[1]):
             out.append(f"  ×{x:.2f}  {nm}")
     out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
