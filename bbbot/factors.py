@@ -664,18 +664,9 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     mine = styles.get(t["horse_id"])
     if mine and len(styles) >= 5:
         fronts = sum(1 for v in styles.values() if v == "F")
-        proms = sum(1 for v in styles.values() if v == "P")
         setup = "lone front runner" if fronts == 1 and mine == "F" else (
             "pace duel/collapse (3+ F)" if fronts >= 3 else "normal")
         f["pace setup × my style"] = f"{setup}, me {mine}"
-        # the fuller pace map: how many habitual front-runners (and handy types) line up, against my style
-        fb = "0" if fronts == 0 else "1" if fronts == 1 else "2" if fronts == 2 else "3+"
-        f["PACE MAP front-runners × my style"] = f"{fb} F, me {mine}"
-        early = fronts + proms
-        f["PACE MAP early-pace runners × my style"] = (
-            f"{'few (≤2)' if early <= 2 else 'some (3-4)' if early <= 4 else 'lots (5+)'} F/P, me {mine}")
-        f["PACE MAP field share held up"] = ("most held up" if sum(1 for v in styles.values() if v == "H") * 2 >= len(styles)
-                                             else "normal")
 
     # Flat: the draw (third of the field), by course, and with the horse's usual running style
     dr, fld = t.get("draw"), t.get("field") or 0
