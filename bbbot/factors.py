@@ -213,6 +213,14 @@ def build_index(hist) -> dict:
         FROM runs r JOIN races2 ra USING(race_id) WHERE r.trainer_id IS NOT NULL AND r.jockey_id IS NOT NULL
         GROUP BY 1, 2, 3""")
     db.execute("CREATE INDEX tj_day_i ON tj_day(tid, date)")
+    # where every trainer and jockey had rides each day (meetings) - indexed so the per-runner check is instant
+    db.execute("DROP TABLE IF EXISTS plan_day")
+    db.execute("""CREATE TABLE plan_day AS
+        SELECT DISTINCT 'T' AS who, r.trainer_id AS id, ra.date AS date, ra.course AS course
+          FROM runs r JOIN races2 ra USING(race_id) WHERE r.trainer_id IS NOT NULL
+        UNION SELECT DISTINCT 'J', r.jockey_id, ra.date, ra.course
+          FROM runs r JOIN races2 ra USING(race_id) WHERE r.jockey_id IS NOT NULL""")
+    db.execute("CREATE INDEX plan_day_i ON plan_day(who, id, date)")
     for who in ("trainer", "jockey"):
         db.execute(f"DROP TABLE IF EXISTS {who}_day")
         db.execute(f"""CREATE TABLE {who}_day AS SELECT r.{who}_id AS id, ra.date AS date, COUNT(*) AS n,
@@ -593,16 +601,19 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                     meets = len(plan.get("trainer", {}).get(t["trainer_id"], set()))
                     no1_at = plan.get("jockey", {}).get(no1, set())
                 else:
-                    meets = db.execute("SELECT COUNT(DISTINCT ra.course) FROM runs r JOIN races2 ra USING(race_id)"
-                                       " WHERE r.trainer_id=? AND ra.date=?", (t["trainer_id"], t["date"])).fetchone()[0]
-                    no1_at = {c for (c,) in db.execute("SELECT DISTINCT ra.course FROM runs r JOIN races2 ra"
-                                                       " USING(race_id) WHERE r.jockey_id=? AND ra.date=?",
-                                                       (no1, t["date"]))}
-                elsewhere = bool(no1_at - {t["course"]})
-                who = "no.2" if rank == 2 else "3rd+/rare"
-                why = ("no.1 riding elsewhere" if elsewhere else "yard at 3+ meetings" if meets >= 3
-                       else "no.1 available, not used")
-                f["STABLE JOCKEY lesser jockey × why"] = f"{who}: {why}"
+                    try:  # indexed lookup (plan_day); an index built before it existed just skips this factor
+                        meets = db.execute("SELECT COUNT(*) FROM plan_day WHERE who='T' AND id=? AND date=?",
+                                           (t["trainer_id"], t["date"])).fetchone()[0]
+                        no1_at = {c for (c,) in db.execute("SELECT course FROM plan_day WHERE who='J' AND id=?"
+                                                           " AND date=?", (no1, t["date"]))}
+                    except Exception:  # noqa: BLE001
+                        meets, no1_at = None, None
+                if meets is not None:
+                    elsewhere = bool(no1_at - {t["course"]})
+                    who = "no.2" if rank == 2 else "3rd+/rare"
+                    why = ("no.1 riding elsewhere" if elsewhere else "yard at 3+ meetings" if meets >= 3
+                           else "no.1 available, not used")
+                    f["STABLE JOCKEY lesser jockey × why"] = f"{who}: {why}"
 
     # Harry: a weak claimer on board (taking weight off but hasn't been winning) is a red flag
     if t.get("claim") and t.get("jockey_id"):
