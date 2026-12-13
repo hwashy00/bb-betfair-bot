@@ -399,3 +399,44 @@ def run_break(db, exam_from: str = "2023-01-01") -> str:
     out.append("market alone by side (all exam): " + " | ".join(
         f"{lab} " + _line(sel, ex & (sel["side"] == s), ex) for s, lab in ((0, "chaser"), (1, "defender"))))
     return "\n".join(out)
+
+
+def run_sides(db) -> str:
+    """Mate's angle: always back the team batting 2nd. Uses the last price before the off (the toss is known
+    by then, so the price already knows who chases) - every linked T20 / T20I with a normal result."""
+    rows = db.execute(
+        "SELECT cm.day, cm.comp, cm.mtype, cm.gender, cm.team1, cm.team2, cm.bat1, cm.winner, l.flip, c.pre1, c.pre2"
+        " FROM cbf_link l JOIN cbf c ON c.market_id=l.market_id JOIN cm ON cm.match_id=l.match_id"
+        " WHERE l.ok=1 AND c.nrun=2 AND cm.mtype IN ('T20','IT20') AND cm.bat1 IS NOT NULL AND cm.result='win'"
+        " AND cm.method IS NULL").fetchall()
+    S = []
+    for day, comp, mt, g, a, b, bat1, win, flip, p1, p2 in rows:
+        pa, pb = (p2, p1) if flip else (p1, p2)
+        if not pa or not pb or pa <= 1 or pb <= 1:
+            continue
+        chaser = b if bat1 == a else a
+        for team, price, other in ((a, pa, pb), (b, pb, pa)):
+            q = (1 / price) / (1 / price + 1 / other)
+            name = comp if mt == "T20" else "T20I"
+            S.append((team == chaser, price, int(win == team), q, day[:4], name + (" (W)" if g == "female" else "")))
+    if not S:
+        return "no linked matches with pre-off prices"
+    side = np.array([s[0] for s in S])
+    sel = {"price": np.array([s[1] for s in S], float), "won": np.array([s[2] for s in S], float),
+           "q": np.array([s[3] for s in S]), "year": np.array([s[4] for s in S]), "comp": np.array([s[5] for s in S])}
+    ok = sel["price"] <= MAXP
+    out = [f"BACK THE TEAM BATTING 2ND at the last price before the off ({int(side.sum())} matches, 2% commission)",
+           "  batting 2nd: " + _line(sel, ok & side, ok),
+           "  batting 1st: " + _line(sel, ok & ~side, ok),
+           f"  chasers actually won {sel['won'][side].mean():.1%} · Betfair gave them {sel['q'][side].mean():.1%}",
+           "batting 2nd by year:"]
+    out += [f"  {y} " + _line(sel, ok & side & (sel["year"] == y), ok) for y in sorted(set(sel["year"]))]
+    out.append("batting 2nd by competition (40+ matches):")
+    comps = defaultdict(int)
+    for c in sel["comp"][side]:
+        comps[c] += 1
+    out += [f"  {c[:34]:34} " + _line(sel, ok & side & (sel["comp"] == c), ok)
+            for c, k in sorted(comps.items(), key=lambda x: -x[1]) if k >= 40]
+    for lo, hi, lab in ((1.0, 1.8, "chaser odds-on"), (1.8, 2.3, "chaser near evens"), (2.3, MAXP, "chaser odds-against")):
+        out.append(f"  {lab:20} " + _line(sel, ok & side & (sel["price"] > lo) & (sel["price"] <= hi), ok))
+    return "\n".join(out)

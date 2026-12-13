@@ -216,3 +216,10 @@ def test_run_break_synthetic(tmp_path):
     db.commit()
     out = cmod.run_break(db, "2024-01-01")
     assert "INNINGS BREAK" in out and "break found 900" in out and "BASELINE" in out and "side check" in out
+
+
+def test_run_sides(tmp_path):
+    from bbbot import cricketmodel as cmod
+    db = _synthetic(tmp_path)
+    out = cmod.run_sides(db)
+    assert "BACK THE TEAM BATTING 2ND" in out and "900 matches" in out and "by year" in out
