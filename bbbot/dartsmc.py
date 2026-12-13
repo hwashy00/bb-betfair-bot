@@ -58,13 +58,18 @@ def ensure(db) -> None:
 
 
 def _date_of(label: str, first_day: str) -> str:
-    """'Mon 12 Feb' on a results page -> ISO date, year from when the tournament started (Dec -> Jan rolls on)."""
+    """'Mon 12 Feb' on a results page -> ISO date: the year that puts it closest to the day we first saw the
+    tournament (handles Dec -> Jan both ways: the 2019 Worlds started 13 Dec 2018 but we first saw it 1 Jan 2019)."""
     from datetime import datetime
     start = date.fromisoformat(first_day)
-    d = datetime.strptime(f"{label.split(' ', 1)[1]} {start.year}", "%d %b %Y").date()
-    if d < start - timedelta(days=60):
-        d = d.replace(year=start.year + 1)
-    return d.isoformat()
+    dm = label.split(" ", 1)[1]
+    cands = []
+    for y in (start.year - 1, start.year, start.year + 1):
+        try:
+            cands.append(datetime.strptime(f"{dm} {y}", "%d %b %Y").date())
+        except ValueError:  # 29 Feb in a non-leap year
+            continue
+    return min(cands, key=lambda d: abs((d - start).days)).isoformat()
 
 
 def parse(page: str, day: str, tournament: str | None = None) -> list[dict]:

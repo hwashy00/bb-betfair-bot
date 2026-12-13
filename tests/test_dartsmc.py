@@ -142,6 +142,8 @@ def test_parse_results_page():
 def test_date_of_rolls_into_new_year():
     assert mc._date_of("Mon 12 Feb", "2024-02-10") == "2024-02-12"
     assert mc._date_of("Fri 3 Jan", "2025-12-11") == "2026-01-03"  # World Championship over New Year
+    assert mc._date_of("Thu 13 Dec", "2019-01-01") == "2018-12-13"  # first seen on our first day, began in 2018
+    assert mc._date_of("Thu 29 Feb", "2024-02-27") == "2024-02-29"
 
 
 def test_download_events():
