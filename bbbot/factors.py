@@ -289,6 +289,18 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     if last:
         f["won LTO"] = "yes" if last["pos"] == 1 else "no"
 
+    # well handicapped? Racing Post Ratings the horse has RUN to (past runs only) vs today's official mark
+    if t["hcap"] and t["rating"]:
+        rp = [p["rpr"] for p in same if p.get("rpr")]
+        if rp:
+            cuts, labs = [-10, -4, 3, 9], ["10+ below", "4-9 below", "within 3", "4-9 above", "10+ above"]
+            f["best RPR last 3 vs OR"] = _bucket(max(rp[-3:]) - t["rating"], cuts, labs)
+            f["last RPR vs OR"] = _bucket(rp[-1] - t["rating"], cuts, labs)
+            f["best RPR ever vs OR"] = _bucket(max(rp) - t["rating"], cuts, labs)
+            if len(rp) >= 3:
+                tr = rp[-1] - max(rp[-3:-1])
+                f["RPR trend (last vs 2 before)"] = "up 5+" if tr >= 5 else "down 5+" if tr <= -5 else "steady"
+
     # handicap mark vs last winning mark, and ceiling
     if t["hcap"] and t["rating"]:
         wins = [p for p in same if p["pos"] == 1 and p["rating"]]
