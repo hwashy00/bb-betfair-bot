@@ -250,7 +250,16 @@ def results(hist, day: str, table: str = "valuepicks") -> str:
             races[rc.get("race_id")] = rc
             for r in rc.get("runners") or []:
                 by_name[norm(r.get("horse"))] = (rc, r)
-    nrs = 0
+    nrs = aband = 0
+    from datetime import date as _date
+    past = day < _date.today().isoformat()
+
+    def _match(rid, hid, horse):
+        rn = next((r for r in (races.get(rid) or {}).get("runners") or [] if r.get("horse_id") == hid), None)
+        return rn or (by_name.get(norm(horse)) or (None, None))[1] or races.get(rid)
+
+    meet = lambda race: str(race).rsplit(" ", 1)[0]  # noqa: E731  "Doncaster 12:21" -> "Doncaster"
+    has_res = {meet(r[3]) for r in rows if _match(r[0], r[1], r[2])}
     lines, tot_w, tot_ew, n_w, n_ew, wins, places, unsettled = [
         f"{'🏇 FLAT' if table != 'valuepicks' else '💷'} Value list results {day} (1pt each)"], 0.0, 0.0, 0, 0, 0, 0, 0
     for rid, hid, horse, race, px, bk, watch in rows:
@@ -262,6 +271,10 @@ def results(hist, day: str, table: str = "valuepicks") -> str:
         if (not rn and races.get(rid)) or pos.upper() in ("NR", "NON-RUNNER"):
             nrs += 1  # its race has a result but the horse isn't in it: a non-runner, stakes back
             lines.append(f"  🚫 {race} {horse} {px:.2f} – non-runner, void")
+            continue
+        if not rn and past and races and meet(race) not in has_res:
+            aband += 1  # past day, results are in for other meetings but nothing for this one: abandoned
+            lines.append(f"  🚫 {race} {horse} {px:.2f} – meeting abandoned, void")
             continue
         if not rn or not pos:
             unsettled += 1
@@ -296,6 +309,8 @@ def results(hist, day: str, table: str = "valuepicks") -> str:
                      f"(ROI {tot_w / n_w:+.0%})" + (f" · EW ones ({n_ew}) {tot_ew:+.2f}pt" if n_ew else ""))
     if nrs:
         lines.append(f"{nrs} non-runner(s) - void, not counted")
+    if aband:
+        lines.append(f"{aband} at abandoned meeting(s) - void, not counted")
     if unsettled:
         lines.append(f"{unsettled} without a result yet – results download at 17:30, or run again later")
     return "\n".join(lines)
