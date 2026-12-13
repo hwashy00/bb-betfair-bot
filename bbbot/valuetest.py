@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 import zlib
 from array import array
@@ -179,11 +180,11 @@ WHEN = {"first": "first show", "10am": "10am", "60": "60 min before"}
 
 
 def bookie_prices(hist, when: str = "first") -> dict:
-    """(race_id, horse_id) -> (best bookie price at `when`, group) from the odds history.
+    """(race_id, horse_id) -> (best bookie price at `when`, group, median bookie price) from the odds history.
     when: 'first' = first show, '10am' = 10:00 UK on race day, '60' = an hour before the off."""
     from datetime import datetime, timedelta
 
-    from .oddshist import UK, _ensure, first_show, price_at
+    from .oddshist import UK, _ensure, first_show, first_show_median, price_at
 
     _ensure(hist.db)
     offs = {}
@@ -197,8 +198,10 @@ def bookie_prices(hist, when: str = "first") -> dict:
     for rid, hid, grp, raw in hist.db.execute("SELECT race_id, horse_id, grp, raw FROM odds_raw"):
         try:
             odds = json.loads(zlib.decompress(raw))
+            med = None
             if when == "first":
                 p = first_show(odds)[0]
+                med = first_show_median(odds)
             else:
                 off = offs.get(rid)
                 if not off:
@@ -212,7 +215,7 @@ def bookie_prices(hist, when: str = "first") -> dict:
         except Exception:  # noqa: BLE001
             continue
         if p and p > 1:
-            out[(rid, hid)] = (p, grp)
+            out[(rid, hid)] = (p, grp, med if med and med > 1 else p)
     return out
 
 
@@ -270,12 +273,13 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
     for i in te_idx:
         hit = bk.get((d.rid[i], d.horse[i]))
         if hit and price[i] > 1:
-            rows_m.append((i, hit[0], hit[1] in ("sample", "flat")))
+            rows_m.append((i, hit[0], hit[1] in ("sample", "flat"), hit[2] if len(hit) > 2 else hit[0]))
     if not rows_m:
         return f"Form model fitted ({T} factors) but no bookie price history to test against - run oddsdl."
     ii = np.array([r[0] for r in rows_m])
     fs = np.array([r[1] for r in rows_m])
     samp = np.array([r[2] for r in rows_m])
+    fs_med = np.array([r[3] for r in rows_m])
     y = won[ii]
     blend = day[ii] < blend_end
     exam = ~blend
@@ -299,6 +303,9 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
         res = [("BSP (sharpest)", b), (f"bookie {WHEN[when]}", _ll(pm[mask], y[mask])),
                ("form odds only", _ll(np.clip(p_form[ii][mask], 1e-4, .98), y[mask])), ("OUR ODDS (blend)", _ll(pb[mask], y[mask]))]
         out.append(f"  {lab} (n{int(mask.sum())}): " + " · ".join(f"{k} {v:.4f}" for k, v in res))
+    if os.environ.get("SHARPEN") or SHARPEN:
+        out += _sharpen_section(d, ii, y, fs, fs_med, p_form[ii], price[ii], blend, exam, samp,
+                                (rows, cols, tr_idx, r2, c2, te_idx, te_rs, T, won, n_all))
     beat = _ll(pb[exam], y[exam]) < _ll(pm[exam], y[exam])
     out.append(f"  → our odds are {'MORE' if beat else 'NOT more'} accurate than the bookie's {WHEN[when]} price"
                f" · blend weight on form odds {wb[2]:.2f} (0 = adds nothing)")
@@ -634,6 +641,91 @@ def _late_rule(db, d, ii, y, exam, value, live, line, d_fs=None) -> list[str]:
         pick = live & bet & (p1 <= 31)
         out.append("    BOT RULE + skip if over 30/1 at 1 min " + line(pick, exam).split(" · ROI")[0]
                    + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
+    return out
+
+
+SHARPEN = True  # run the sharpening comparison inside valuetest (LightGBM is skipped if not installed)
+
+
+def _gbm_form(design, codes_note="") -> tuple[np.ndarray | None, str]:
+    """LightGBM on the same factor tokens: learns combinations the additive model can't. Trained on the same
+    pre-Mar-2025 races, scores turned into each race's chances with a softmax, like the form odds."""
+    rows, cols, tr_idx, r2, c2, te_idx, te_rs, T, won, n_all = design
+    try:
+        import lightgbm as lgb
+        from scipy.sparse import csr_matrix
+    except ImportError:
+        return None, "LightGBM not installed (pip install lightgbm scipy) - skipped"
+    t0 = time.time()
+    Xtr = csr_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)), shape=(len(tr_idx), T))
+    Xte = csr_matrix((np.ones(len(r2), dtype=np.float32), (r2, c2)), shape=(len(te_idx), T))
+    params = {"objective": "binary", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 300,
+              "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 10.0,
+              "num_threads": 2, "verbose": -1}
+    bst = lgb.train(params, lgb.Dataset(Xtr, label=won[tr_idx].astype(np.float32)), num_boost_round=400)
+    raw = bst.predict(Xte, raw_score=True)
+    p = np.zeros(n_all)
+    p[te_idx] = _softmax_by_race(raw, te_rs)
+    return p, f"LightGBM trained on {len(tr_idx):,} runs in {time.time() - t0:.0f}s"
+
+
+def _sharpen_section(d, ii, y, fs, fs_med, pform, bsp, blend, exam, samp, design) -> list[str]:
+    """Current model vs consensus price vs segment blends vs LightGBM, judged on the 2026 exam:
+    accuracy (log-loss vs BSP) and the live rule's ROI at the night-before price and at BSP."""
+    n = len(ii)
+    cb = np.array(d.cband, dtype=object)[ii] if d.cband else np.array(["?"] * n, dtype=object)
+    hc = np.array(["handicap" in c and "non-handicap" not in c for c in cb])
+    seg = np.where([str(c).startswith("Ireland") for c in cb], 0,
+                   np.where([str(c).startswith(("Class 1", "Class 3")) for c in cb], 1, 2))
+    pbsp = np.clip(1 / bsp, 1e-4, 0.98)
+
+    def blend_fit(price_for_blend, pf, by_seg=False):
+        X = np.column_stack([_logit(1 / price_for_blend), _logit(np.clip(pf, 1e-6, 0.98))])
+        if not by_seg:
+            return _pred(_logistic(X[blend], y[blend]), X)
+        out = np.zeros(n)
+        for g in (0, 1, 2):
+            m = seg == g
+            wt = _logistic(X[blend & m], y[blend & m]) if (blend & m).sum() >= 300 else _logistic(X[blend], y[blend])
+            out[m] = _pred(wt, X[m])
+        return out
+
+    variants = []
+    pb = blend_fit(fs, pform)
+    variants.append(("CURRENT (best price blend, edge vs best)", pb, pb * fs))
+    pc = blend_fit(fs_med, pform)
+    variants.append(("CONSENSUS (median price blend, edge vs median)", pc, pc * fs_med))
+    variants.append(("CURRENT + must ALSO be 10%+ vs the median", pb, np.minimum(pb * fs, pb * fs_med)))
+    ps = blend_fit(fs, pform, by_seg=True)
+    variants.append(("SEGMENT BLENDS (Ireland / Class 1-3 / Class 4-7)", ps, ps * fs))
+    pg_all, note = _gbm_form(design)
+    if pg_all is not None:
+        pg = pg_all[ii]
+        pgb = blend_fit(fs, pg)
+        variants.append(("LIGHTGBM form + blend", pgb, pgb * fs))
+        pgc = blend_fit(fs_med, pg)
+        variants.append(("LIGHTGBM + CONSENSUS", pgc, pgc * fs_med))
+        pmix = blend_fit(fs, 0.5 * pform + 0.5 * pg)
+        variants.append(("AVERAGE of both form models + blend", pmix, pmix * fs))
+    out = ["", "SHARPENING TEST - 2026 exam. Log-loss: lower = sharper (BSP is the target). Live rule = handicap,"
+           " best price 4/1-19/1, edge 10%+. ROI at the night-before BEST price and at BSP:",
+           f"  ({note})",
+           f"  BSP log-loss: all {_ll(pbsp[exam], y[exam]):.5f} · random {_ll(pbsp[exam & samp], y[exam & samp]):.5f}"
+           f" · bookie best price alone {_ll(np.clip(1 / fs[exam], 1e-4, .98), y[exam]):.5f}"]
+
+    def roi(m, px):
+        return np.where(y[m] > 0, px[m] - 1, -1.0).mean() if m.sum() else 0.0
+
+    for lab, p, edge in variants:
+        pick = exam & hc & (fs >= 5) & (fs <= 20) & (edge >= 1.10)
+        rs = pick & samp
+        bspm = pick & (bsp > 1)
+        out.append(f"  {lab}")
+        out.append(f"     log-loss all {_ll(p[exam], y[exam]):.5f} · random {_ll(p[exam & samp], y[exam & samp]):.5f}"
+                   f" · picks n{int(pick.sum())} won {int(y[pick].sum())} · night-before {roi(pick, fs):+.1%}"
+                   f" · BSP {np.where(y[bspm] > 0, (bsp[bspm] - 1) * 0.98, -1.0).mean() if bspm.sum() else 0:+.1%}"
+                   f" · random sample n{int(rs.sum())} night-before {roi(rs, fs):+.0%}"
+                   f" BSP {np.where(y[rs] > 0, (bsp[rs] - 1) * 0.98, -1.0).mean() if rs.sum() else 0:+.0%}")
     return out
 
 

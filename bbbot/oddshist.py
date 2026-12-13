@@ -106,6 +106,30 @@ def price_at(odds: list, when: datetime) -> float | None:
     return best
 
 
+def first_show_median(odds: list) -> float | None:
+    """The MEDIAN of each bookie's first price - the market's consensus, not one generous outlier."""
+    firsts = []
+    for o in odds:
+        if is_exchange(o.get("bookmaker")):
+            continue
+        hs = []
+        for h in o.get("history") or []:
+            p = _dec(h.get("decimal"))
+            try:
+                t = datetime.fromisoformat(h.get("changed_at"))
+            except (TypeError, ValueError):
+                continue
+            if p:
+                hs.append((t, p))
+        if hs:
+            firsts.append(min(hs)[1])
+    if not firsts:
+        return None
+    firsts.sort()
+    k = len(firsts)
+    return firsts[k // 2] if k % 2 else (firsts[k // 2 - 1] + firsts[k // 2]) / 2
+
+
 def first_show(odds: list) -> tuple[float | None, datetime | None]:
     best, at = None, None
     for o in odds:
