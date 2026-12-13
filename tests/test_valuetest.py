@@ -274,3 +274,9 @@ def test_harry_flags_on_slip():
          "flags": fl}
     out = values.slip([p])
     assert "Fresh Flop" in out and "⚠️ flopped on comeback" in out
+
+
+def test_weak_claimer_flag():
+    from bbbot import values
+    assert values.flags({"toks": ["CLAIMER × jockey wins = 7lb, no wins ever"]}) == ["🚩 weak claimer (7lb, no wins ever)"]
+    assert values.flags({"toks": ["CLAIMER × jockey wins = 3lb, 5+ wins in 12m"]}) == []

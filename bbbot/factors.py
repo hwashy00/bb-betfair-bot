@@ -536,6 +536,17 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                                                 "cold (0 wins, 10+ runs)" if w14 == 0 and n14 >= 10 else "normal")
         f["yard ran well 14d (top3/≤5L)"] = _bucket(g14 / n14, [0.25, 0.45], ["<25%", "25-45%", "45%+"])
 
+    # Harry: a weak claimer on board (taking weight off but hasn't been winning) is a red flag
+    if t.get("claim") and t.get("jockey_id"):
+        n_all, w_all, _g = _form(db, "jockey_day", t["jockey_id"], t["date"], 3650)
+        n12, w12, _g12 = _form(db, "jockey_day", t["jockey_id"], t["date"], 365)
+        f["CLAIMER × jockey wins"] = (f"{int(t['claim'])}lb, " + (
+            "no wins ever" if w_all == 0 else "no wins in 12m" if w12 == 0 else
+            "1-4 wins in 12m" if w12 < 5 else "5+ wins in 12m"))
+        if n_all >= 20:
+            f["CLAIMER × jockey 12m strike rate"] = ("under 5%" if n12 and w12 / n12 < 0.05 else
+                                                     "5-10%" if n12 and w12 / n12 < 0.10 else "10%+" if n12 else "no rides 12m")
+
     # jockey upgrade vs last run's jockey (12-month strike rates)
     if last and t["jockey_id"] and last.get("jockey_id") and t["jockey_id"] != last["jockey_id"]:
         a = _form(db, "jockey_day", t["jockey_id"], t["date"], 365)
