@@ -684,6 +684,20 @@ def _full_rule_by_period(db, d, ii, y, fs, pb) -> list[str]:
         for plab, a, b in periods:
             out.append(f"    {plab:22} " + stat(m & (days >= a) & (days < b)))
         out.append(f"    {'ALL Mar 2025 on':22} " + stat(m))
+    gap = pb * fs
+    core = (p1 > 1) & (fs >= 5) & (fs <= 20) & hc
+    late_ok, cap = p1 * 1.10 > p10, p1 <= 31
+    out.append("  EDGE CUT-OFF (our price at least X% under the bookie's first show), FULL BOT rule, Mar 2025 on:")
+    for e in (0.0, 0.05, 0.075, 0.10, 0.15, 0.20):
+        m = core & (gap >= 1 + e) & late_ok & cap
+        out.append(f"    edge {e:>5.1%}+             " + stat(m) + f" · exam only {stat(m & (days >= BLEND_END[:7]))}")
+    for lo, hi in ((0.0, 0.05), (0.05, 0.10), (0.10, 0.20), (0.20, 9)):
+        m = core & (gap >= 1 + lo) & (gap < 1 + hi) & late_ok & cap
+        out.append(f"    ONLY edge {lo:.0%}-{hi:.0%}".replace("-900%", "+") + " " * 6 + stat(m))
+    m = core & (gap >= 1.10) & cap
+    out.append("    30/1 cap only (no late-money skip), edge 10%+ " + stat(m))
+    m = core & (gap >= 1.05) & cap
+    out.append("    30/1 cap only (no late-money skip), edge 5%+  " + stat(m))
     return out
 
 
