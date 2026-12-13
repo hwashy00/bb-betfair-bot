@@ -147,6 +147,8 @@ def _ensure(db, table: str = "valuepicks") -> None:
     cols = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
     if "watch" not in cols:
         db.execute(f"ALTER TABLE {table} ADD COLUMN watch INTEGER DEFAULT 0")
+    if "cls" not in cols:  # C1..C7 / IRE - the BSP bot leaves Class 1-2 alone
+        db.execute(f"ALTER TABLE {table} ADD COLUMN cls TEXT")
     db.commit()
 
 
@@ -154,9 +156,10 @@ def log(hist, picks: list[dict], day: str, table: str = "valuepicks") -> None:
     """First sighting wins: the price logged is the earliest one we saw (re-runs don't overwrite it)."""
     _ensure(hist.db, table)
     for p in picks:
-        hist.db.execute(f"INSERT OR IGNORE INTO {table} VALUES (?,?,?,?,?,?,?,?,?)",
+        hist.db.execute(f"INSERT OR IGNORE INTO {table} (day, race_id, horse_id, horse, race, ours, price, bookie, watch,"
+                        " cls) VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["ours"], p["price"], p["bookie"],
-                         int(bool(p.get("watch")))))
+                         int(bool(p.get("watch"))), p.get("cls")))
     hist.db.commit()
 
 

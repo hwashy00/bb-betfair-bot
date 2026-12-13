@@ -19,9 +19,9 @@ def test_match_decide_and_step(tmp_path):
     from bbbot import values
     h = History(str(tmp_path / "h.sqlite"))
     values.log(h, [{"race_id": "r1", "horse_id": "h1", "horse": "Supreme George (IRE)", "race": "Doncaster 13:25",
-                    "ours": .2, "price": 8.0, "bookie": "Bet365"},
+                    "ours": .14, "price": 8.0, "bookie": "Bet365"},
                    {"race_id": "r2", "horse_id": "h2", "horse": "Premier Tenor", "race": "Doncaster 14:35",
-                    "ours": .1, "price": 19.0, "bookie": "Sky"}], "2026-12-11")
+                    "ours": .06, "price": 19.0, "bookie": "Sky"}], "2026-12-11")
     t0 = datetime(2026, 12, 11, 13, 25, tzinfo=timezone.utc)
     mk = [{"market_id": "1.1", "venue": "Doncaster", "start": t0, "runners": {11: "Supreme George", 12: "Other"}},
           {"market_id": "1.2", "venue": "Doncaster", "start": t0 + timedelta(minutes=70), "runners": {21: "Premier Tenor"}}]
@@ -29,6 +29,8 @@ def test_match_decide_and_step(tmp_path):
     assert {p["sel"] for p in picks} == {11, 21}
     assert bspbot.decide(10.0, 8.5) == "bet" and bspbot.decide(10.0, 9.5) == "bet" and bspbot.decide(None, 9) == "bet"
     assert bspbot.decide(10.0, None) == "missed"
+    assert bspbot.decide(10.0, 9.0, 0.35, "C4") == "edge30" and bspbot.decide(10.0, 9.0, 0.15, "C2") == "c12"
+    assert bspbot.decide(10.0, 9.0, 0.15, "IRE") == "bet" and bspbot.decide(10.0, 9.0, 0.29, "C3") == "bet"
     assert bspbot.decide(40.0, 41.0) == "long" and bspbot.decide(30.0, 31.0) == "bet" and bspbot.decide(50.0, 40.0) == "long"
 
     prices = {"1.1": [10.0, 8.0], "1.2": [20.0, 21.0]}
