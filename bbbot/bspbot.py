@@ -3,7 +3,7 @@
 From the exam (unseen 2026 races): handicap value picks at BSP +13%; the ones backed 10%+ from 10 min
 before the off lost (-5%), the rest made about +21%. The bot watches each pick on Betfair:
   ~10 min before the scheduled off  -> notes the best back price
-  ~1 min before                     -> shortened 10%+ or over 30/1 ? SKIP : BET at BSP (paper - no money)
+  ~1 min before                     -> over 30/1 ? SKIP : BET at BSP (paper - no money)
 then stores the actual BSP once the race has gone off. Results settle from the nightly results.
 Every decision goes to Telegram. Runs once a day from cron and exits after the last pick.
 
@@ -118,8 +118,7 @@ def match(picks: list[dict], markets: list[dict]) -> list[dict]:
 def decide(p10: float | None, p1: float | None) -> str:
     if not p1:
         return "missed"
-    if p10 and p1 * SHORTEN <= p10:
-        return "skip"
+    # the late-money skip was dropped 13 Dec 2026: on the random sample the skipped horses still made ~+30% at BSP
     if p1 > MAX_PRICE:
         return "long"
     return "bet"
@@ -145,7 +144,8 @@ def message(p: dict) -> str:
     mv = ""
     if p.get("p10") and p.get("p1"):
         mv = f" ({p['p1'] / p['p10'] - 1:+.0%})"
-    return f"{head[p['decision']]} · {p['race']} {p['horse']} · 10m {p10} → 1m {p1}{mv}"
+    late = " · 💰 backed late" if p.get("p10") and p.get("p1") and p["p1"] * SHORTEN <= p["p10"] else ""
+    return f"{head[p['decision']]} · {p['race']} {p['horse']} · 10m {p10} → 1m {p1}{mv}{late}"
 
 
 class Bot:

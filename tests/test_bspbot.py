@@ -27,9 +27,9 @@ def test_match_decide_and_step(tmp_path):
           {"market_id": "1.2", "venue": "Doncaster", "start": t0 + timedelta(minutes=70), "runners": {21: "Premier Tenor"}}]
     picks = bspbot.match(bspbot.picks_for(h.db, "2026-12-11"), mk)
     assert {p["sel"] for p in picks} == {11, 21}
-    assert bspbot.decide(10.0, 8.5) == "skip" and bspbot.decide(10.0, 9.5) == "bet" and bspbot.decide(None, 9) == "bet"
+    assert bspbot.decide(10.0, 8.5) == "bet" and bspbot.decide(10.0, 9.5) == "bet" and bspbot.decide(None, 9) == "bet"
     assert bspbot.decide(10.0, None) == "missed"
-    assert bspbot.decide(40.0, 41.0) == "long" and bspbot.decide(30.0, 31.0) == "bet" and bspbot.decide(50.0, 40.0) == "skip"
+    assert bspbot.decide(40.0, 41.0) == "long" and bspbot.decide(30.0, 31.0) == "bet" and bspbot.decide(50.0, 40.0) == "long"
 
     prices = {"1.1": [10.0, 8.0], "1.2": [20.0, 21.0]}
     bot = bspbot.Bot(SimpleNamespace(), h.db, FakeNote(), "2026-12-11")
@@ -48,8 +48,8 @@ def test_match_decide_and_step(tmp_path):
     for p in picks:
         p.update(p10=None, p1=None, decision=None, bsp=None)
     bot.step(picks, t0 - timedelta(minutes=10))      # 10-min price for race 1
-    bot.step(picks, t0 - timedelta(seconds=60))      # decide race 1: 10 -> 8 = backed 20% -> skip
-    assert "SKIP" in bot.note.sent[-1] and "Supreme George" in bot.note.sent[-1]
+    bot.step(picks, t0 - timedelta(seconds=60))      # decide race 1: 10 -> 8 = backed 20% -> still a bet now
+    assert "PAPER BET" in bot.note.sent[-1] and "backed late" in bot.note.sent[-1] and "Supreme George" in bot.note.sent[-1]
     bot.step(picks, t0 + timedelta(minutes=1))       # off: BSP stored
     t1 = t0 + timedelta(minutes=70)
     bot.step(picks, t1 - timedelta(minutes=10))
@@ -63,7 +63,7 @@ def test_match_decide_and_step(tmp_path):
     h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", ("r2", "2026-12-11", json.dumps(rc)))
     h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", ("r1", "2026-12-11", json.dumps(rc1)))
     rep = bspbot.report(h)
-    assert "value paper bets: 1 · 1 won · +20.6pt" in rep and "skipped: 1 · 0 won" in rep
+    assert "value paper bets: 2 · 1 won · +19.6pt" in rep
 
 
 def test_holdup_rule(tmp_path):
