@@ -27,8 +27,44 @@ EDGE = 1.10
 KS = (16, 24, 32, 48, 64)
 
 
+_FOLD = str.maketrans({"ł": "l", "Ł": "l", "ø": "o", "Ø": "o", "đ": "d", "Đ": "d", "ß": "ss", "æ": "ae",
+                       "Æ": "ae", "œ": "oe", "ı": "i", "þ": "th", "ð": "d"})
+_SUFFIX = re.compile(r"\b(mbe|obe|jr|jnr|sr|snr)\b")
+
+
 def norm(name: str) -> str:
-    return re.sub(r"[^a-z ]", "", re.sub(r"\s+", " ", (name or "").lower())).strip()
+    """'Sebastian Białecki' -> 'sebastian bialecki', 'Kai-Fan Leung' -> 'kai fan leung', 'Trina Gulliver MBE' ->
+    'trina gulliver', "O'Connor" -> 'oconnor'. Accents folded, not dropped."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", (name or "").translate(_FOLD))
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    s = re.sub(r"[-_./]", " ", s).replace("'", "").replace("’", "")
+    s = _SUFFIX.sub(" ", re.sub(r"[^a-z ]", "", s))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _key(n: str) -> tuple[str, str] | None:
+    parts = n.split()
+    return (parts[0][0], parts[-1]) if len(parts) >= 2 else None
+
+
+def name_map(names: set[str], targets: set[str]) -> dict[str, str]:
+    """Betfair name -> Mastercaller name (both already norm()'d). Exact first; otherwise first initial + surname
+    ('rob owen' / 'robert owen', 'martin thomas' / 'martin c thomas') - only when that points to ONE target name."""
+    by_key = defaultdict(set)
+    for t in targets:
+        k = _key(t)
+        if k:
+            by_key[k].add(t)
+    out = {}
+    for n in names:
+        if n in targets:
+            out[n] = n
+            continue
+        cands = by_key.get(_key(n) or ("", ""), set())
+        if len(cands) == 1:
+            out[n] = next(iter(cands))
+    return out
 
 
 def matches(db) -> list[dict]:

@@ -102,5 +102,5 @@ def test_links_report():
     _add(db, "1.3", "2026-11-07", "Jon Wright", "Carl Ray", 1, [1.5], [3.0])
     out = L.links_report(db)
     row = next(ln for ln in out.splitlines() if ln.strip().startswith("2026"))
-    assert row.split() == ["2026", "2", "50%", "50%"]
-    assert "1 · Jon Wright" in out
+    assert row.split() == ["2026", "2", "100%", "100%"]  # Jon Wright -> Jonathan Wright, a day apart = same match
+    assert "BY WEEKDAY" in out and "Thu 1(100%)" in out

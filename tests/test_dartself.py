@@ -109,3 +109,22 @@ def test_cli_sweep_flag():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartself", lambda c: called.append(c)):
         m.main(["dartself", "--sweep"])
     assert called
+
+
+def test_norm_folds_accents_hyphens_titles():
+    assert e.norm("Sebastian Białecki") == "sebastian bialecki"
+    assert e.norm("José Justicia") == "jose justicia"
+    assert e.norm("Viktor Tingström") == "viktor tingstrom"
+    assert e.norm("Andreas Toft-Jørgensen") == "andreas toft jorgensen"
+    assert e.norm("Kai-Fan Leung") == "kai fan leung"
+    assert e.norm("Trina Gulliver MBE") == "trina gulliver"
+    assert e.norm("William O'Connor") == "william oconnor"
+    assert e.norm("Karel Sedláček") == "karel sedlacek"
+
+
+def test_name_map_exact_then_initial_surname_if_unique():
+    targets = {"robert owen", "martin c thomas", "jonathan worsley", "jon smith", "james smith", "luke littler"}
+    got = e.name_map({"rob owen", "martin thomas", "jon worsley", "j smith", "john smith", "luke littler", "x"}, targets)
+    assert got["rob owen"] == "robert owen" and got["martin thomas"] == "martin c thomas"
+    assert got["jon worsley"] == "jonathan worsley" and got["luke littler"] == "luke littler"
+    assert "john smith" not in got and "j smith" not in got and "x" not in got  # ambiguous / unknown: left alone

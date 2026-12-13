@@ -160,9 +160,19 @@ def previous_mc(tl, player: str, opp: str, day: str):
     return (before[-1] if before else None), False
 
 
-def run_stats(db) -> str:
+def _mapped(db):
+    """Betfair rows with 'player' translated to the Mastercaller spelling where one is found, + timelines."""
+    from .dartself import name_map
     rows = load(db)
     tl = mc_timelines(db)
+    nm = name_map({r["player"] for r in rows}, set(tl))
+    for r in rows:
+        r["player"] = nm.get(r["player"], r["player"])
+    return rows, tl
+
+
+def run_stats(db) -> str:
+    rows, tl = _mapped(db)
     if not tl:
         return "No Mastercaller matches yet - run dartsmcdl first."
     # Betfair match -> both runners; opponent of each
@@ -211,14 +221,14 @@ def links_report(db, top: int = 25) -> str:
     import difflib
     from collections import Counter
 
-    rows = load(db)
-    tl = mc_timelines(db)
+    rows, tl = _mapped(db)
     if not tl:
         return "No Mastercaller matches yet - run dartsmcdl first."
     by = defaultdict(list)
     for r in rows:
         by[r["market_id"]].append(r)
     per = defaultdict(lambda: [0, 0, 0])
+    weekday = defaultdict(lambda: [0, 0])
     missing = Counter()
     unlinked_events = Counter()
     for rs in by.values():
@@ -236,6 +246,9 @@ def links_report(db, top: int = 25) -> str:
                 missing[r["name"]] += 1
         if not twin and known:
             unlinked_events[a["day"][:7]] += 1
+        wd = date.fromisoformat(a["day"]).strftime("%a")
+        weekday[wd][0] += 1
+        weekday[wd][1] += twin
     out = ["BETFAIR <-> MASTERCALLER LINKING",
            "  year  betfair matches  both names known  match itself found"]
     for y in sorted(per):
@@ -250,4 +263,7 @@ def links_report(db, top: int = 25) -> str:
                f"{sum(missing.values())} runner appearances)")
     out += ["", "MONTHS WITH MOST 'both names known but match not found' (date or coverage gaps)"]
     out += [f"  {m}: {c}" for m, c in unlinked_events.most_common(8)]
+    out += ["", "BY WEEKDAY: Betfair matches (share found on Mastercaller) - MODUS runs Mon-Thu"]
+    out.append("  " + "  ".join(f"{d} {weekday[d][0]}({weekday[d][1] / weekday[d][0]:.0%})"
+                                for d in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") if weekday[d][0]))
     return "\n".join(out)

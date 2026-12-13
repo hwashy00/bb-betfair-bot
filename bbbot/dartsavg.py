@@ -99,7 +99,12 @@ def prepare(db):
     rows = elo_pass(ms, ef["k"])
     for r in rows:
         r["elo_diff"] = r["diff"]
-    return attach_ratings(rows, _mc_rows(db)), ef
+    from .dartself import name_map
+    mc = _mc_rows(db)
+    nm = name_map({p for r in rows for p in r["p"]}, {norm(x) for r in mc for x in (r[1], r[3])})
+    for r in rows:
+        r["p"] = [nm.get(p, p) for p in r["p"]]
+    return attach_ratings(rows, mc), ef
 
 
 def report(rows, split=SPLIT) -> str:
