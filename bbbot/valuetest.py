@@ -357,7 +357,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
                     lab = f"{lo:.0%}+" if hi > 5 else f"{lo:.0%}-{hi:.0%}"
                     out.append(f"  edge {lab:8} {slab:6} " + line(pick, exam))
     out += _moves_section(hist, d, ii, fs, y, exam, samp, pb, line)
-    out += _full_rule_by_period(getattr(hist, "db", None), d, ii, y, fs, pb) if hist is not None else []
+    out += _full_rule_by_period(getattr(hist, "db", None), d, ii, y, fs, pb, samp) if hist is not None else []
     out += _sp_vs_bsp(fs, sp_ii, bsp_ii, y, exam, pb, np.array(d.cband, dtype=object)[ii] if d.cband else None)
     out += _lay_section(fs, bsp_ii, y, exam, samp, pb, line, np.array(d.cband, dtype=object)[ii] if d.cband else None,
                         p_form[ii])
@@ -637,7 +637,7 @@ def _late_rule(db, d, ii, y, exam, value, live, line, d_fs=None) -> list[str]:
     return out
 
 
-def _full_rule_by_period(db, d, ii, y, fs, pb) -> list[str]:
+def _full_rule_by_period(db, d, ii, y, fs, pb, samp=None) -> list[str]:
     """The whole bot rule (value pick, live rule, not backed 10%+ in the last 10 min, 30/1 or shorter at 1 min)
     over every month with bookie prices AND late Betfair prices - Mar 2025 on. Mar-Dec 2025 is the blend
     period (the blend's 2 weights were fitted there, the form model wasn't), so it is marked."""
@@ -684,6 +684,13 @@ def _full_rule_by_period(db, d, ii, y, fs, pb) -> list[str]:
         for plab, a, b in periods:
             out.append(f"    {plab:22} " + stat(m & (days >= a) & (days < b)))
         out.append(f"    {'ALL Mar 2025 on':22} " + stat(m))
+    if samp is not None:
+        full = rules[2][1]
+        out.append("  RANDOM SAMPLE CHECK - bookie prices were fetched for 'core angle' horses + a random 1-in-15 of the rest."
+                   " The random ones are what the LIVE bot (every value pick) really looks like:")
+        for lab, m in (("FULL BOT, random sample only", full & samp), ("FULL BOT, core-angle horses", full & ~samp),
+                       ("no skips, random sample only", base & samp), ("30/1 cap only, random sample", base & (p1 <= 31) & samp)):
+            out.append(f"    {lab:32} " + stat(m) + f" · exam only {stat(m & (days >= BLEND_END[:7]))}")
     gap = pb * fs
     core = (p1 > 1) & (fs >= 5) & (fs <= 20) & hc
     late_ok, cap = p1 * 1.10 > p10, p1 <= 31
