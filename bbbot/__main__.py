@@ -1740,7 +1740,8 @@ def cmd_bfcricketdl(cfg: Config) -> None:
 
 
 def cmd_cricket(cfg: Config) -> None:
-    """Cricket T20 own odds vs Betfair (24h / 3h / last pre-off prices). --from=YYYY-MM-DD = exam start
+    """Cricket T20 own odds vs Betfair (24h / 3h / last pre-off prices); --innings = chase price at the innings
+    break. --from=YYYY-MM-DD = exam start
     (default 2023-01-01). Printed + Telegram (--quiet = no Telegram). Needs cricketdl + bfcricketdl first."""
     from . import cricketmodel, dixoncoles
     from .notify import Notifier
@@ -1749,7 +1750,8 @@ def cmd_cricket(cfg: Config) -> None:
     db = cricketmodel.connect(str(base / "cricket.sqlite"))
     t = time.time()
     exam = next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2023-01-01")
-    text = cricketmodel.run(db, exam) + f"\n({time.time() - t:.0f}s)"
+    text = (cricketmodel.run_break(db, exam) if "--innings" in sys.argv else cricketmodel.run(db, exam)) \
+        + f"\n({time.time() - t:.0f}s)"
     print(text)
     if "--quiet" not in sys.argv:
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
@@ -1979,6 +1981,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--probe", action="store_true", help="bftennisdl: compare file counts with/without the country filter")
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
     ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
+    ap.add_argument("--innings", action="store_true", help="cricket: innings-break chase price test (in-play)")
     ap.add_argument("--markets", action="store_true", help="bfcricketdl / bftennisdl: list market types and stop")
     ap.add_argument("--files", action="store_true", help="dartsprobe: sample Other Sports files for darts")
     ap.add_argument("--pages", action="store_true", help="dartsprobe: result-page probe (Orakel, Mastercaller)")

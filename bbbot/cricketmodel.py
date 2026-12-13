@@ -37,6 +37,27 @@ class State:
         self.last_xi: dict = {}
         self.venue_team = defaultdict(int)
         self.venue_chase = defaultdict(lambda: [0, 0])  # chasing wins, games
+        self.par_v = defaultdict(lambda: [0.0, 0])  # (venue, comp, gender) -> first-innings runs, games
+        self.par_c = defaultdict(lambda: [0.0, 0])  # (comp, gender)
+
+    def par(self, venue, comp, g):
+        cs, cn = self.par_c[(comp, g)]
+        cm = cs / cn if cn >= 10 else 160.0
+        vs, vn = self.par_v[(venue, comp, g)]
+        return (vs + 8 * cm) / (vn + 8)
+
+    def add_par(self, venue, comp, g, r1):
+        for k, d in (((venue, comp, g), self.par_v), ((comp, g), self.par_c)):
+            d[k][0] += r1
+            d[k][1] += 1
+
+    def chase_feats(self, g, venue, comp, chaser, defender, xc, xd, target, w1):
+        """Innings break, chaser's view: target vs par, chasing batters vs defending bowlers, Elo, ground."""
+        tc, td = self.team(g, xc), self.team(g, xd)
+        par = self.par(venue, comp, g)
+        return [(target - 1 - par) / 20, w1, (tc[0] - 1.3) * 10 + (td[2] - 1.3) * 10,
+                (tc[1] - 25) / 10 - (td[3] - 20) / 10, (self.elo[(g, chaser)] - self.elo[(g, defender)]) / 400,
+                self.chase_adv(venue) * 10, self.home(venue, chaser, defender), tc[4] - td[4]]
 
     def means(self, g):
         R, B, O, BB, BR, BW = self.lg[g]
@@ -93,9 +114,9 @@ def build(db) -> list[dict]:
         pl[mid].append((team, pid, np.array([br, bb, bo, wb, wr, ww], float)))
     st = State()
     out = []
-    for (mid, day, comp, g, mt, a, b, venue, tw, td, win, res, bat1) in db.execute(
-            "SELECT match_id, day, comp, gender, mtype, team1, team2, venue, toss_win, toss_dec, winner, result, bat1"
-            " FROM cm WHERE mtype IN ('T20','IT20') ORDER BY day, match_id").fetchall():
+    for (mid, day, comp, g, mt, a, b, venue, tw, td, win, res, bat1, r1, w1, target, method) in db.execute(
+            "SELECT match_id, day, comp, gender, mtype, team1, team2, venue, toss_win, toss_dec, winner, result, bat1,"
+            " r1, w1, target, method FROM cm WHERE mtype IN ('T20','IT20') ORDER BY day, match_id").fetchall():
         rows = pl.get(mid, [])
         xa = [pid for t, pid, _ in rows if t == a]
         xb = [pid for t, pid, _ in rows if t == b]
@@ -109,7 +130,15 @@ def build(db) -> list[dict]:
             r["toss"] = [bf, bf * st.chase_adv(venue) * -10]  # + = team1 batting first at a defending ground
             la, lb = st.last_xi.get((g, a)), st.last_xi.get((g, b))
             r["early"] = st.feats(g, venue, a, b, la, lb) if la and lb else None
+            clean = chaser and not method and r1 is not None and target == r1 + 1
+            if clean:
+                xc, xd = (xa, xb) if chaser == a else (xb, xa)
+                r["chaser"] = 0 if chaser == a else 1
+                r["chase"] = st.chase_feats(g, venue, comp, chaser, b if chaser == a else a, xc, xd, target, w1)
+                r["b1_target"] = target
             out.append(r)
+        if r1 is not None and not method and bat1 in (a, b):
+            st.add_par(venue, comp, g, r1)
         st.update(g, venue, a, b, win, chaser, [(pid, s) for _, pid, s in rows])
         if len(xa) >= 11:
             st.last_xi[(g, a)] = xa
@@ -252,3 +281,121 @@ def connect(path: str) -> sqlite3.Connection:
     db = cricsheet.connect(path)
     bfcricket.ensure(db)
     return db
+
+
+# ---------------------------------------------------------------- innings break (in-play)
+MIN_PER_BALL = 4.1 / 6   # rough T20 over rate, minutes per legal ball
+CHASE_FEATS = ["target_vs_par", "wkts_1st_inns", "chase_bat_vs_bowl_sr", "chase_bat_vs_bowl_avg", "elo",
+               "ground_chase", "home", "exp"]
+
+
+def break_price(ip: list, b1: int, k: int):
+    """Betfair LTP for runner k during the innings break, or None.
+    The break is found as a flat stretch (5+ minutes, prices within 4%) near where the first innings should end
+    (balls in the 1st innings x over rate). Minutes with no trade carry the last price forward (max 3 minutes)."""
+    if not ip or not b1:
+        return None
+    est = b1 * MIN_PER_BALL
+    lo, hi = int(est - 15), int(est + 30)
+    series, last, gap = {}, None, 0
+    pts = {m: (v[k] if k < len(v) else None) for m, *v in ip}
+    for m in range(0, hi + 1):
+        p = pts.get(m)
+        if p is not None:
+            last, gap = p, 0
+        else:
+            gap += 1
+            if gap > 3:
+                last = None
+        if m >= lo and last is not None:
+            series[m] = last
+    best = None
+    m = lo
+    while m <= hi:
+        if m not in series:
+            m += 1
+            continue
+        run = [series[m]]
+        e = m + 1
+        while e in series and max(run + [series[e]]) <= 1.04 * min(run + [series[e]]):
+            run.append(series[e])
+            e += 1
+        if len(run) >= 5:
+            mid = (m + e - 1) / 2
+            if best is None or abs(mid - (est + 7)) < abs(best[0] - (est + 7)):
+                best = (mid, float(np.median(run)))
+            m = e
+        else:
+            m += 1
+    return best[1] if best else None
+
+
+def run_break(db, exam_from: str = "2023-01-01") -> str:
+    rows = [r for r in build(db) if r.get("chase") is not None]
+    b1 = dict(db.execute("SELECT match_id, b1 FROM cm"))
+    ipd = {}
+    for mid, flip, ip in db.execute(
+            "SELECT l.match_id, l.flip, cbf.ip FROM cbf_link l JOIN cbf ON cbf.market_id=l.market_id"
+            " WHERE l.ok=1 AND cbf.nrun=2 AND cbf.ip IS NOT NULL"):
+        ipd[mid] = (flip, __import__("json").loads(ip))
+    X = np.array([r["chase"] for r in rows], float)
+    y = np.array([r["y"] if r["chaser"] == 0 else 1 - r["y"] for r in rows], float)  # chaser won
+    tr = np.array([r["day"] < exam_from for r in rows])
+    pc, pd_, found, tried = [], [], 0, 0
+    for r in rows:
+        c = d = np.nan
+        if r["mid"] in ipd:
+            tried += 1
+            flip, ip = ipd[r["mid"]]
+            kc = r["chaser"] ^ flip   # Betfair runner index of the chasing team
+            c, d = break_price(ip, b1.get(r["mid"]), kc), break_price(ip, b1.get(r["mid"]), 1 - kc)
+            c, d = (np.nan if c is None else c), (np.nan if d is None else d)
+            found += np.isfinite(c) and np.isfinite(d)
+        pc.append(c)
+        pd_.append(d)
+    pc, pd_ = np.array(pc), np.array(pd_)
+    has = np.isfinite(pc) & np.isfinite(pd_) & (pc > 1) & (pd_ > 1)
+    q = np.where(has, (1 / pc) / (1 / pc + 1 / np.where(has, pd_, 2)), np.nan)
+    mu, sd = X[tr].mean(0), X[tr].std(0) + 1e-9
+    Z = (X - mu) / sd
+    w = fit_logit(Z[tr], y[tr])
+    pm = predict(w, Z)
+    btr, bex = has & tr, has & ~tr
+    out = ["", f"=== INNINGS BREAK (chase price) · train before {exam_from} · clean matches {len(rows)} "
+           f"(no D/L, target = 1st innings + 1) · with in-play prices {tried} · break found {found}",
+           "weights (per 1 sd, + = helps the chaser): " + " ".join(f"{n} {v:+.2f}" for n, v in zip(CHASE_FEATS, w[1:])),
+           f"chasers win {y[tr].mean():.1%} (train) / {y[~tr].mean():.1%} (exam)"]
+    if bex.sum() < 50 or btr.sum() < 100:
+        out.append(f"  too few matches with a break price (train {int(btr.sum())}, exam {int(bex.sum())})")
+        return "\n".join(out)
+    # sanity: is the break price really the break? the market should rank chases by target vs par
+    corr = np.corrcoef(_logit(q[has]), X[has, 0])[0, 1]
+    out.append(f"check: Betfair chase chance vs (target - par) correlation {corr:+.2f} (should be clearly negative)"
+               f" · Betfair chase chance avg {np.nanmean(q[bex]):.1%} vs chasers won {y[bex].mean():.1%} (exam)")
+    wb = fit_logit(np.column_stack([_logit(q[btr]), _logit(pm[btr])]), y[btr], l2=0.1)
+    pb = np.full(len(rows), np.nan)
+    pb[has] = predict(wb, np.column_stack([_logit(q[has]), _logit(pm[has])]))
+    out.append(f"log loss on exam (n{int(bex.sum())}, lower = better): Betfair {_ll(q[bex], y[bex]):.4f} · our model "
+               f"{_ll(pm[bex], y[bex]):.4f} · blend {_ll(pb[bex], y[bex]):.4f} · blend weights market {wb[1]:.2f}"
+               f" / ours {wb[2]:.2f} (market 1, ours 0 = we add nothing)")
+    idx = np.where(has)[0]
+    S = [(i, 0) for i in idx] + [(i, 1) for i in idx]   # 0 = back the chaser, 1 = back the defender
+    sel = {
+        "price": np.array([pc[i] if s == 0 else pd_[i] for i, s in S]),
+        "won": np.array([y[i] if s == 0 else 1 - y[i] for i, s in S]),
+        "q": np.array([q[i] if s == 0 else 1 - q[i] for i, s in S]),
+        "model": np.array([pm[i] if s == 0 else 1 - pm[i] for i, s in S]),
+        "blend": np.array([pb[i] if s == 0 else 1 - pb[i] for i, s in S]),
+        "exam": np.array([not tr[i] for i, _ in S]),
+        "year": np.array([rows[i]["day"][:4] for i, _ in S]),
+        "comp": np.array([f"{rows[i]['comp']}{' (W)' if rows[i]['g'] == 'female' else ''}" for i, _ in S]),
+        "side": np.array([s for _, s in S]),
+    }
+    out += report(sel)
+    ex = sel["exam"] & (sel["price"] <= MAXP)
+    out.append("side check (blend 10%+): " + " | ".join(
+        f"{lab} " + _line(sel, ex & (sel["side"] == s) & (sel["blend"] * sel["price"] >= 1.10), ex)
+        for s, lab in ((0, "back chaser"), (1, "back defender"))))
+    out.append("market alone by side (all exam): " + " | ".join(
+        f"{lab} " + _line(sel, ex & (sel["side"] == s), ex) for s, lab in ((0, "chaser"), (1, "defender"))))
+    return "\n".join(out)

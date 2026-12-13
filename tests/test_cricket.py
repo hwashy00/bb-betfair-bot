@@ -188,3 +188,31 @@ def test_fit_logit_recovers_sign():
     y = (rng.random(2000) < 1 / (1 + np.exp(-(1.5 * X[:, 0] - 0.5 * X[:, 1])))).astype(float)
     w = cmod.fit_logit(X, y)
     assert w[1] > 1.0 and w[2] < -0.2
+
+
+def test_break_price_finds_flat_stretch():
+    from bbbot import cricketmodel as cmod
+    ip = [[m, 1.5 + (m % 7) * 0.08, 3.0] for m in range(0, 84)]        # first innings: price moving every minute
+    ip += [[m, 2.40, 1.70] for m in (84, 86, 89, 91, 93)]                # break: few trades, flat (gaps carried)
+    ip += [[m, 2.4 + (m % 5) * 0.2, 1.6] for m in range(95, 180)]        # chase: moving again
+    assert cmod.break_price(ip, 120, 0) == 2.40
+    assert cmod.break_price(ip, 120, 1) is not None
+    assert cmod.break_price([], 120, 0) is None
+    assert cmod.break_price([[m, 1.5 + (m % 3) * .2, 2] for m in range(200)], 120, 0) is None  # never flat
+
+
+def test_run_break_synthetic(tmp_path):
+    import json as _j
+    import random
+    from bbbot import cricketmodel as cmod
+    db = _synthetic(tmp_path)
+    rnd = random.Random(2)
+    db.execute("UPDATE cm SET target = r1 + 1")
+    for mid, k in db.execute("SELECT match_id, CAST(substr(match_id, 2) AS INT) FROM cm").fetchall():
+        p = rnd.uniform(1.4, 3.5)
+        ip = [[m, 1.9 + (m % 6) * .1, 2.0] for m in range(84)] + [[m, round(p, 2), round(p / (p - 1), 2)]
+                                                                  for m in range(84, 96)]
+        db.execute("UPDATE cbf SET ip=? WHERE market_id=?", (_j.dumps(ip), f"1.{k}"))
+    db.commit()
+    out = cmod.run_break(db, "2024-01-01")
+    assert "INNINGS BREAK" in out and "break found 900" in out and "BASELINE" in out and "side check" in out
