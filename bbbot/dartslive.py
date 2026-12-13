@@ -1,0 +1,284 @@
+"""Darts LIVE PAPER TEST - test mode only: nothing is ever bet. Telegram alerts; Harry bets by hand if he wants.
+
+Model (backtested: last price + finishing + form trend, 2023-26 A/E ~1.10 at 5%, ~1.16 at 8%):
+  our chance = logistic(a x logit(market from last traded prices) + g x finishing gap + h x form-trend gap)
+  finishing  = matches won beyond what the match's own averages implied (Mastercaller, half-life 20, trust 10)
+  form trend = recent 3-dart average (half-life 3) minus long-run (40), once a player has 15+ matches
+  a, g, h are refitted each morning on all history (Betfair prices + Mastercaller results) before today.
+
+Loop (cron ~09:30 UTC, stops STOP_HOUR_UTC): every POLL seconds
+  - Betfair darts MATCH_ODDS markets due to start (darts start times are placeholders - a whole session is listed
+    at the first match's time - so a market stays on the watch list from START_AHEAD before its listed time
+    until it turns in-play)
+  - prices both players from the last traded prices; for each player the best BACK price and the money there
+  - records an alert (once per player per market) when back price >= EDGE_LOG x our fair price; Telegram only
+    at >= EDGE_ALERT. Keeps updating the last pre-play prices until the market goes in-play.
+  - settles alerted markets from the closed market book.
+Everything goes in darts.sqlite (table dl_alert), never history.sqlite. `dartslive --report` = summary."""
+from __future__ import annotations
+
+import logging
+import math
+import time
+from datetime import datetime, timedelta, timezone
+
+from .dartself import _logit, name_map, norm
+
+log = logging.getLogger(__name__)
+
+DARTS = "3503"
+EDGE_LOG = 1.05      # record (silent)
+EDGE_ALERT = 1.08    # Telegram
+CAP = 10.0
+POLL = 120.0
+START_AHEAD = timedelta(minutes=20)
+LOOKBACK = timedelta(hours=10)   # placeholder start times: a session's later matches can be hours after the time listed
+STOP_HOUR_UTC = 23
+MIN_MC = 20          # Mastercaller matches each player needs before we trust finishing / trend
+FIN_HL, FIN_TRUST = 20, 10
+DEFAULT_WEIGHTS = (1.0, 1.5, 0.02)  # (a, g, h) - backtest values, used if the morning refit can't run
+
+
+def ensure(db) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS dl_alert (market_id TEXT, sel INTEGER, day TEXT, event TEXT,
+                  name TEXT, opp TEXT, listed_start TEXT, alert_at TEXT, our_p REAL, fair REAL,
+                  back REAL, back_size REAL, ltp REAL, edge REAL, telegram INTEGER,
+                  fin REAL, fin_opp REAL, trend REAL, trend_opp REAL,
+                  pre_back REAL, pre_ltp REAL, pre_at TEXT, inplay_at TEXT,
+                  result INTEGER, settled_at TEXT, PRIMARY KEY (market_id, sel))""")
+    db.execute("CREATE INDEX IF NOT EXISTS dl_alert_day ON dl_alert (day)")
+    db.commit()
+
+
+# ---------------------------------------------------------------- model state
+
+class Model:
+    """Current finishing / trend / match counts for every Mastercaller player + the fitted weights."""
+
+    def __init__(self, state: dict, targets: set, weights=DEFAULT_WEIGHTS):
+        self.state, self.targets, self.weights = state, targets, weights
+        self._map: dict[str, str] = {}
+
+    @classmethod
+    def build(cls, db, refit: bool = True) -> "Model":
+        from .dartsavg import _fit3, _mc_rows, attach_ratings, prepare_base
+        mc = _mc_rows(db)
+        names = sorted({norm(x) for r in mc for x in (r[1], r[3])})
+        probe = [{"day": "9999-12-31", "p": [n, n]} for n in names]
+        cur = attach_ratings(probe, mc, fin_hl=FIN_HL, fin_prior_n=FIN_TRUST)
+        state = {r["p"][0]: {"fin": r["fin"][0], "trend": r["trend"][0], "n": r["an"][0]} for r in cur}
+        weights = DEFAULT_WEIGHTS
+        if refit:
+            try:
+                rows, mc2 = prepare_base(db)
+                if rows:
+                    r2 = attach_ratings(rows, mc2, fin_hl=FIN_HL, fin_prior_n=FIN_TRUST)
+                    weights = tuple(_fit3(r2, datetime.now(timezone.utc).date().isoformat()))
+            except Exception as e:  # noqa: BLE001
+                log.warning("darts refit failed, using backtest weights: %s", e)
+        return cls(state, set(names), weights)
+
+    def player(self, betfair_name: str) -> dict | None:
+        n = norm(betfair_name)
+        if n not in self._map:
+            self._map.update(name_map({n}, self.targets))
+            self._map.setdefault(n, None)
+        mc = self._map.get(n)
+        st = self.state.get(mc) if mc else None
+        return st if st and st["n"] >= MIN_MC else None
+
+    def chance(self, ltp0: float, ltp1: float, p0: dict, p1: dict) -> float:
+        a, g, h = self.weights
+        pm = (1 / ltp0) / (1 / ltp0 + 1 / ltp1)
+        z = a * _logit(pm) + g * (p0["fin"] - p1["fin"]) + h * (p0["trend"] - p1["trend"])
+        return 1 / (1 + math.exp(-z))
+
+
+# ---------------------------------------------------------------- Betfair calls (thin, injectable for tests)
+
+def fetch_markets(bf, now: datetime) -> list[dict]:
+    f = bf.filters
+    cats = bf.client.betting.list_market_catalogue(
+        filter=f.market_filter(event_type_ids=[DARTS], market_type_codes=["MATCH_ODDS"],
+                               market_start_time=f.time_range(
+                                   from_=(now - LOOKBACK).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                   to=(now + START_AHEAD).strftime("%Y-%m-%dT%H:%M:%SZ"))),
+        market_projection=["EVENT", "RUNNER_DESCRIPTION", "MARKET_START_TIME"],
+        max_results=500)
+    return [{"market_id": c.market_id, "event": c.event.name if c.event else "",
+             "start": c.market_start_time.replace(tzinfo=timezone.utc) if c.market_start_time else None,
+             "runners": [(r.selection_id, r.runner_name) for r in c.runners]} for c in cats]
+
+
+def fetch_books(bf, market_ids: list[str]) -> dict[str, dict]:
+    """{market_id: {"status", "inplay", "runners": {sel: {"status", "back", "size", "ltp"}}}}"""
+    f = bf.filters
+    out = {}
+    for i in range(0, len(market_ids), 40):
+        books = bf.client.betting.list_market_book(
+            market_ids=market_ids[i:i + 40],
+            price_projection=f.price_projection(price_data=f.price_data(ex_best_offers=True)))
+        for b in books:
+            rs = {}
+            for r in b.runners:
+                atb = r.ex.available_to_back if r.ex else []
+                rs[r.selection_id] = {"status": r.status, "back": atb[0].price if atb else None,
+                                      "size": float(atb[0].size) if atb else 0.0, "ltp": r.last_price_traded}
+            out[b.market_id] = {"status": b.status, "inplay": bool(b.inplay), "runners": rs}
+    return out
+
+
+# ---------------------------------------------------------------- the loop
+
+class Live:
+    def __init__(self, bf, db, note, model: Model, markets_fn=None, books_fn=None):
+        self.bf, self.db, self.note, self.model = bf, db, note, model
+        self.markets_fn = markets_fn or (lambda now: fetch_markets(bf, now))
+        self.books_fn = books_fn or (lambda ids: fetch_books(bf, ids))
+        self.watch: dict[str, dict] = {}
+        ensure(db)
+
+    def step(self, now: datetime) -> int:
+        """One pass. Returns how many new alerts were recorded."""
+        for m in self.markets_fn(now):
+            if len(m["runners"]) == 2 and "- test" not in m["event"].lower():
+                self.watch.setdefault(m["market_id"], dict(m))
+        open_ids = [mid for mid, m in self.watch.items() if not m.get("done")]
+        if not open_ids:
+            self._settle()
+            return 0
+        books = self.books_fn(open_ids)
+        new = 0
+        for mid in open_ids:
+            m, b = self.watch[mid], books.get(mid)
+            if not b or b["status"] == "CLOSED":
+                m["done"] = True
+                continue
+            if b["inplay"]:
+                self._went_inplay(mid, now)
+                m["done"] = True
+                continue
+            if b["status"] != "OPEN":
+                continue
+            new += self._price(m, b, now)
+        self._settle()
+        return new
+
+    def _price(self, m, b, now) -> int:
+        (s0, n0), (s1, n1) = m["runners"]
+        r0, r1 = b["runners"].get(s0), b["runners"].get(s1)
+        if not r0 or not r1 or r0["status"] != "ACTIVE" or r1["status"] != "ACTIVE":
+            return 0
+        # keep the last pre-play prices of any alerted runner up to date
+        for sel, r in ((s0, r0), (s1, r1)):
+            self.db.execute("UPDATE dl_alert SET pre_back = ?, pre_ltp = ?, pre_at = ? WHERE market_id = ? AND sel = ?",
+                            (r["back"], r["ltp"], now.isoformat(timespec="seconds"), m["market_id"], sel))
+        self.db.commit()
+        if not (r0["ltp"] and r1["ltp"]):
+            return 0
+        p0, p1 = self.model.player(n0), self.model.player(n1)
+        if not p0 or not p1:
+            return 0
+        c0 = self.model.chance(r0["ltp"], r1["ltp"], p0, p1)
+        new = 0
+        for sel, name, opp, r, pi, me, them in ((s0, n0, n1, r0, c0, p0, p1), (s1, n1, n0, r1, 1 - c0, p1, p0)):
+            back = r["back"]
+            if not back or not (1.01 <= back <= CAP) or back * pi < EDGE_LOG:
+                continue
+            exists = self.db.execute("SELECT 1 FROM dl_alert WHERE market_id = ? AND sel = ?",
+                                     (m["market_id"], sel)).fetchone()
+            if exists:
+                continue
+            edge = back * pi
+            tele = int(edge >= EDGE_ALERT)
+            self.db.execute("""INSERT INTO dl_alert (market_id, sel, day, event, name, opp, listed_start, alert_at,
+                               our_p, fair, back, back_size, ltp, edge, telegram, fin, fin_opp, trend, trend_opp,
+                               pre_back, pre_ltp, pre_at)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (m["market_id"], sel, now.date().isoformat(), m["event"], name, opp,
+                             m["start"].isoformat(timespec="minutes") if m["start"] else None,
+                             now.isoformat(timespec="seconds"), pi, 1 / pi, back, r["size"], r["ltp"], edge, tele,
+                             me["fin"], them["fin"], me["trend"], them["trend"], back, r["ltp"],
+                             now.isoformat(timespec="seconds")))
+            self.db.commit()
+            new += 1
+            if tele:
+                self.note.send(
+                    f"🎯 DARTS paper (test - no bet placed)\nBack {name} @ {back:.2f} (£{r['size']:.0f} there)\n"
+                    f"v {opp} · our price {1 / pi:.2f} · edge +{(edge - 1) * 100:.0f}%\n"
+                    f"finishing {me['fin']:+.2f} v {them['fin']:+.2f} · form {me['trend']:+.1f} v {them['trend']:+.1f}"
+                    f"\nlast traded {r['ltp']:.2f}")
+        return new
+
+    def _went_inplay(self, mid, now) -> None:
+        self.db.execute("UPDATE dl_alert SET inplay_at = COALESCE(inplay_at, ?) WHERE market_id = ?",
+                        (now.isoformat(timespec="seconds"), mid))
+        self.db.commit()
+
+    def _settle(self) -> None:
+        todo = [r[0] for r in self.db.execute("SELECT DISTINCT market_id FROM dl_alert WHERE result IS NULL")]
+        if not todo:
+            return
+        try:
+            books = self.books_fn(todo)
+        except Exception as e:  # noqa: BLE001
+            log.warning("darts settle failed: %s", e)
+            return
+        for mid, b in books.items():
+            if b["status"] != "CLOSED":
+                continue
+            for sel, r in b["runners"].items():
+                res = 1 if r["status"] == "WINNER" else 0 if r["status"] == "LOSER" else -1
+                self.db.execute("UPDATE dl_alert SET result = ?, settled_at = datetime('now') "
+                                "WHERE market_id = ? AND sel = ? AND result IS NULL", (res, mid, sel))
+        self.db.commit()
+
+    def run(self, stop_hour_utc: int = STOP_HOUR_UTC, poll: float = POLL) -> None:
+        log.info("darts live paper test on · weights a=%.2f g=%.2f h=%.3f · %d players rated",
+                 *self.model.weights, sum(1 for s in self.model.state.values() if s["n"] >= MIN_MC))
+        while datetime.now(timezone.utc).hour < stop_hour_utc:
+            try:
+                self.bf.keep_alive()
+                n = self.step(datetime.now(timezone.utc))
+                if n:
+                    log.info("darts: %d new paper alerts", n)
+            except Exception as e:  # noqa: BLE001
+                log.warning("darts live pass failed: %s", e)
+            time.sleep(poll)
+        self._settle()
+
+
+# ---------------------------------------------------------------- report
+
+def report(db, since: str | None = None) -> str:
+    """Paper results: at the alert back price (what you'd have got) and at the last pre-play prices."""
+    from .dartsmkt import COMM
+    ensure(db)
+    where = "WHERE result IN (0, 1)" + (" AND day >= ?" if since else "")
+    rows = db.execute(f"SELECT edge, back, back_size, pre_back, pre_ltp, result, telegram FROM dl_alert {where}",
+                      (since,) if since else ()).fetchall()
+    pending = db.execute("SELECT COUNT(*) FROM dl_alert WHERE result IS NULL").fetchone()[0]
+    out = [f"🎯 DARTS PAPER TEST{' since ' + since if since else ''} - settled {len(rows)}, waiting {pending}"]
+
+    def line(label, sel, idx):
+        bets = [(r[idx], r[5]) for r in sel if r[idx]]
+        if not bets:
+            return f"  {label}: no bets"
+        n = len(bets)
+        wins = sum(w for _, w in bets)
+        pnl = sum((p - 1) * (1 - COMM) if w else -1 for p, w in bets)
+        exp = sum(1 / p for p, _ in bets)
+        return f"  {label}: {n} bets · {wins} won · {pnl:+.1f}pt (ROI {pnl / n:+.0%}) · A/E {wins / exp:.2f}"
+
+    for lab, sel in (("Telegram alerts (8%+)", [r for r in rows if r[6]]),
+                     ("logged only (5-8%)", [r for r in rows if not r[6]])):
+        out.append(lab)
+        out.append(line("at the alert back price", sel, 1))
+        out.append(line("at the last pre-play back", sel, 3))
+        out.append(line("at the last traded price", sel, 4))
+        sizes = sorted(r[2] for r in sel if r[2] is not None)
+        if sizes:
+            out.append(f"  money at the alert price: median £{sizes[len(sizes) // 2]:.0f} · "
+                       f"£20+ in {sum(s >= 20 for s in sizes) / len(sizes):.0%} · £100+ in "
+                       f"{sum(s >= 100 for s in sizes) / len(sizes):.0%}")
+    return "\n".join(out)

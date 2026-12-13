@@ -1,0 +1,86 @@
+import sqlite3
+from datetime import datetime, timezone
+from unittest import mock
+
+from bbbot import dartslive as L
+
+NOW = datetime(2026, 12, 14, 14, 0, tzinfo=timezone.utc)
+
+
+class Note:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, t):
+        self.sent.append(t)
+
+
+def _model():
+    st = {"anna smith": {"fin": 0.15, "trend": 3.0, "n": 50}, "bob jones": {"fin": -0.10, "trend": -2.0, "n": 50},
+          "new guy": {"fin": 0.0, "trend": 0.0, "n": 3}}
+    return L.Model(st, set(st), weights=(1.0, 1.5, 0.02))
+
+
+MARKETS = [{"market_id": "1.1", "event": "Anna Smith v Bob Jones", "start": NOW,
+            "runners": [(11, "Anna Smith"), (22, "Bob Jones")]},
+           {"market_id": "1.2", "event": "Anna Smith v New Guy", "start": NOW,
+            "runners": [(11, "Anna Smith"), (33, "New Guy")]},
+           {"market_id": "1.3", "event": "A v B - test", "start": NOW, "runners": [(1, "A"), (2, "B")]}]
+
+
+def _book(status="OPEN", inplay=False, a=(2.2, 40.0, 2.1), b=(1.8, 60.0, 1.9), res=("ACTIVE", "ACTIVE")):
+    return {"status": status, "inplay": inplay,
+            "runners": {11: {"status": res[0], "back": a[0], "size": a[1], "ltp": a[2]},
+                        22: {"status": res[1], "back": b[0], "size": b[1], "ltp": b[2]},
+                        33: {"status": "ACTIVE", "back": 9.0, "size": 5.0, "ltp": 9.0}}}
+
+
+def test_model_chance_moves_towards_better_finisher_and_form():
+    m = _model()
+    a, b = m.player("Anna Smith"), m.player("Bob Jones")
+    assert m.player("New Guy") is None  # too few matches to trust
+    c = m.chance(2.1, 1.9, a, b)
+    assert c > (1 / 2.1) / (1 / 2.1 + 1 / 1.9) + 0.05
+
+
+def test_step_alerts_once_updates_pre_prices_and_settles():
+    db = sqlite3.connect(":memory:")
+    note = Note()
+    books = {"1.1": _book(), "1.2": _book()}
+    live = L.Live(None, db, note, _model(), markets_fn=lambda now: MARKETS, books_fn=lambda ids: {i: books[i] for i in ids if i in books})
+    assert live.step(NOW) == 1                       # Anna big enough; Bob not; New Guy unrated; test market ignored
+    row = db.execute("SELECT name, back, back_size, telegram, edge FROM dl_alert").fetchone()
+    assert row[0] == "Anna Smith" and row[1] == 2.2 and row[2] == 40.0 and row[3] == 1 and row[4] >= 1.08
+    assert len(note.sent) == 1 and "no bet placed" in note.sent[0] and "Back Anna Smith @ 2.20" in note.sent[0]
+    books["1.1"] = _book(a=(2.0, 80.0, 2.02))
+    assert live.step(NOW) == 0                       # no second alert for the same player
+    assert db.execute("SELECT pre_back, pre_ltp FROM dl_alert").fetchone() == (2.0, 2.02)
+    books["1.1"] = _book(inplay=True)
+    live.step(NOW)
+    assert db.execute("SELECT inplay_at, pre_back FROM dl_alert").fetchone()[1] == 2.0  # frozen at last pre-play
+    books["1.1"] = _book(status="CLOSED", res=("WINNER", "LOSER"))
+    live.step(NOW)
+    assert db.execute("SELECT result FROM dl_alert").fetchone()[0] == 1
+    out = L.report(db)
+    assert "settled 1, waiting 0" in out and "Telegram alerts (8%+)" in out and "1 won" in out
+    assert "money at the alert price: median £40" in out
+
+
+def test_logged_only_between_5_and_8_percent():
+    db = sqlite3.connect(":memory:")
+    note = Note()
+    m = L.Model({"anna smith": {"fin": 0.03, "trend": 0.5, "n": 50}, "bob jones": {"fin": 0.0, "trend": 0.0, "n": 50}},
+                {"anna smith", "bob jones"}, weights=(1.0, 1.5, 0.02))
+    books = {"1.1": _book(a=(2.15, 30.0, 2.05), b=(1.9, 50, 1.95))}
+    live = L.Live(None, db, note, m, markets_fn=lambda now: MARKETS[:1], books_fn=lambda ids: {i: books[i] for i in ids if i in books})
+    live.step(NOW)
+    rows = db.execute("SELECT telegram, edge FROM dl_alert").fetchall()
+    assert rows and rows[0][0] == 0 and 1.05 <= rows[0][1] < 1.08 and note.sent == []
+
+
+def test_cli_report():
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartslive", lambda c: called.append(c)):
+        m.main(["dartslive", "--report"])
+    assert called

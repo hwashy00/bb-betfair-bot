@@ -21,6 +21,12 @@ echo '30 4 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit >> /t
 echo '15 5 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit --flat >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # 10:55 UK: paper BSP bot watches today's value list until the last race (flock: never two at once)
 echo '55 10 * * * bbbot cd /opt/bbbot && flock -n /tmp/bspbot.lock .venv/bin/python -m bbbot bspbot >> /tmp/bspbot.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# DARTS (own database darts.sqlite - never touches history.sqlite; all light jobs):
+# 08:30 UTC top up Mastercaller results/averages (new days + recent tournaments' full results)
+echo '30 8 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartsmc.lock sh -c ".venv/bin/python -m bbbot dartsmcdl && .venv/bin/python -m bbbot dartsmcdl --events" >> /tmp/dartsmcdaily.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# 09:30 UTC live paper test (test mode, never bets) until 23:00 UTC; Monday 09:15 UTC weekly summary to Telegram
+echo '30 9 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartslive.lock .venv/bin/python -m bbbot dartslive >> /tmp/dartslive.log 2>&1' >> /etc/cron.d/bbbot-nightly
+echo '15 9 * * 1 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --report >> /tmp/dartslive.log 2>&1' >> /etc/cron.d/bbbot-nightly
 systemctl restart bbbot
 sleep 5
 systemctl is-active bbbot && journalctl -u bbbot -n 8 --no-pager
