@@ -286,7 +286,7 @@ def connect(path: str) -> sqlite3.Connection:
 # ---------------------------------------------------------------- innings break (in-play)
 MIN_PER_BALL = 4.1 / 6   # rough T20 over rate, minutes per legal ball
 CHASE_FEATS = ["target_vs_par", "wkts_1st_inns", "chase_bat_vs_bowl_sr", "chase_bat_vs_bowl_avg", "elo",
-               "ground_chase", "home", "exp"]
+               "ground_chase", "home", "exp", "pp_share", "death_share", "wkts_at_10"]
 
 
 def break_price(ip: list, b1: int, k: int):
@@ -343,7 +343,24 @@ def run_break(db, exam_from: str = "2023-01-01") -> str:
             "SELECT l.match_id, l.flip, cbf.ip FROM cbf_link l JOIN cbf ON cbf.market_id=l.market_id"
             " WHERE l.ok=1 AND cbf.nrun=2 AND cbf.ip IS NOT NULL"):
         ipd[mid] = (flip, __import__("json").loads(ip))
-    X = np.array([r["chase"] for r in rows], float)
+    # 1st-innings shape from the over-by-over scores (what the market saw happen): powerplay share of the total,
+    # last-5-overs share, wickets down after 10 overs. Missing -> train average.
+    sh = defaultdict(dict)
+    for mid, ovr, runs, wk in db.execute("SELECT match_id, ovr, runs, wkts FROM co WHERE inn=1 AND ovr IN (6,10,15)"):
+        sh[mid][ovr] = (runs, wk)
+    tot = dict(db.execute("SELECT match_id, r1 FROM cm"))
+
+    def shape(mid):
+        s_, r1 = sh.get(mid, {}), tot.get(mid) or 0
+        if r1 <= 0 or 6 not in s_ or 15 not in s_ or 10 not in s_:
+            return [np.nan] * 3
+        return [s_[6][0] / r1, (r1 - s_[15][0]) / r1, s_[10][1]]
+    X = np.array([r["chase"] + shape(r["mid"]) for r in rows], float)
+    trm = np.array([r["day"] < exam_from for r in rows])
+    for j in range(X.shape[1]):
+        bad = ~np.isfinite(X[:, j])
+        if bad.any():
+            X[bad, j] = np.nanmean(X[trm, j]) if np.isfinite(X[trm, j]).any() else 0.0
     y = np.array([r["y"] if r["chaser"] == 0 else 1 - r["y"] for r in rows], float)  # chaser won
     tr = np.array([r["day"] < exam_from for r in rows])
     pc, pd_, found, tried = [], [], 0, 0
