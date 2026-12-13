@@ -303,6 +303,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
         res = [("BSP (sharpest)", b), (f"bookie {WHEN[when]}", _ll(pm[mask], y[mask])),
                ("form odds only", _ll(np.clip(p_form[ii][mask], 1e-4, .98), y[mask])), ("OUR ODDS (blend)", _ll(pb[mask], y[mask]))]
         out.append(f"  {lab} (n{int(mask.sum())}): " + " · ".join(f"{k} {v:.4f}" for k, v in res))
+    out += _harry_section(d, flat, offs, ii, y, price[ii], fs, pb, exam, samp)
     if os.environ.get("SHARPEN") or SHARPEN:
         out += _sharpen_section(d, ii, y, fs, fs_med, p_form[ii], price[ii], blend, exam, samp,
                                 (rows, cols, tr_idx, r2, c2, te_idx, te_rs, T, won, n_all))
@@ -400,10 +401,10 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
     top = np.argsort(-np.abs(w))[:12]
     for j in top:
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
-    rpr = [(math.exp(w[j]), d.names[keep[j]]) for j in range(T) if "RPR" in d.names[keep[j]] or "PACE" in d.names[keep[j]]
-           or "pace setup" in d.names[keep[j]]]
+    rpr = [(math.exp(w[j]), d.names[keep[j]]) for j in range(T)
+           if any(k in d.names[keep[j]] for k in ("FRESH", "COMEBACK", "WIN MARK"))]
     if rpr:
-        out.append("\nRPR vs OR + PACE factors (×odds of winning, other factors held equal):")
+        out.append("\nHARRY'S NEW FACTORS - fresh record, comeback flop, win-mark race hot (×odds of winning, others equal):")
         for x, nm in sorted(rpr, key=lambda z: z[1]):
             out.append(f"  ×{x:.2f}  {nm}")
     out.append(f"\n(collect+fit {t_fit - t0:.0f}s · total {time.time() - t0:.0f}s)")
@@ -651,6 +652,40 @@ def _late_rule(db, d, ii, y, exam, value, live, line, d_fs=None) -> list[str]:
 
 
 SHARPEN = True  # run the sharpening comparison inside valuetest (LightGBM is skipped if not installed)
+
+
+def _harry_section(d, flat, offs, ii, y, bsp, fs, pb, exam, samp) -> list[str]:
+    """Harry's ideas straight from the data: every 2025-26 priced runner with each token - does it win more or less
+    than its BSP says (A/E vs BSP) and the ROI at BSP; plus our live-rule picks with it at the night-before price."""
+    want = [j for j, nm in enumerate(d.names) if any(k in nm for k in ("FRESH", "COMEBACK", "WIN MARK"))]
+    if not want:
+        return []
+    n = len(ii)
+    has = {j: np.zeros(n, bool) for j in want}
+    wset = set(want)
+    for r, i in enumerate(ii):
+        for tok in flat[offs[i]:offs[i + 1]]:
+            if tok in wset:
+                has[int(tok)][r] = True
+    cb = np.array(d.cband, dtype=object)[ii] if d.cband else np.array([""] * n, dtype=object)
+    hc = np.array(["handicap" in c and "non-handicap" not in c for c in cb])
+    live = hc & (fs >= 5) & (fs <= 20) & (pb * fs >= 1.10)
+    ok = bsp > 1
+    out = ["", "HARRY'S IDEAS - every priced runner Mar 2025 on with the factor: A/E vs BSP (above 1 = wins more than its"
+           " price says) · ROI at BSP · and OUR live-rule picks with it (night-before price / BSP):"]
+    for j in sorted(want, key=lambda j: d.names[j]):
+        m = has[j] & ok
+        if m.sum() < 30:
+            continue
+        ae = y[m].sum() / max((1 / bsp[m]).sum(), 1e-9)
+        rb = np.where(y[m] > 0, (bsp[m] - 1) * 0.98, -1.0).mean()
+        pk = m & live
+        extra = ""
+        if pk.sum() >= 10:
+            extra = (f" · our picks n{int(pk.sum())} night-before {np.where(y[pk] > 0, fs[pk] - 1, -1.0).mean():+.0%}"
+                     f" BSP {np.where(y[pk] > 0, (bsp[pk] - 1) * 0.98, -1.0).mean():+.0%}")
+        out.append(f"  {d.names[j][:62]:62} n{int(m.sum()):<5} A/E {ae:.2f} · BSP {rb:+.0%}{extra}")
+    return out
 
 
 def _gbm_form(design, codes_note="") -> tuple[np.ndarray | None, str]:

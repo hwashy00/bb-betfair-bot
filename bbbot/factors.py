@@ -320,6 +320,11 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             months = (tday - date.fromisoformat(wins[-1]["date"])).days / 30.4
             if diff <= 0:
                 f["below win mark, win age"] = "≤18m" if months <= 18 else ">18m"
+            # Harry: was the race it last WON (off that mark) a hot race? A hot win = a mark it can really win off
+            whs, _wn = hot_score(db, wins[-1]["race_id"], t["horse_id"], t["date"])
+            if whs is not None:
+                band = ("below/on" if diff <= 3 else "above")
+                f["WIN MARK × win race hot"] = f"{band} win mark, {'hot' if whs >= 0.5 else 'cold'} win"
             ceil = max(p["rating"] for p in wins)
             f["vs ceiling"] = _bucket(t["rating"] - ceil, [-5, 0, 5], ["5+ below", "0-5 below", "1-5 above", "6+ above"])
         else:
@@ -357,6 +362,33 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             f["LTO race hot × close"] = f"{hot}, {'close' if close else 'beaten far'}"
             if last["pos"] == 1:
                 f["won LTO × hot"] = hot
+
+    # Harry: the horse's OWN record fresh (first run back after 60+ days) - goes well fresh, or needs a run?
+    comebacks = []  # (index in nh, good, won, improved next time)
+    for k in range(1, len(nh)):
+        gap = (date.fromisoformat(nh[k]["date"]) - date.fromisoformat(nh[k - 1]["date"])).days
+        if gap >= 60:
+            good_k = _good(nh[k])
+            nxt = nh[k + 1] if k + 1 < len(nh) else None
+            comebacks.append((k, good_k, nh[k]["pos"] == 1, bool(nxt) and not good_k and _good(nxt)))
+
+    def fresh_label(cbs):
+        if not cbs:
+            return "no previous comeback"
+        if any(w for _k, _g, w, _i in cbs):
+            return "has WON fresh"
+        if any(g for _k, g, _w, _i in cbs):
+            return "placed fresh"
+        if any(i for _k, _g, _w, i in cbs):
+            return "poor fresh, improved next time (needs a run)"
+        return "poor fresh, didn't improve" if len(cbs) == 1 else "never good fresh (2+ tries)"
+    if last:
+        away = (tday - date.fromisoformat(last["date"])).days
+        if away >= 60:
+            f["FRESH today × own fresh record"] = fresh_label(comebacks)
+        elif nh and comebacks and comebacks[-1][0] == len(nh) - 1 and _poor(nh[-1]):
+            # flopped on its comeback last time: worrying if it usually goes well fresh, fine if it needs a run
+            f["COMEBACK FLOP LTO × fresh record"] = fresh_label(comebacks[:-1])
 
     # conditions gate: going, trip, track type (own record)
     def record(pred):
