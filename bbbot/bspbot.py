@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -30,7 +31,7 @@ SHORTEN = 1.10  # skip if the 1-min price is 10%+ shorter than the 10-min price
 MAX_PRICE = 31.0  # skip anything over 30/1 at 1 min (exam: bets +19.9% -> +25.0% at BSP with this cap)
 AT_10 = timedelta(minutes=10, seconds=30)
 AT_1 = timedelta(seconds=75)
-GIVE_UP_BSP = timedelta(minutes=60)
+GIVE_UP_BSP = timedelta(hours=3)  # BSP stays on the closed market book for a while
 
 
 def norm(name: str) -> str:
@@ -210,14 +211,26 @@ class Bot:
                 p["p10"], p["p1"], p["decision"], p["bsp"] = (s[1], s[2], s[3], s[4]) if s else (None,) * 4
         return picks
 
-    def save(self, p: dict) -> None:
-        self.db.execute(f"INSERT OR REPLACE INTO {TABLES[p.get('kind', 'value')]} VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (self.day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["market_id"], p["sel"],
-                         p["start"].isoformat(), p["p10"], p["p1"], p["decision"], p["bsp"]))
-        self.db.commit()
+    def save(self, p: dict) -> bool:
+        """Write the pick. A heavy job (valuetest, downloads) can hold the history DB past the 120s timeout:
+        then the row is marked dirty and written on a later pass instead of being lost (12 Dec 2026: 28 BSPs lost)."""
+        try:
+            self.db.execute(f"INSERT OR REPLACE INTO {TABLES[p.get('kind', 'value')]} VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (self.day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["market_id"], p["sel"],
+                             p["start"].isoformat(), p["p10"], p["p1"], p["decision"], p["bsp"]))
+            self.db.commit()
+            p.pop("_dirty", None)
+            return True
+        except sqlite3.OperationalError as e:
+            log.warning("bspbot: couldn't save %s (%s) - will retry", p["horse"], e)
+            p["_dirty"] = True
+            return False
 
     def step(self, picks: list[dict], now: datetime) -> bool:
         """One pass. Returns True while there is still something to do."""
+        for p in picks:
+            if p.get("_dirty"):
+                self.save(p)
         due10 = [p for p in picks if p["p10"] is None and p["decision"] is None and now >= p["start"] - AT_10]
         due1 = [p for p in picks if p["decision"] is None and now >= p["start"] - AT_1]
         need = sorted({p["market_id"] for p in due10 + due1})
@@ -246,7 +259,8 @@ class Bot:
                 if sp:
                     p["bsp"] = sp
                     self.save(p)
-        return any(p["decision"] is None or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP) for p in picks)
+        return any(p["decision"] is None or p.get("_dirty") or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP)
+                   for p in picks)
 
     def run(self, poll: float = 20.0, stop_hour_utc: int = 22) -> None:
         picks = self.load()
@@ -277,10 +291,10 @@ class Bot:
 
 
 def _settle(hist, table: str, decisions: tuple) -> dict:
-    rows = hist.db.execute(f"SELECT day, race_id, horse_id, horse, decision, bsp FROM {table}"
+    rows = hist.db.execute(f"SELECT day, race_id, horse_id, horse, decision, bsp, p1 FROM {table}"
                            f" WHERE decision IN ({','.join('?' * len(decisions))})", decisions).fetchall()
     days = {r[0] for r in rows}
-    won, by_name = {}, {}
+    won, by_name, res_bsp = {}, {}, {}
     if days:
         for d, rc in hist.races():
             if d not in days:
@@ -290,9 +304,17 @@ def _settle(hist, table: str, decisions: tuple) -> dict:
                 if pos:
                     won[(rc.get("race_id"), rn.get("horse_id"))] = pos == "1"
                     by_name[(d, norm(rn.get("horse")))] = pos == "1"
+                    try:
+                        rb = float(rn.get("bsp") or 0)
+                    except (TypeError, ValueError):
+                        rb = 0.0
+                    if rb > 1:
+                        res_bsp[(d, norm(rn.get("horse")))] = rb
     agg = {d: [0, 0, 0.0] for d in decisions}
-    for day, rid, hid, horse, dec, bsp in rows:
+    for day, rid, hid, horse, dec, bsp, p1 in rows:
         w = won.get((rid, hid), by_name.get((day, norm(horse))))
+        # BSP the bot missed: the results feed's BSP, else the 1-min price it saw (close to BSP in the late test)
+        bsp = bsp or res_bsp.get((day, norm(horse))) or p1
         if w is None or not bsp:
             continue
         a = agg[dec]

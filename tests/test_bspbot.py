@@ -120,3 +120,34 @@ def test_holdup_skips_value_list_horses(tmp_path):
     bot.markets = lambda: mk
     picks = bot.load()
     assert [(p["kind"], p["horse"]) for p in picks] == [("value", "Slow Coach (IRE)"), ("holdup", "Back Marker")]
+
+
+def test_save_retries_when_db_locked(tmp_path):
+    import sqlite3
+
+    real = sqlite3.connect(str(tmp_path / "x.sqlite"))
+    bspbot.ensure(real)
+
+    class Flaky:
+        fail = 1
+
+        def execute(self, *a):
+            if self.fail and a[0].startswith("INSERT"):
+                self.fail -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return real.execute(*a)
+
+        def commit(self):
+            real.commit()
+
+    bot = bspbot.Bot(SimpleNamespace(), real, FakeNote(), "2026-12-12")
+    bot.db = Flaky()
+    t0 = datetime(2026, 12, 12, 13, 0, tzinfo=timezone.utc)
+    p = {"kind": "value", "race_id": "r", "horse_id": "h", "horse": "Lost Bsp", "race": "Kelso 13:00",
+         "market_id": "1.1", "sel": 1, "start": t0, "p10": 9.0, "p1": 9.0, "decision": "bet", "bsp": None}
+    bot.prices = lambda ids: {}
+    bot.bsps = lambda ids: {("1.1", 1): 9.4}
+    assert bot.step([p], t0 + timedelta(minutes=1)) is True   # BSP found but the save hit a lock
+    assert p.get("_dirty") and real.execute("SELECT COUNT(*) FROM bsppaper").fetchone()[0] == 0
+    bot.step([p], t0 + timedelta(minutes=2))                  # retried
+    assert real.execute("SELECT bsp FROM bsppaper").fetchone()[0] == 9.4 and not p.get("_dirty")
