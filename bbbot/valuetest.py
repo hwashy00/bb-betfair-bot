@@ -357,6 +357,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
                     lab = f"{lo:.0%}+" if hi > 5 else f"{lo:.0%}-{hi:.0%}"
                     out.append(f"  edge {lab:8} {slab:6} " + line(pick, exam))
     out += _moves_section(hist, d, ii, fs, y, exam, samp, pb, line)
+    out += _full_rule_by_period(getattr(hist, "db", None), d, ii, y, fs, pb) if hist is not None else []
     out += _sp_vs_bsp(fs, sp_ii, bsp_ii, y, exam, pb, np.array(d.cband, dtype=object)[ii] if d.cband else None)
     out += _lay_section(fs, bsp_ii, y, exam, samp, pb, line, np.array(d.cband, dtype=object)[ii] if d.cband else None,
                         p_form[ii])
@@ -633,6 +634,56 @@ def _late_rule(db, d, ii, y, exam, value, live, line, d_fs=None) -> list[str]:
         pick = live & bet & (p1 <= 31)
         out.append("    BOT RULE + skip if over 30/1 at 1 min " + line(pick, exam).split(" · ROI")[0]
                    + f" · ROI at 1-min price {roi(pick, p1)} · at BSP {roi(pick, bs)}")
+    return out
+
+
+def _full_rule_by_period(db, d, ii, y, fs, pb) -> list[str]:
+    """The whole bot rule (value pick, live rule, not backed 10%+ in the last 10 min, 30/1 or shorter at 1 min)
+    over every month with bookie prices AND late Betfair prices - Mar 2025 on. Mar-Dec 2025 is the blend
+    period (the blend's 2 weights were fitted there, the form model wasn't), so it is marked."""
+    from .factors import _bfnorm, _clean_course
+    from .steamers import _num
+    try:
+        late = {}
+        for day, venue, name, p10, a10, p1, a1, bsp in db.execute(
+                "SELECT day, venue, name, p10, a10, p1, a1, bsp FROM bflate WHERE day >= ?", (FIT_END,)):
+            p10, p1, bsp = _num(p10), _num(p1), _num(bsp)
+            if (p10 and p1 and bsp and p10 > 1 and p1 > 1 and bsp > 1 and _num(a10) is not None and a10 <= 5
+                    and _num(a1) is not None and a1 <= 2):
+                late[(day, _bfnorm(venue), _bfnorm(name))] = (p10, p1, bsp)
+    except Exception as e:  # noqa: BLE001
+        return ["", f"(full-rule-by-period skipped: {e})"]
+    n = len(ii)
+    p10, p1, bs = np.zeros(n), np.zeros(n), np.zeros(n)
+    days = np.array([""] * n, dtype=object)
+    for j, i in enumerate(ii):
+        day, course, horse = d.key[i]
+        days[j] = day
+        hit = late.get((day, _bfnorm(_clean_course(course)), _bfnorm(horse)))
+        if hit:
+            p10[j], p1[j], bs[j] = hit
+    hc = np.array(["handicap" in c and "non-handicap" not in c for c in d.cband])[ii] if d.cband else np.ones(n, bool)
+    base = (p1 > 1) & (pb * fs >= 1.10) & (fs >= 5) & (fs <= 20) & hc
+    rules = (("all our picks at BSP", base), ("+ skip backed 10%+ late", base & (p1 * 1.10 > p10)),
+             ("+ skip over 30/1 (FULL BOT)", base & (p1 * 1.10 > p10) & (p1 <= 31)))
+
+    def stat(pick):
+        k = int(pick.sum())
+        if k < 15:
+            return f"n{k} (too few)"
+        w = int((y[pick] > 0).sum())
+        r1 = np.where(y[pick] > 0, (p1[pick] - 1) * 0.98, -1.0)
+        rb = np.where(y[pick] > 0, (bs[pick] - 1) * 0.98, -1.0)
+        return f"n{k:<5} won {w:<4} · at 1-min {r1.mean():+.1%} · at BSP {rb.mean():+.1%} · {rb.sum():+.0f}pt"
+    periods = (("Mar-Jun 2025 (blend)", "2025-03", "2025-07"), ("Jul-Dec 2025 (blend)", "2025-07", "2026-01"),
+               ("Jan-Jun 2026 (exam)", "2026-01", "2026-07"), ("Jul-Dec 2026 (exam)", "2026-07", "2027-01"))
+    out = ["", "THE FULL BOT RULE OVER EVERY MONTH WITH LATE PRICES (bookie prices only go back to Mar 2025). "
+           "Blend months: the 2 blend weights were fitted there, so a touch flattering:"]
+    for lab, m in rules:
+        out.append(f"  {lab}:")
+        for plab, a, b in periods:
+            out.append(f"    {plab:22} " + stat(m & (days >= a) & (days < b)))
+        out.append(f"    {'ALL Mar 2025 on':22} " + stat(m))
     return out
 
 
