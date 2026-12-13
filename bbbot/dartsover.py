@@ -12,7 +12,7 @@ him), < 1 = too small. Split by year so an effect has to hold in every era."""
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from .dartself import norm
 from .dartsmkt import stats
@@ -74,8 +74,13 @@ def mc_history(db):
     return hist
 
 
+LAG = 0  # leak check: only Mastercaller matches more than LAG days before the Betfair match count
+
+
 def _before(h, day):
-    """His matches strictly before `day` (a list in date order)."""
+    """His matches strictly before `day` minus LAG days (a list in date order)."""
+    if LAG:
+        day = (date.fromisoformat(day) - timedelta(days=LAG)).isoformat()
     lo, hi = 0, len(h)
     while lo < hi:
         mid = (lo + hi) // 2
@@ -98,7 +103,10 @@ def report(db) -> str:
     for r in rows:
         by[r["market_id"]].append(r)
     pairs = [v for v in by.values() if len(v) == 2 and v[0]["open"] and v[1]["open"] and v[0]["pre"] and v[1]["pre"]]
-    out = [f"DARTS - DOES THE MARKET OVER-REACT? ({len(pairs)} Betfair matches, 2% commission)", ""]
+    out = [f"DARTS - DOES THE MARKET OVER-REACT? ({len(pairs)} Betfair matches, 2% commission)"]
+    if LAG:
+        out.append(f"LEAK CHECK: only Mastercaller matches {LAG}+ days before the Betfair match count")
+    out += duplicates(db) + [""]
 
     spike, title, h2h, stage = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     for a, b in pairs:
@@ -181,3 +189,11 @@ def inplay_panic(db) -> list[str]:
 
 def run(db) -> str:
     return report(db)
+
+
+def duplicates(db) -> list[str]:
+    """Same two players, same tournament and round, stored under different days (day page v results page)."""
+    n = db.execute("""SELECT COUNT(*) FROM (SELECT tournament, round, p1, p2 FROM mc_match GROUP BY 1, 2, 3, 4
+                      HAVING COUNT(DISTINCT day) > 1)""").fetchone()[0]
+    tot = db.execute("SELECT COUNT(*) FROM mc_match").fetchone()[0]
+    return [f"Mastercaller matches stored twice under different days: {n} of {tot}"]

@@ -40,8 +40,13 @@ def _mc_rows(db):
                          WHERE p1_avg IS NOT NULL AND p2_avg IS NOT NULL AND winner > 0 ORDER BY day""").fetchall()
 
 
+def _shift(day: str, lag: int) -> str:
+    from datetime import date as _d, timedelta as _td
+    return (_d.fromisoformat(day) + _td(days=lag)).isoformat() if lag else day
+
+
 def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PRIOR_N,
-                   fin_hl=None, fin_prior_n=None, slope=None):
+                   fin_hl=None, fin_prior_n=None, slope=None, lag: int = 0):
     """For every Betfair match add 'ar' (both players' average ratings) and 'an' (their counts of rated matches),
     using only Mastercaller matches on EARLIER days. Events run in date order; on a day, Betfair matches are
     priced before that day's Mastercaller results are added."""
@@ -66,7 +71,8 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
     def rating(p):
         return (s[p] + prior * prior_n) / (w[p] + prior_n)
 
-    events = [(m["day"], 0, i) for i, m in enumerate(ms)] + [(r[0], 1, j) for j, r in enumerate(mc_rows)]
+    # lag: a Mastercaller result only counts from `lag` days after its date (leak check: dates can differ by a day)
+    events = [(m["day"], 0, i) for i, m in enumerate(ms)] + [(_shift(r[0], lag), 1, j) for j, r in enumerate(mc_rows)]
     events.sort()
     out = [dict(m) for m in ms]
     for _, kind, k in events:
@@ -346,12 +352,14 @@ def _fit3(rows, split):
     return best[1:]
 
 
-def combo_report(rows, mc) -> str:
+def combo_report(rows, mc, lag: int = 0) -> str:
     """Do finishing and form trend add together? Fitted on train only; tested at the LAST pre-play price."""
     out = ["DARTS - LAST PRICE + FINISHING + FORM TREND (fitted on train, bets vs the LAST pre-play price)",
            f"finishing look-back {FIN_HALF_LIFE} (sweep favourite: 20) · trend = recent ({TREND_SHORT}) minus "
            f"long-run ({TREND_LONG}) average", ""]
-    r2 = attach_ratings(rows, mc, fin_hl=20, fin_prior_n=10)
+    if lag:
+        out.insert(1, f"LEAK CHECK: Mastercaller results only count {lag}+ days after their date")
+    r2 = attach_ratings(rows, mc, fin_hl=20, fin_prior_n=10, lag=lag)
     for split in ("2023-01-01", "2024-01-01"):
         test = [m for m in r2 if m["day"] >= split and _ok(m) and market_prob(m["pre"])]
         base_ll = _avg_ll([(market_prob(m["pre"]), m["won"][0]) for m in test])
@@ -393,6 +401,6 @@ def combo_report(rows, mc) -> str:
     return "\n".join(out)
 
 
-def run_combo(db) -> str:
+def run_combo(db, lag: int = 0) -> str:
     rows, mc = prepare_base(db)
-    return combo_report(rows, mc) if rows else "No darts matches yet - run dartsbfdl first."
+    return combo_report(rows, mc, lag) if rows else "No darts matches yet - run dartsbfdl first."

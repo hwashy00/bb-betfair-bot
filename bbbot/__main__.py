@@ -1972,8 +1972,9 @@ def cmd_dartsavg(cfg: Config) -> None:
     if "--sweep" in sys.argv:  # robustness of 'last price + finishing'
         print(dartsavg.run_sweep(db) + f"\n({time.time() - t:.0f}s)")
         return
-    if "--combo" in sys.argv:  # last price + finishing + form trend
-        print(dartsavg.run_combo(db) + f"\n({time.time() - t:.0f}s)")
+    if "--combo" in sys.argv:  # last price + finishing + form trend  (--lag=N: leak check)
+        lag = int(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--lag=")), "0"))
+        print(dartsavg.run_combo(db, lag) + f"\n({time.time() - t:.0f}s)")
         return
     print(dartsavg.run(db) + f"\n({time.time() - t:.0f}s)")
 
@@ -2016,6 +2017,7 @@ def cmd_dartsover(cfg: Config) -> None:
     from . import darts, dartsover
 
     t = time.time()
+    dartsover.LAG = int(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--lag=")), "0"))
     print(dartsover.run(darts.connect(darts.db_file(cfg))) + f"\n({time.time() - t:.0f}s)")
 
 
@@ -2064,6 +2066,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--alltypes", action="store_true", help="dartsbfdl --extra: every market type of known darts events")
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
+    ap.add_argument("--lag", default=None, help="dartsavg --combo / dartsover: leak check, days")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
     ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")

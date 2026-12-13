@@ -112,3 +112,10 @@ def test_combo_report_runs():
     out = A.combo_report(rows, mc)
     assert "finishing + trend" in out and "trend only" in out and "PLAIN RULE" in out
     assert "split 2023" in out and "split 2024" in out
+
+
+def test_lag_hides_recent_results():
+    ms = [{"day": "2024-01-03", "p": ["anna", "bob"]}]
+    mc = [("2024-01-02", "Anna", 100.0, "Bob", 80.0, 1)]
+    assert A.attach_ratings(ms, mc)[0]["an"] == (1, 1)
+    assert A.attach_ratings(ms, mc, lag=2)[0]["an"] == (0, 0)  # within 2 days: not counted

@@ -53,3 +53,24 @@ def test_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsover", lambda c: called.append(c)):
         m.main(["dartsover"])
     assert called
+
+
+def test_lag_and_duplicates():
+    db = _db()
+    _mc(db, "2024-03-04", "Players Championship 2024 PC 05", "Final", "Anna Smith", 104.0, "Carl Ray", 90.0, 1)
+    assert "stored twice under different days: 1" in O.run(db)
+    h = O.mc_history(db)["anna smith"]
+    O.LAG = 2
+    try:
+        assert all(x["day"] < "2024-03-03" for x in O._before(h, "2024-03-05"))
+    finally:
+        O.LAG = 0
+    assert any(x["day"] == "2024-03-04" for x in O._before(h, "2024-03-05"))
+
+
+def test_cli_lag():
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsover", lambda c: called.append(c)):
+        m.main(["dartsover", "--lag=2"])
+    assert called
