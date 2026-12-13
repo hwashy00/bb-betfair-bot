@@ -542,6 +542,24 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                                                 "cold (0 wins, 10+ runs)" if w14 == 0 and n14 >= 10 else "normal")
         f["yard ran well 14d (top3/≤5L)"] = _bucket(g14 / n14, [0.25, 0.45], ["<25%", "25-45%", "45%+"])
 
+    # Harry: the serial placer that rarely wins (place form flatters it) - 10+ runs in this sphere
+    if len(nh) >= 10:
+        wins_n = sum(1 for p in nh if p["pos"] == 1)
+        places_n = sum(1 for p in nh if p["pos"] in (2, 3))
+        wr = wins_n / len(nh)
+        f["SERIAL PLACER win rate × places"] = (
+            ("wins under 10%" if wr < 0.10 else "wins 10-20%" if wr < 0.20 else "wins 20%+")
+            + (", places a lot (30%+)" if places_n / len(nh) >= 0.30 else ", rarely places"))
+
+    # Harry: flopped when fancied last time (SP 4/1 or shorter, unplaced, beaten 10L+) - and is it up in class now?
+    if last and last.get("sp") and last["sp"] <= 5.0:
+        flop = (last["pos"] is None or last["pos"] > 3) and (last["nf"] or (last["ovr"] is not None and last["ovr"] >= 10))
+        if flop:
+            lc, tc = _cls(last.get("cls")), _cls(t.get("cls"))
+            move = ("up in class" if (lc and tc and tc < lc) else "down in class" if (lc and tc and tc > lc)
+                    else "same class")
+            f["FANCIED FLOP LTO × class move"] = move
+
     # Harry: the yard's pecking order - a 3rd-string (weak) jockey is a red flag, but an outside booking of a
     # strong jockey who rarely rides for the yard is not the same thing
     if t.get("trainer_id") and t.get("jockey_id"):
