@@ -96,3 +96,19 @@ def test_cli_sweep():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsavg", lambda c: called.append(c)):
         m.main(["dartsavg", "--sweep"])
     assert called
+
+
+def test_trend_in_ratings():
+    ms = [{"day": "2024-03-01", "p": ["anna", "bob"]}]
+    mc = [("2024-01-%02d" % d, "Anna", 85.0, "Bob", 85.0, 1) for d in range(1, 21)]
+    mc += [("2024-02-%02d" % d, "Anna", 95.0, "Bob", 80.0, 1) for d in range(1, 5)]
+    out = A.attach_ratings(ms, mc)
+    ta, tb = out[0]["trend"]
+    assert ta > 3 and tb < -1
+
+
+def test_combo_report_runs():
+    rows, mc = A.prepare_base(_db(3000))
+    out = A.combo_report(rows, mc)
+    assert "finishing + trend" in out and "trend only" in out and "PLAIN RULE" in out
+    assert "split 2023" in out and "split 2024" in out

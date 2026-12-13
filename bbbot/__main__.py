@@ -1971,6 +1971,9 @@ def cmd_dartsavg(cfg: Config) -> None:
     if "--sweep" in sys.argv:  # robustness of 'last price + finishing'
         print(dartsavg.run_sweep(db) + f"\n({time.time() - t:.0f}s)")
         return
+    if "--combo" in sys.argv:  # last price + finishing + form trend
+        print(dartsavg.run_combo(db) + f"\n({time.time() - t:.0f}s)")
+        return
     print(dartsavg.run(db) + f"\n({time.time() - t:.0f}s)")
 
 
@@ -2023,6 +2026,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--mc", action="store_true", help="dartsprobe: Mastercaller robots + page layout")
     ap.add_argument("--stats", action="store_true", help="dartsluck: unlucky losers by 3-dart average")
     ap.add_argument("--links", action="store_true", help="dartsluck: Betfair <-> Mastercaller name linking report")
+    ap.add_argument("--combo", action="store_true", help="dartsavg: last price + finishing + form trend")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
     ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")

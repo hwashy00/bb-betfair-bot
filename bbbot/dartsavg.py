@@ -22,6 +22,10 @@ HALF_LIFE = 15
 IN_MATCH_SLOPE = 0.25
 FIN_HALF_LIFE = 40
 FIN_PRIOR_N = 10
+# form trend: recent average (half-life TREND_SHORT matches) minus long-run (TREND_LONG), once TREND_MIN matches
+TREND_SHORT = 3
+TREND_LONG = 40
+TREND_MIN = 15
 PRIOR_AVG = 85.0
 PRIOR_N = 3
 MIN_AVG_MATCHES = 5
@@ -48,9 +52,16 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
     fin_prior_n = FIN_PRIOR_N if fin_prior_n is None else fin_prior_n
     slope = IN_MATCH_SLOPE if slope is None else slope
     fdecay = 0.5 ** (1 / fin_hl)
+    ts, tw, lgs, lgw = (defaultdict(float) for _ in range(4))  # form trend: recent vs long-run average
+    tdec, ldec = 0.5 ** (1 / TREND_SHORT), 0.5 ** (1 / TREND_LONG)
 
     def finishing(p):
         return fs[p] / (fw[p] + fin_prior_n)
+
+    def trend(p):
+        if n[p] < TREND_MIN or not tw[p] or not lgw[p]:
+            return 0.0
+        return ts[p] / tw[p] - lgs[p] / lgw[p]
 
     def rating(p):
         return (s[p] + prior * prior_n) / (w[p] + prior_n)
@@ -64,6 +75,7 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
             out[k]["ar"] = (rating(a), rating(b))
             out[k]["an"] = (n[a], n[b])
             out[k]["fin"] = (finishing(a), finishing(b))
+            out[k]["trend"] = (trend(a), trend(b))
         else:
             _, n1, a1, n2, a2 = mc_rows[k][:5]
             win = mc_rows[k][5] if len(mc_rows[k]) > 5 else 0
@@ -72,6 +84,10 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
                 s[name] = s[name] * decay + avg
                 w[name] = w[name] * decay + 1
                 n[name] += 1
+                ts[name] = ts[name] * tdec + avg
+                tw[name] = tw[name] * tdec + 1
+                lgs[name] = lgs[name] * ldec + avg
+                lgw[name] = lgw[name] * ldec + 1
                 if win:
                     fs[name] = fs[name] * fdecay + res
                     fw[name] = fw[name] * fdecay + 1
@@ -304,3 +320,79 @@ def fin_sweep(rows, mc) -> str:
 def run_sweep(db) -> str:
     rows, mc = prepare_base(db)
     return fin_sweep(rows, mc) if rows else "No darts matches yet - run dartsbfdl first."
+
+
+# ---------------------------------------------------------------- last price + finishing + form trend
+
+def _p3(m, a, g, h):
+    """Last pre-play price, adjusted for the finishing gap (g) and the form-trend gap (h, per point of average)."""
+    pm = market_prob(m["pre"])
+    if pm is None:
+        return None
+    fin, tr = m.get("fin", (0.0, 0.0)), m.get("trend", (0.0, 0.0))
+    z = a * _logit(pm) + g * (fin[0] - fin[1]) + h * (tr[0] - tr[1])
+    return 1 / (1 + math.exp(-z))
+
+
+def _fit3(rows, split):
+    train = [m for m in rows if m["day"] < split and _ok(m) and market_prob(m["pre"]) is not None]
+    best = None
+    for a in [x / 10 for x in range(8, 13)]:
+        for g in [x / 2 for x in range(0, 9)]:
+            for h in [x / 100 for x in range(0, 13)]:
+                ll = _avg_ll([(_p3(m, a, g, h), m["won"][0]) for m in train])
+                if best is None or ll < best[0]:
+                    best = (ll, a, g, h)
+    return best[1:]
+
+
+def combo_report(rows, mc) -> str:
+    """Do finishing and form trend add together? Fitted on train only; tested at the LAST pre-play price."""
+    out = ["DARTS - LAST PRICE + FINISHING + FORM TREND (fitted on train, bets vs the LAST pre-play price)",
+           f"finishing look-back {FIN_HALF_LIFE} (sweep favourite: 20) · trend = recent ({TREND_SHORT}) minus "
+           f"long-run ({TREND_LONG}) average", ""]
+    r2 = attach_ratings(rows, mc, fin_hl=20, fin_prior_n=10)
+    for split in ("2023-01-01", "2024-01-01"):
+        test = [m for m in r2 if m["day"] >= split and _ok(m) and market_prob(m["pre"])]
+        base_ll = _avg_ll([(market_prob(m["pre"]), m["won"][0]) for m in test])
+        a2, g2, _ = fit_pre_fin(r2, split)
+        a3, g3, h3 = _fit3(r2, split)
+        a4, _, h4 = _fit3([dict(m, fin=(0.0, 0.0)) for m in r2], split)
+        models = {"finishing only": lambda m: _p(m, a2, 0, 0, g2, price="pre"),
+                  "trend only": lambda m: _p3(m, a4, 0, h4),
+                  "finishing + trend": lambda m: _p3(m, a3, g3, h3)}
+        out.append(f"split {split[:4]} (test n {len(test)}): fitted finishing-only g={g2:.1f} · trend-only "
+                   f"h={h4:.2f} · both g={g3:.1f} h={h3:.2f}  (0 = adds nothing)")
+        for label, fn in models.items():
+            gain = base_ll - _avg_ll([(fn(m), m["won"][0]) for m in test])
+            out.append(f"  {label:18} log-loss gain vs last price {gain:+.4f}")
+            for edge in (1.03, 1.05, 1.08):
+                bets = []
+                for m in test:
+                    p0 = fn(m)
+                    for i, pi in ((0, p0), (1, 1 - p0)):
+                        price = m["pre"][i]
+                        if price and 1.01 <= price <= CAP and price >= edge / pi:
+                            bets.append((m["day"], price, m["won"][i]))
+                st = _stat(bets)
+                if not st:
+                    continue
+                years = sorted({b[0][:4] for b in bets})
+                per = " ".join(f"{y[2:]}:{_stat([b for b in bets if b[0].startswith(y)])[2]:.2f}" for y in years)
+                out.append(f"    edge {edge:.2f}: n{st[0]:<5} ROI {st[1]:+6.1%} A/E {st[2]:.2f} z {st[3]:+.1f} | {per}")
+        out.append("")
+    # the plain rule, every year
+    out.append("PLAIN RULE: back the player whose trend is 4+ points better than his opponent's, at the last price")
+    bets = [(m["day"], m["pre"][i], m["won"][i]) for m in r2 for i in (0, 1)
+            if m["pre"][i] and 1.01 <= m["pre"][i] <= CAP and m["trend"][0] and m["trend"][1]
+            and m["trend"][i] - m["trend"][1 - i] >= 4]
+    for y in sorted({b[0][:4] for b in bets}) + ["ALL"]:
+        st = _stat(bets if y == "ALL" else [b for b in bets if b[0].startswith(y)])
+        if st:
+            out.append(f"  {y:4} n{st[0]:<5} ROI {st[1]:+6.1%} A/E {st[2]:.2f} z {st[3]:+.1f}")
+    return "\n".join(out)
+
+
+def run_combo(db) -> str:
+    rows, mc = prepare_base(db)
+    return combo_report(rows, mc) if rows else "No darts matches yet - run dartsbfdl first."
