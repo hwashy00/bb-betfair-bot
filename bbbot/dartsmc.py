@@ -12,7 +12,11 @@ Layout this parser relies on (seen 2026-12-12):
   <svg ...>...</svg> 13:00 </span>                         start time
   <a href=".../players/nathan-aspinall"><img><span ...>Nathan Aspinall</span></a> <div class="text-base">99.26</div>
   <div class="grid flex-shrink-0 ... w-7 h-7 ... bg-green-500 rounded-md"> 6 </div>          score box
-If the site changes, `dartsmcdl --day=2019-09-14` shows what is parsed (expect Aspinall 99.26 6-3 Pipe 96.79)."""
+If the site changes, `dartsmcdl --day=2019-09-14` shows what is parsed (expect Aspinall 99.26 6-3 Pipe 96.79).
+
+Pass 2 (`dartsmcdl --events`): day pages show only part of some tournaments (a Players Championship: just the
+final), so each tournament's 'See All Results' page is fetched too - same match layout, with date headers
+<div class="md:pr-3 text-base font-semibold bg-[#181818]"> Mon 12 Feb </div> (no year: taken from the start)."""
 from __future__ import annotations
 
 import html as _html
@@ -31,6 +35,7 @@ REFETCH_DAYS = 3
 _TOKEN = re.compile(
     r'<h3[^>]*>\s*(?P<tour>[^<]+?)\s*</h3>'
     r'|text-lg font-semibold bg-\[#181818\]">\s*(?P<round>[^<]+?)\s*<'
+    r'|text-base font-semibold bg-\[#181818\]">\s*(?P<date>[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2})\s*<'
     r'|</svg>\s*(?P<time>\d\d:\d\d)\s*</span>'
     r'|href="https://mastercaller\.com/players/(?P<slug>[^"/]+)"[^>]*>\s*<span[^>]*>(?P<name>[^<]+)</span>\s*</a>'
     r'(?:\s*<div class="text-base">\s*(?P<avg>[\d.]+)?\s*</div>)?'
@@ -52,11 +57,24 @@ def ensure(db) -> None:
     db.commit()
 
 
-def parse(page: str, day: str) -> list[dict]:
-    """Every match on one matchcenter day page (players without a score yet are kept with score None)."""
+def _date_of(label: str, first_day: str) -> str:
+    """'Mon 12 Feb' on a results page -> ISO date, year from when the tournament started (Dec -> Jan rolls on)."""
+    from datetime import datetime
+    start = date.fromisoformat(first_day)
+    d = datetime.strptime(f"{label.split(' ', 1)[1]} {start.year}", "%d %b %Y").date()
+    if d < start - timedelta(days=60):
+        d = d.replace(year=start.year + 1)
+    return d.isoformat()
+
+
+def parse(page: str, day: str, tournament: str | None = None) -> list[dict]:
+    """Every match on one matchcenter day page (players without a score yet are kept with score None).
+    tournament= : a tournament results page - every match belongs to it, and 'Mon 12 Feb' headers give the day
+    (day= is then the tournament's first day, used for the year)."""
+    first_day = day
     page = re.sub(r"<svg\b(?:(?!</svg>).)*", "<svg>", page, flags=re.S)  # keep '</svg>' for the time token
     page = re.sub(r"<img\b[^>]*>", "", page)
-    out, tour, rnd, tm = [], None, None, None
+    out, tour, rnd, tm = [], tournament, None, None
     players, scores = [], []
 
     def flush():
@@ -80,8 +98,17 @@ def parse(page: str, day: str) -> list[dict]:
 
     for m in _TOKEN.finditer(page):
         if m.group("tour"):
+            if tournament:
+                continue
             flush()
             tour, rnd = _html.unescape(m.group("tour")).strip(), None
+        elif m.group("date"):
+            if tournament:
+                flush()
+                try:
+                    day = _date_of(m.group("date"), first_day)
+                except ValueError:
+                    pass
         elif m.group("round"):
             flush()
             rnd = _html.unescape(m.group("round")).strip()
@@ -143,6 +170,41 @@ def save(db, rows) -> None:
             "p2", "p2_name", "p2_avg", "p2_score", "winner")
     db.executemany(f"INSERT OR REPLACE INTO mc_match VALUES ({','.join('?' * len(cols))})",
                    [tuple(r[c] or ("" if c in ("tournament", "round") else None) for c in cols) for r in rows])
+
+
+def download_events(db, get=None, pause: float | None = None, log_every: int = 100) -> tuple[int, int, list]:
+    """Pass 2: every tournament's full results page (all rounds, e.g. a Players Championship's last 128).
+    Resumable: pages fetched are skipped, except tournaments that finished in the last few days."""
+    ensure(db)
+    pause = PAUSE if pause is None else pause
+    fresh = (date.today() - timedelta(days=REFETCH_DAYS)).isoformat()
+    todo = db.execute("SELECT url, tournament, first_day FROM mc_events WHERE fetched IS NULL OR last_day >= ? "
+                      "ORDER BY first_day", (fresh,)).fetchall()
+    pages = n = streak = 0
+    errors = []
+    t0 = time.time()
+    for url, tour, first in todo:
+        try:
+            r = (get or _get)(url)
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}")
+            rows = parse(r.text, first, tournament=tour)
+            save(db, rows)
+            db.execute("UPDATE mc_events SET fetched = datetime('now'), matches = ? WHERE url = ?", (len(rows), url))
+            db.commit()
+            n += len(rows)
+            streak = 0
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{url[40:]}: {str(e)[:100]}")
+            streak += 1
+        pages += 1
+        if streak >= 20:
+            errors.append("stopped: 20 errors in a row")
+            break
+        if pages % log_every == 0:
+            log.info("dartsmc events: %d/%d pages, %d matches, %.0f min", pages, len(todo), n, (time.time() - t0) / 60)
+        time.sleep(pause)
+    return pages, n, errors
 
 
 def download(db, start: date, end: date, get=None, pause: float | None = None) -> tuple[int, int, list]:

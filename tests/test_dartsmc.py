@@ -108,3 +108,52 @@ def test_download_saves_links():
     mc.download(db, date(2019, 9, 14), date(2019, 9, 14), get=lambda u: R(), pause=0)
     assert db.execute("SELECT COUNT(*) FROM mc_events").fetchone()[0] == 2
     assert "tournaments with a results page: 2 (fetched 0)" in mc.summary(db)
+
+
+def _datehdr(label):
+    return f'<div class="md:pr-3 text-base font-semibold bg-[#181818]"> {label} </div>'
+
+
+def _p2(slug, name, avg):
+    # second player on results pages: span before the flag image
+    return (f'<div class="flex-1 order-2"><a href="https://mastercaller.com/players/{slug}" class="flex">'
+            f'<span class="order-2 font-medium tracking-tight md:order-none truncate">{name}</span>'
+            f'<img class="border w-5" alt=""> </a> <div class="text-base">{avg}</div></div>')
+
+
+EVENT = ('<h3 class="x"> Results </h3>'
+         '<div class="md:pr-3 text-lg font-semibold bg-[#181818]"> Final </div>' + _datehdr("Mon 12 Feb")
+         + _player("luke-littler", "Luke Littler", "109.64") + _box(8, "bg-green-500") + _box(7, "bg-red-500")
+         + _p2("ryan-searle", "Ryan Searle", "111.71")
+         + '<div class="md:pr-3 text-lg font-semibold bg-[#181818]"> Last 128 </div>' + _datehdr("Mon 12 Feb")
+         + _player("michele-turetta", "Michele Turetta", "93.73") + SVG + _box(6, "bg-green-500")
+         + _box(5, "bg-red-500") + SVG + _p2("paul-krohne", "Paul Krohne", "94.94"))
+
+
+def test_parse_results_page():
+    rows = mc.parse(EVENT, "2024-02-12", tournament="Players Championships 2024 PC 01 Wigan")
+    assert len(rows) == 2
+    assert all(r["tournament"] == "Players Championships 2024 PC 01 Wigan" and r["day"] == "2024-02-12" for r in rows)
+    k = rows[1]
+    assert (k["round"], k["p1_name"], k["p1_avg"], k["p1_score"], k["p2_name"], k["p2_avg"], k["p2_score"],
+            k["winner"]) == ("Last 128", "Michele Turetta", 93.73, 6, "Paul Krohne", 94.94, 5, 1)
+
+
+def test_date_of_rolls_into_new_year():
+    assert mc._date_of("Mon 12 Feb", "2024-02-10") == "2024-02-12"
+    assert mc._date_of("Fri 3 Jan", "2025-12-11") == "2026-01-03"  # World Championship over New Year
+
+
+def test_download_events():
+    db = sqlite3.connect(":memory:")
+    mc.ensure(db)
+    mc.save_links(db, [("Players Championships 2024 PC 01 Wigan", "https://mastercaller.com/tournaments/pc/results")],
+                  "2024-02-12")
+
+    class R:
+        status_code, text = 200, EVENT
+
+    pages, n, errors = mc.download_events(db, get=lambda u: R(), pause=0)
+    assert (pages, n, errors) == (1, 2, [])
+    assert mc.download_events(db, get=lambda u: R(), pause=0)[0] == 0  # already fetched
+    assert "tournaments with a results page: 1 (fetched 1)" in mc.summary(db)

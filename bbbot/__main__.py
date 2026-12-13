@@ -1893,6 +1893,16 @@ def cmd_dartsmcdl(cfg: Config) -> None:
                   f"  winner {r['winner']}")
         return
     db = darts.connect(darts.db_file(cfg))
+    if "--events" in sys.argv:  # pass 2: every tournament's full results page
+        t = time.time()
+        pages, n, errors = dartsmc.download_events(db)
+        print(f"fetched {pages} results pages, {n} matches, in {(time.time() - t) / 60:.0f} min")
+        if errors:
+            print(f"ERRORS ({len(errors)}):")
+            for e in errors[:10]:
+                print("  " + e)
+        print(dartsmc.summary(db))
+        return
     if "--summary" not in sys.argv:
         start = _d.fromisoformat(arg("--from", "2019-01-01"))
         end = _d.fromisoformat(arg("--to", _d.today().isoformat()))
@@ -1945,6 +1955,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--mc", action="store_true", help="dartsprobe: Mastercaller robots + page layout")
     ap.add_argument("--stats", action="store_true", help="dartsluck: unlucky losers by 3-dart average")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
+    ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
