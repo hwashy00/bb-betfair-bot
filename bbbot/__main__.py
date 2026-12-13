@@ -1847,7 +1847,11 @@ def cmd_dartsmkt(cfg: Config) -> None:
     Read-only on darts.sqlite; safe to run while dartsbfdl is downloading."""
     from . import darts, dartsmkt
 
-    print(dartsmkt.run(darts.connect(darts.db_file(cfg))))
+    db = darts.connect(darts.db_file(cfg))
+    if "--years" in sys.argv:  # is the opening price getting sharper, year by year?
+        print(dartsmkt.sharpness(db))
+        return
+    print(dartsmkt.run(db))
 
 
 def cmd_dartself(cfg: Config) -> None:

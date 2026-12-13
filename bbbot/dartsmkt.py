@@ -89,3 +89,33 @@ def run(db) -> str:
             fav = [r for r in ys if r["pre"] and r["pre"] < 2.0]
             out.append(_line(f"{y} pre favs <2.0", stats([(r["pre"], r["won"]) for r in fav])))
     return "\n".join(out)
+
+
+def sharpness(db) -> str:
+    """Is the opening-price weakness shrinking? Per year:
+      LL open / LL pre - log loss of the opening and last pre-play prices (lower = more accurate)
+      gap             - how much more accurate the last price is (bigger = more for an early model to find)
+      moved           - share of runners whose price moved 10%+ from opening to the off
+      short@open      - A/E at the OPENING price of runners that then shortened 10%+ (>1 = opening too big)
+      drift@open      - same for runners that drifted 10%+ (<1 = opening too small)
+    A shrinking gap and short@open/drift@open closing in on 1.00 = the market is sharpening at the open."""
+    from .dartself import _avg_ll, market_prob, matches
+
+    ms = [m for m in matches(db) if market_prob(m["open"]) and market_prob(m["pre"])]
+    if not ms:
+        return "No darts matches yet - run dartsbfdl first."
+    data = rows(db)
+    out = ["DARTS - IS THE OPENING PRICE GETTING SHARPER? (by year)",
+           "  year  matches  LL open  LL pre   gap     moved  short@open  drift@open"]
+    for y in sorted({m["day"][:4] for m in ms}):
+        ym = [m for m in ms if m["day"].startswith(y)]
+        lo = _avg_ll([(market_prob(m["open"]), m["won"][0]) for m in ym])
+        lp = _avg_ll([(market_prob(m["pre"]), m["won"][0]) for m in ym])
+        yr = [r for r in data if r["day"].startswith(y) and r["open"] and r["pre"]]
+        sh = [r for r in yr if r["pre"] / r["open"] - 1 <= -0.10]
+        dr = [r for r in yr if r["pre"] / r["open"] - 1 >= 0.10]
+        moved = (len(sh) + len(dr)) / len(yr) if yr else 0
+        s_ae = stats([(r["open"], r["won"]) for r in sh])["ae"]
+        d_ae = stats([(r["open"], r["won"]) for r in dr])["ae"]
+        out.append(f"  {y}  {len(ym):7}  {lo:.4f}   {lp:.4f}   {lo - lp:+.4f}  {moved:5.0%}  {s_ae:10.2f}  {d_ae:10.2f}")
+    return "\n".join(out)

@@ -59,3 +59,13 @@ def test_draw_markets_and_bad_dates_excluded():
     db.execute("INSERT INTO dbf_run VALUES ('1.5', 3, 'Draw', 0, 0, 9.0, '', 9.0, 9.0, '', 1)")
     db.execute("UPDATE dbf SET day='2099-01-01' WHERE market_id='1.6'")
     assert len(dartsmkt.rows(db)) == 2 * 36
+
+
+def test_sharpness_table():
+    out = dartsmkt.sharpness(_db())
+    assert "IS THE OPENING PRICE GETTING SHARPER" in out
+    lines = [ln for ln in out.splitlines() if ln.strip().startswith(("2025", "2026"))]
+    assert len(lines) == 2
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    assert "No darts matches yet" in dartsmkt.sharpness(db)
