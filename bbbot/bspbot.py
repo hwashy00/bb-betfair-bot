@@ -90,10 +90,11 @@ def holdup_candidates(db, markets: list[dict]) -> list[dict]:
 def picks_for(db, day: str) -> list[dict]:
     from .values import _ensure
     _ensure(db)
-    rows = db.execute("SELECT race_id, horse_id, horse, race, ours, price, cls FROM valuepicks"
+    rows = db.execute("SELECT race_id, horse_id, horse, race, ours, price, cls, flag FROM valuepicks"
                       " WHERE day=? AND COALESCE(watch, 0)=0", (day,)).fetchall()
     return [{"race_id": r, "horse_id": h, "horse": n, "race": rc,
-             "edge": (px * o - 1) if (px and o) else None, "cls": c} for r, h, n, rc, o, px, c in rows]
+             "edge": (px * o - 1) if (px and o) else None, "cls": c, "flag": fl or ""}
+            for r, h, n, rc, o, px, c, fl in rows]
 
 
 def match(picks: list[dict], markets: list[dict]) -> list[dict]:
@@ -121,13 +122,16 @@ TOP_CLASS = ("C1", "C2")  # Class 1-2 handicaps: -6% at BSP, lost in 2025 AND 20
 MAX_EDGE = 0.30  # edge 30%+: -11% at BSP (both years, random sample -43%) - fine at night-before prices, not at BSP
 
 
-def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: str | None = None) -> str:
+def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: str | None = None,
+           flag: str = "") -> str:
     if not p1:
         return "missed"
     if cls in TOP_CLASS:
         return "c12"
     if edge is not None and edge >= MAX_EDGE:
         return "edge30"
+    if "flopped on comeback" in (flag or ""):  # Harry: goes well fresh but flopped on its return - our picks -37%
+        return "flop"
     # the late-money skip was dropped 13 Dec 2026: on the random sample the skipped horses still made ~+30% at BSP
     if p1 > MAX_PRICE:
         return "long"
@@ -151,6 +155,7 @@ def message(p: dict) -> str:
     p1 = f"{p['p1']:.2f}" if p.get("p1") else "-"
     head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "long": "⏭️ SKIP (over 30/1)",
             "c12": "⏭️ SKIP (Class 1-2)", "edge30": "⏭️ SKIP (edge 30%+)",
+            "flop": "⏭️ SKIP (flopped on comeback, has won fresh)",
             "missed": "⚠️ missed (no price)"}
     mv = ""
     if p.get("p10") and p.get("p1"):
@@ -259,9 +264,9 @@ class Bot:
             p["p1"] = px[0] if px else None
             hold = p.get("kind") == "holdup"
             p["decision"] = (decide_holdup(p["p10"], p["p1"]) if hold
-                             else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls")))
+                             else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls"), p.get("flag", "")))
             self.save(p)
-            if (not hold and p["decision"] not in ("c12", "edge30")) or p["decision"] == "bet":
+            if (not hold and p["decision"] not in ("c12", "edge30", "flop")) or p["decision"] == "bet":
                 self.note.send(message(p))
         want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
                     and now < p["start"] + GIVE_UP_BSP]
@@ -282,8 +287,9 @@ class Bot:
             return
         nv = sum(p["kind"] == "value" for p in picks)
         nh = len(picks) - nv
-        nf = sum(p["kind"] == "value" and (p.get("cls") in TOP_CLASS or (p.get("edge") or 0) >= MAX_EDGE) for p in picks)
-        self.note.send(f"🤖 Paper bots on (no money): {nv} value picks ({nf} left out: Class 1-2 or edge 30%+) – back "
+        nf = sum(p["kind"] == "value" and (p.get("cls") in TOP_CLASS or (p.get("edge") or 0) >= MAX_EDGE
+                                            or "flopped on comeback" in p.get("flag", "")) for p in picks)
+        self.note.send(f"🤖 Paper bots on (no money): {nv} value picks ({nf} left out: Class 1-2, edge 30%+ or comeback flop) – back "
                        f"at BSP at 1 min unless over 30/1 · 🐢 {nh} held-up jumpers watched – paper bet at BSP if "
                        f"backed 10%+ from 10 min to 1 min, 30/1 or shorter.")
         while True:
@@ -298,13 +304,13 @@ class Bot:
                 log.exception("bspbot step")
             time.sleep(poll)
         bets = [p for p in picks if p["decision"] == "bet" and p["kind"] == "value"]
-        skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30")]
+        skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30", "flop")]
         hb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "holdup"]
         self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
                        f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
 
 
-NEW_RULES = "2026-12-14"  # no late-money skip, 30/1 cap, no Class 1-2 / edge 30%+, 🐢 cap + leaves value picks alone
+NEW_RULES = "2026-12-14"  # no late-money skip, 30/1 cap, no Class 1-2 / edge 30%+ / comeback flop, 🐢 cap + leaves value picks alone
 
 
 def _settle(hist, table: str, decisions: tuple, since: str = "") -> dict:
@@ -352,7 +358,8 @@ def report(hist) -> str:
 def _report(hist, since: str, title: str) -> str:
     parts = []
     for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"), ("long", "skipped over 30/1"),
-                                         ("c12", "skipped Class 1-2"), ("edge30", "skipped edge 30%+"))),
+                                         ("c12", "skipped Class 1-2"), ("edge30", "skipped edge 30%+"),
+                                         ("flop", "skipped comeback flop (won fresh)"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
                                          ("long", "held-up backed late, over 30/1")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels), since)

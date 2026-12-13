@@ -31,6 +31,8 @@ def test_match_decide_and_step(tmp_path):
     assert bspbot.decide(10.0, None) == "missed"
     assert bspbot.decide(10.0, 9.0, 0.35, "C4") == "edge30" and bspbot.decide(10.0, 9.0, 0.15, "C2") == "c12"
     assert bspbot.decide(10.0, 9.0, 0.15, "IRE") == "bet" and bspbot.decide(10.0, 9.0, 0.29, "C3") == "bet"
+    assert bspbot.decide(10.0, 9.0, 0.15, "C4", "⚠️ flopped on comeback, has won fresh") == "flop"
+    assert bspbot.decide(10.0, 9.0, 0.15, "C4", "✅ needs a run - 2nd run back") == "bet"
     assert bspbot.decide(40.0, 41.0) == "long" and bspbot.decide(30.0, 31.0) == "bet" and bspbot.decide(50.0, 40.0) == "long"
 
     prices = {"1.1": [10.0, 8.0], "1.2": [20.0, 21.0]}

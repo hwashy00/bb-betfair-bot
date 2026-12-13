@@ -263,3 +263,14 @@ def test_slip_shows_edge_class_and_markers():
            "edge": 0.35, "cls": "C4", "marks": ["edge 30%+", "lowest mark"]}]
     out = slip(vp)
     assert "Mac 15.00 (min 12.22) EW · +35% · C4 ⭐ edge 30%+, lowest mark" in out
+
+
+def test_harry_flags_on_slip():
+    from bbbot import values
+    r = {"toks": ["COMEBACK FLOP LTO × fresh record = has WON fresh", "WIN MARK × win race hot = below/on win mark, hot win"]}
+    fl = values.flags(r)
+    assert fl[0].startswith("⚠️") and any("hot win" in x for x in fl)
+    p = {"race": "Kelso 13:00", "horse": "Fresh Flop", "price": 9.0, "bookie": "Hill", "ours": 0.13, "how": "WIN",
+         "flags": fl}
+    out = values.slip([p])
+    assert "Fresh Flop" in out and "⚠️ flopped on comeback" in out

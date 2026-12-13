@@ -57,7 +57,7 @@ def price_race(hist, model: dict, rc: dict, day: str) -> list[dict]:
                    if v is not None and f"{k} = {v}" in model["idx"]]
         s = sum(c for c, _ in contrib)
         rows.append({"horse_id": t["horse_id"], "horse": rn.get("horse"), "s": s, "price": best, "bookie": bookie,
-                     "contrib": contrib})
+                     "contrib": contrib, "toks": [f"{k} = {v}" for k, v in f.items() if v is not None]})
     if not rows:
         return []
     # why: factors that set this horse apart from the others in the race (shared ones explain nothing)
@@ -97,6 +97,7 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
                 hcap = "handicap" in name or "h'cap" in name
                 picks.append({**r, "race_id": rc.get("race_id"), "race": f"{rc.get('course')} {t24(rc.get('off_time'))}",
                               "cls": _cls_short(rc), "marks": markers(r, r["ours"] * r["price"] - 1),
+                              "flags": flags(r),
                               "edge": r["ours"] * r["price"] - 1, "how": bet_type(len(rc.get("runners") or []), hcap),
                               # non-handicaps: model lost money there in the 2026 exam (Class 4 -30%) -> watch only
                               "watch": not hcap})
@@ -117,6 +118,19 @@ def _cls_short(rc: dict) -> str:
 MARKERS = (("lowest mark", lambda tok: tok.startswith("plateau") and "falling" in tok),
            ("dropped 5lb+", lambda tok: "mark dropped since poor runs = dropped" in tok),
            ("won this race last year", lambda tok: tok == "won this race last year = yes"))
+
+
+# Harry's rules (2025-26 exam): a comeback flop from a horse that goes well fresh is a warning (our picks -37% at
+# BSP); a comeback flop from a needs-a-run type is fine (+19%); on its winning mark after a HOT win +13% vs -9% cold.
+FLAG_FLOP = "⚠️ flopped on comeback, has won fresh"
+FLAGS = ((FLAG_FLOP, "COMEBACK FLOP LTO × fresh record = has WON fresh"),
+         ("✅ needs a run - 2nd run back", "COMEBACK FLOP LTO × fresh record = poor fresh, improved next time (needs a run)"),
+         ("🔥 on win mark, hot win", "WIN MARK × win race hot = below/on win mark, hot win"))
+
+
+def flags(r: dict) -> list[str]:
+    toks = set(r.get("toks") or [])
+    return [lab for lab, tok in FLAGS if tok in toks]
 
 
 def markers(r: dict, edge: float) -> list[str]:
@@ -156,6 +170,8 @@ def _ensure(db, table: str = "valuepicks") -> None:
         db.execute(f"ALTER TABLE {table} ADD COLUMN watch INTEGER DEFAULT 0")
     if "cls" not in cols:  # C1..C7 / IRE - the BSP bot leaves Class 1-2 alone
         db.execute(f"ALTER TABLE {table} ADD COLUMN cls TEXT")
+    if "flag" not in cols:  # Harry's flags, '|'-joined - the BSP bot skips comeback flops that have won fresh
+        db.execute(f"ALTER TABLE {table} ADD COLUMN flag TEXT")
     db.commit()
 
 
@@ -164,9 +180,9 @@ def log(hist, picks: list[dict], day: str, table: str = "valuepicks") -> None:
     _ensure(hist.db, table)
     for p in picks:
         hist.db.execute(f"INSERT OR IGNORE INTO {table} (day, race_id, horse_id, horse, race, ours, price, bookie, watch,"
-                        " cls) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        " cls, flag) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (day, p["race_id"], p["horse_id"], p["horse"], p["race"], p["ours"], p["price"], p["bookie"],
-                         int(bool(p.get("watch"))), p.get("cls")))
+                         int(bool(p.get("watch"))), p.get("cls"), "|".join(p.get("flags") or []) or None))
     hist.db.commit()
 
 
@@ -372,7 +388,8 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
         how = "WIN" if p.get("how", "").startswith("WIN") else "EW"
         rows[(p["race"], p["horse"])] = {"bookie": p["bookie"] or "?", "price": p["price"], "key": p["horse"],
                                         "min": 1.10 / p["ours"], "how": how, "tag": "💷",
-                                        "edge": p.get("edge"), "cls": p.get("cls"), "marks": p.get("marks") or []}
+                                        "edge": p.get("edge"), "cls": p.get("cls"), "marks": p.get("marks") or [],
+                                        "flags": p.get("flags") or []}
     bsp = []
     for p in core_picks or []:
         if p.get("band") == "Ireland":
@@ -391,7 +408,9 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
         return f"{title}: nothing tonight"
     out = [f"{title} · all tonight's bets by bookie ({len(rows)}) · 💷 value list · 🎯 core pick · "
            "min = still 10%+ over our price (skip below it) · +% = edge · C4/IRE = class · ⭐ = most likely to be "
-           "backed by the off (edge 30%+, lowest mark, dropped 5lb+, won this race last year) - be on early"]
+           "backed by the off (edge 30%+, lowest mark, dropped 5lb+, won this race last year) - be on early · "
+           "⚠️ flopped on its comeback but has won fresh = think twice (our picks -37% at BSP) · ✅ needs-a-run type "
+           "second time back · 🔥 on its winning mark after a hot win"]
     by_bk: dict = {}
     for (race, horse), r in rows.items():
         by_bk.setdefault(r["bookie"], []).append((race, horse, r))
@@ -401,6 +420,7 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
             mn = f" (min {r['min']:.2f})" if r["min"] else ""
             extra = (f" · +{r['edge']:.0%}" if r.get("edge") is not None else "") + (f" · {r['cls']}" if r.get("cls") else "")
             star = (" ⭐ " + ", ".join(r["marks"])) if r.get("marks") else ""
+            star += "".join(f" · {fl}" for fl in r.get("flags") or [])
             out.append(f"  {r['tag']} {race} {horse} {r['price']:.2f}{mn} {r['how']}{extra}{star}")
     if bsp:
         out.append(f"Betfair BSP – Irish core picks ({len(bsp)})")
