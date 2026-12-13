@@ -691,6 +691,7 @@ def _full_rule_by_period(db, d, ii, y, fs, pb, samp=None) -> list[str]:
         for lab, m in (("FULL BOT, random sample only", full & samp), ("FULL BOT, core-angle horses", full & ~samp),
                        ("no skips, random sample only", base & samp), ("30/1 cap only, random sample", base & (p1 <= 31) & samp)):
             out.append(f"    {lab:32} " + stat(m) + f" · exam only {stat(m & (days >= BLEND_END[:7]))}")
+    out += _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, base & (p1 <= 31), samp)
     gap = pb * fs
     core = (p1 > 1) & (fs >= 5) & (fs <= 20) & hc
     late_ok, cap = p1 * 1.10 > p10, p1 <= 31
@@ -705,6 +706,57 @@ def _full_rule_by_period(db, d, ii, y, fs, pb, samp=None) -> list[str]:
     out.append("    30/1 cap only (no late-money skip), edge 10%+ " + stat(m))
     m = core & (gap >= 1.05) & cap
     out.append("    30/1 cap only (no late-money skip), edge 5%+  " + stat(m))
+    return out
+
+
+def _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, bot, samp=None) -> list[str]:
+    """Every bet the NEW bot makes (value pick, 30/1 cap, no late skip) split every useful way, 2025 vs 2026.
+    A filter is only worth having if the group loses in BOTH years - one bad year is noise."""
+    n = len(ii)
+    cb = np.array(d.cband, dtype=object)[ii] if d.cband else np.array(["?"] * n, dtype=object)
+    field = np.array(d.field)[ii] if len(d.field) else np.zeros(n)
+    sty = np.array(["?"] * n, dtype=object)
+    try:
+        st = {(r, h): s_ for r, h, s_ in db.execute("SELECT race_id, horse_id, style FROM pstyle")}
+        for j, i in enumerate(ii):
+            sty[j] = st.get((d.rid[i], d.horse[i])) or "?"
+    except Exception:  # noqa: BLE001
+        pass
+    gap = pb * fs
+    y25, y26 = (days >= "2025-03") & (days < "2026-01"), days >= "2026-01"
+    late = (p10 > 1) & (p1 * 1.10 <= p10)
+    drift = (p10 > 1) & (p1 >= p10 * 1.10)
+
+    def cell(m):
+        k = int(m.sum())
+        if k < 15:
+            return f"n{k:<4} {'':>7}", None
+        r = np.where(y[m] > 0, (bs[m] - 1) * 0.98, -1.0)
+        return f"n{k:<4} {r.mean():+6.0%}", r.mean()
+    groups = [("CLASS " + c, cb == c) for c in sorted(set(cb[bot]), key=str)]
+    groups += [("OPENED 4/1-7/1", fs < 8), ("OPENED 7/1-11/1", (fs >= 8) & (fs < 12)), ("OPENED 11/1-19/1", fs >= 12),
+               ("1-MIN under 6/1", p1 < 7), ("1-MIN 6/1-12/1", (p1 >= 7) & (p1 < 13)), ("1-MIN 12/1-20/1", (p1 >= 13) & (p1 < 21)),
+               ("1-MIN 20/1-30/1", p1 >= 21),
+               ("EDGE 10-15%", gap < 1.15), ("EDGE 15-20%", (gap >= 1.15) & (gap < 1.20)), ("EDGE 20-30%", (gap >= 1.20) & (gap < 1.30)),
+               ("EDGE 30%+", gap >= 1.30),
+               ("FIELD under 8", field < 8), ("FIELD 8-11", (field >= 8) & (field < 12)), ("FIELD 12-15", (field >= 12) & (field < 16)),
+               ("FIELD 16+", field >= 16),
+               ("LAST 10 MIN backed 10%+", late), ("LAST 10 MIN drifted 10%+", drift), ("LAST 10 MIN steady", ~late & ~drift)]
+    groups += [(f"STYLE {k}", sty == k) for k in ("F", "P", "M", "H")]
+    out = ["", "BOT FILTER HUNT - every bet the NEW bot makes (no late skip, 30/1 cap), ROI at BSP. "
+           "Cut a group only if it loses in BOTH 2025 and 2026 (✂️). One bad year = noise:",
+           f"    {'group':28} {'all':>12}   {'2025':>12}   {'2026':>12}" + ("   random sample" if samp is not None else "")]
+    for lab, g in groups:
+        m = bot & g
+        if m.sum() < 15:
+            continue
+        a, _ = cell(m)
+        c5, r5 = cell(m & y25)
+        c6, r6 = cell(m & y26)
+        flag = " ✂️" if (r5 is not None and r6 is not None and r5 < 0 and r6 < 0) else (
+            " ⭐" if (r5 is not None and r6 is not None and r5 > 0.15 and r6 > 0.15) else "")
+        extra = f"   {cell(m & samp)[0]}" if samp is not None else ""
+        out.append(f"    {lab:28} {a}   {c5}   {c6}{extra}{flag}")
     return out
 
 
