@@ -1967,7 +1967,11 @@ def cmd_dartsavg(cfg: Config) -> None:
     from . import darts, dartsavg
 
     t = time.time()
-    print(dartsavg.run(darts.connect(darts.db_file(cfg))) + f"\n({time.time() - t:.0f}s)")
+    db = darts.connect(darts.db_file(cfg))
+    if "--sweep" in sys.argv:  # robustness of 'last price + finishing'
+        print(dartsavg.run_sweep(db) + f"\n({time.time() - t:.0f}s)")
+        return
+    print(dartsavg.run(db) + f"\n({time.time() - t:.0f}s)")
 
 
 def main(argv: list[str] | None = None) -> None:

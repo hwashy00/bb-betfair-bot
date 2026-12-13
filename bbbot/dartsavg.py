@@ -36,17 +36,21 @@ def _mc_rows(db):
                          WHERE p1_avg IS NOT NULL AND p2_avg IS NOT NULL AND winner > 0 ORDER BY day""").fetchall()
 
 
-def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PRIOR_N):
+def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PRIOR_N,
+                   fin_hl=None, fin_prior_n=None, slope=None):
     """For every Betfair match add 'ar' (both players' average ratings) and 'an' (their counts of rated matches),
     using only Mastercaller matches on EARLIER days. Events run in date order; on a day, Betfair matches are
     priced before that day's Mastercaller results are added."""
     decay = 0.5 ** (1 / half_life)
     s, w, n = defaultdict(float), defaultdict(float), defaultdict(int)
     fs, fw = defaultdict(float), defaultdict(float)  # finishing: won minus what the match averages said
-    fdecay = 0.5 ** (1 / FIN_HALF_LIFE)
+    fin_hl = FIN_HALF_LIFE if fin_hl is None else fin_hl
+    fin_prior_n = FIN_PRIOR_N if fin_prior_n is None else fin_prior_n
+    slope = IN_MATCH_SLOPE if slope is None else slope
+    fdecay = 0.5 ** (1 / fin_hl)
 
     def finishing(p):
-        return fs[p] / (fw[p] + FIN_PRIOR_N)
+        return fs[p] / (fw[p] + fin_prior_n)
 
     def rating(p):
         return (s[p] + prior * prior_n) / (w[p] + prior_n)
@@ -63,7 +67,7 @@ def attach_ratings(ms, mc_rows, half_life=HALF_LIFE, prior=PRIOR_AVG, prior_n=PR
         else:
             _, n1, a1, n2, a2 = mc_rows[k][:5]
             win = mc_rows[k][5] if len(mc_rows[k]) > 5 else 0
-            p1 = 1 / (1 + math.exp(-IN_MATCH_SLOPE * (a1 - a2)))  # chance the match averages gave player 1
+            p1 = 1 / (1 + math.exp(-slope * (a1 - a2)))  # chance the match averages gave player 1
             for name, avg, res in ((norm(n1), a1, (win == 1) - p1), (norm(n2), a2, (win == 2) - (1 - p1))):
                 s[name] = s[name] * decay + avg
                 w[name] = w[name] * decay + 1
@@ -131,6 +135,24 @@ def prepare(db):
     return attach_ratings(rows, mc), ef
 
 
+def prepare_base(db):
+    """Elo-tagged Betfair matches with names mapped onto Mastercaller spellings + the Mastercaller rows, so the
+    sweep can re-attach ratings under different settings without redoing the slow parts."""
+    from .dartself import name_map
+    ms = matches(db)
+    if not ms:
+        return None, None
+    ef = elo_fit(ms)
+    rows = elo_pass(ms, ef["k"])
+    for r in rows:
+        r["elo_diff"] = r["diff"]
+    mc = _mc_rows(db)
+    nm = name_map({p for r in rows for p in r["p"]}, {norm(x) for r in mc for x in (r[1], r[3])})
+    for r in rows:
+        r["p"] = [nm.get(p, p) for p in r["p"]]
+    return rows, mc
+
+
 def report(rows, split=SPLIT) -> str:
     out = [f"DARTS AVERAGES MODEL (Mastercaller 3-dart averages) · train < {split}"]
     if not rows:
@@ -196,3 +218,89 @@ def report(rows, split=SPLIT) -> str:
 def run(db) -> str:
     rows, _ = prepare(db)
     return report(rows) if rows else "No darts matches yet - run dartsbfdl first."
+
+
+# ---------------------------------------------------------------- robustness sweep: last price + finishing
+
+FIN_EDGES = (1.03, 1.05, 1.08, 1.12)
+
+
+def fit_pre_fin(rows, split):
+    """a (weight on the last pre-play price) and g (weight on the finishing gap), fitted on train only."""
+    train = [m for m in rows if m["day"] < split and _ok(m) and market_prob(m["pre"]) is not None]
+    grid_a = [x / 10 for x in range(6, 13)]
+    grid_g = [x / 2 for x in range(0, 11)]
+    a, g = min(((a, g) for a in grid_a for g in grid_g),
+               key=lambda t: _avg_ll([(_p(m, t[0], 0, 0, t[1], price="pre"), m["won"][0]) for m in train]))
+    return a, g, len(train)
+
+
+def _pre_bets(test, a, g, edge, cap=CAP, band=None):
+    out = []
+    for m in test:
+        p0 = _p(m, a, 0, 0, g, price="pre")
+        for i, pi in ((0, p0), (1, 1 - p0)):
+            price = m["pre"][i]
+            if not price or not (1.01 <= price <= cap) or price < edge / pi:
+                continue
+            if band and not (band[0] <= price < band[1]):
+                continue
+            out.append((m["day"], price, m["won"][i]))
+    return out
+
+
+def _stat(bets):
+    from .dartsmkt import COMM
+    n = len(bets)
+    if not n:
+        return None
+    wins = sum(b[2] for b in bets)
+    exp = sum(1 / b[1] for b in bets)
+    var = sum((1 / b[1]) * (1 - 1 / b[1]) for b in bets)
+    pnl = sum((b[1] - 1) * (1 - COMM) if b[2] else -1 for b in bets)
+    return n, pnl / n, wins / exp, (wins - exp) / math.sqrt(var) if var else 0.0
+
+
+def fin_sweep(rows, mc) -> str:
+    """Same 'last price + finishing' rule under many settings. A real edge holds across most of them and in every
+    test year. Each line: fitted g (0 = finishing adds nothing), log-loss gain over the last price on test
+    (+ = better than the market), then bets at several edges with per-year A/E."""
+    out = ["DARTS 'LAST PRICE + FINISHING' - ROBUSTNESS SWEEP",
+           "hl = finishing look-back (matches, half-life) · trust = matches before it counts fully · "
+           "slope = how much a match-average gap is worth", ""]
+    settings = [(hl, pn, 0.25) for hl in (20, 40, 80) for pn in (5, 10, 20)] + [(40, 10, 0.15), (40, 10, 0.40)]
+    default = None
+    for hl, pn, sl in settings:
+        r2 = attach_ratings(rows, mc, fin_hl=hl, fin_prior_n=pn, slope=sl)
+        for split in ("2023-01-01", "2024-01-01"):
+            a, g, ntr = fit_pre_fin(r2, split)
+            test = [m for m in r2 if m["day"] >= split and _ok(m) and market_prob(m["pre"])]
+            gain = (_avg_ll([(market_prob(m["pre"]), m["won"][0]) for m in test])
+                    - _avg_ll([(_p(m, a, 0, 0, g, price="pre"), m["won"][0]) for m in test]))
+            out.append(f"hl {hl:2} trust {pn:2} slope {sl:.2f} · split {split[:4]} · g={g:.1f} a={a:.1f} · "
+                       f"log-loss gain vs last price {gain:+.4f} (test n {len(test)})")
+            for edge in FIN_EDGES:
+                bets = _pre_bets(test, a, g, edge)
+                st = _stat(bets)
+                if not st:
+                    out.append(f"    edge {edge:.2f}: no bets")
+                    continue
+                years = sorted({b[0][:4] for b in bets})
+                per = " ".join(f"{y[2:]}:{_stat([b for b in bets if b[0].startswith(y)])[2]:.2f}" for y in years)
+                out.append(f"    edge {edge:.2f}: n{st[0]:<5} ROI {st[1]:+6.1%} A/E {st[2]:.2f} z {st[3]:+.1f} | {per}")
+            if (hl, pn, sl, split) == (FIN_HALF_LIFE, FIN_PRIOR_N, IN_MATCH_SLOPE, "2024-01-01"):
+                default = (test, a, g)
+        out.append("")
+    if default:
+        test, a, g = default
+        out.append("DEFAULT SETTING (hl 40, trust 10, slope 0.25, split 2024) at edge 1.05 - BY PRICE BAND")
+        for band in ((1.01, 1.5), (1.5, 2.0), (2.0, 3.0), (3.0, 5.0), (5.0, 10.01)):
+            st = _stat(_pre_bets(test, a, g, 1.05, band=band))
+            if st:
+                out.append(f"    {band[0]:.2f}-{band[1]:.2f}: n{st[0]:<5} ROI {st[1]:+6.1%} A/E {st[2]:.2f} z {st[3]:+.1f}")
+    return "\n".join(out)
+
+
+def run_sweep(db) -> str:
+    rows, mc = prepare_base(db)
+    return fin_sweep(rows, mc) if rows else "No darts matches yet - run dartsbfdl first."

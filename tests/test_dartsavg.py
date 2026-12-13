@@ -80,3 +80,19 @@ def test_report_has_finishing_models():
     out = A.report(rows)
     assert "finishing skill" in out and "quad (+finishing)" in out
     assert "BETS: last price + finishing vs LAST PRE-PLAY price (>= 1.05 x our price" in out
+
+
+def test_fin_sweep_runs():
+    rows, mc = A.prepare_base(_db(3000))
+    out = A.fin_sweep(rows, mc)
+    assert "hl 20 trust  5 slope 0.25 · split 2023" in out and "hl 40 trust 10 slope 0.40 · split 2024" in out
+    assert "edge 1.03" in out and "edge 1.12" in out
+    assert "DEFAULT SETTING" in out and "BY PRICE BAND" in out
+
+
+def test_cli_sweep():
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsavg", lambda c: called.append(c)):
+        m.main(["dartsavg", "--sweep"])
+    assert called
