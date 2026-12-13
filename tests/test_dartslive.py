@@ -84,3 +84,35 @@ def test_cli_report():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartslive", lambda c: called.append(c)):
         m.main(["dartslive", "--report"])
     assert called
+
+
+def test_ev_and_card():
+    assert abs(L.ev(2.0, 0.5) - (0.5 * 0.98 - 0.5)) < 1e-9
+    mk = [dict(MARKETS[0], competition="World Darts Championship 2027"),
+          dict(MARKETS[1], competition="World Darts Championship 2027"),
+          dict(MARKETS[0], market_id="1.9", competition="MODUS Super Series")]
+    books = {"1.1": _book(), "1.2": _book(), "1.9": _book()}
+    out = L.card(mk, books, _model(), "world championship", NOW)
+    assert "Anna Smith v Bob Jones" in out and "✅ Anna Smith" in out and "EV +" in out
+    assert "Not rated" in out and "New Guy" in out and out.count("Anna Smith v Bob Jones") == 1
+    assert "MODUS" not in out
+    allc = L.card(mk, books, _model(), None, NOW)
+    assert allc.count("Anna Smith v Bob Jones") == 2
+
+
+def test_saved_weights_used(tmp_path):
+    db = sqlite3.connect(":memory:")
+    L.ensure(db)
+    db.execute("INSERT INTO dl_meta VALUES ('weights', '1.0,2.0,0.02')")
+    from bbbot import dartsmc
+    dartsmc.ensure(db)
+    m = L.Model.build(db, refit=False)
+    assert m.weights == (1.0, 2.0, 0.02)
+
+
+def test_comp_match():
+    assert L._comp_match("world championship", "World Darts Championship 2027")
+    assert L._comp_match("world championship", "PDC World Championship")
+    assert not L._comp_match("world championship", "Womens World Championship")
+    assert not L._comp_match("world championship", "WDF World Youth Championship")
+    assert not L._comp_match("world championship", "MODUS Super Series")

@@ -47,6 +47,7 @@ def ensure(db) -> None:
                   pre_back REAL, pre_ltp REAL, pre_at TEXT, inplay_at TEXT,
                   result INTEGER, settled_at TEXT, PRIMARY KEY (market_id, sel))""")
     db.execute("CREATE INDEX IF NOT EXISTS dl_alert_day ON dl_alert (day)")
+    db.execute("CREATE TABLE IF NOT EXISTS dl_meta (key TEXT PRIMARY KEY, value TEXT)")
     db.commit()
 
 
@@ -67,15 +68,22 @@ class Model:
         probe = [{"day": "9999-12-31", "p": [n, n]} for n in names]
         cur = attach_ratings(probe, mc, fin_hl=FIN_HL, fin_prior_n=FIN_TRUST)
         state = {r["p"][0]: {"fin": r["fin"][0], "trend": r["trend"][0], "n": r["an"][0]} for r in cur}
+        ensure(db)
         weights = DEFAULT_WEIGHTS
+        saved = db.execute("SELECT value FROM dl_meta WHERE key = 'weights'").fetchone()
+        if saved:
+            weights = tuple(float(x) for x in saved[0].split(","))
         if refit:
             try:
                 rows, mc2 = prepare_base(db)
                 if rows:
                     r2 = attach_ratings(rows, mc2, fin_hl=FIN_HL, fin_prior_n=FIN_TRUST)
                     weights = tuple(_fit3(r2, datetime.now(timezone.utc).date().isoformat()))
+                    db.execute("INSERT OR REPLACE INTO dl_meta VALUES ('weights', ?)",
+                               (",".join(str(w) for w in weights),))
+                    db.commit()
             except Exception as e:  # noqa: BLE001
-                log.warning("darts refit failed, using backtest weights: %s", e)
+                log.warning("darts refit failed, using saved/backtest weights: %s", e)
         return cls(state, set(names), weights)
 
     def player(self, betfair_name: str) -> dict | None:
@@ -96,16 +104,17 @@ class Model:
 
 # ---------------------------------------------------------------- Betfair calls (thin, injectable for tests)
 
-def fetch_markets(bf, now: datetime) -> list[dict]:
+def fetch_markets(bf, now: datetime, ahead: timedelta = START_AHEAD) -> list[dict]:
     f = bf.filters
     cats = bf.client.betting.list_market_catalogue(
         filter=f.market_filter(event_type_ids=[DARTS], market_type_codes=["MATCH_ODDS"],
                                market_start_time=f.time_range(
                                    from_=(now - LOOKBACK).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                   to=(now + START_AHEAD).strftime("%Y-%m-%dT%H:%M:%SZ"))),
-        market_projection=["EVENT", "RUNNER_DESCRIPTION", "MARKET_START_TIME"],
+                                   to=(now + ahead).strftime("%Y-%m-%dT%H:%M:%SZ"))),
+        market_projection=["EVENT", "RUNNER_DESCRIPTION", "MARKET_START_TIME", "COMPETITION"],
         max_results=500)
     return [{"market_id": c.market_id, "event": c.event.name if c.event else "",
+             "competition": c.competition.name if getattr(c, "competition", None) else "",
              "start": c.market_start_time.replace(tzinfo=timezone.utc) if c.market_start_time else None,
              "runners": [(r.selection_id, r.runner_name) for r in c.runners]} for c in cats]
 
@@ -282,3 +291,80 @@ def report(db, since: str | None = None) -> str:
                        f"£20+ in {sum(s >= 20 for s in sizes) / len(sizes):.0%} · £100+ in "
                        f"{sum(s >= 100 for s in sizes) / len(sizes):.0%}")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- match card (every match, with EV)
+
+COMM = 0.02
+
+
+def ev(back: float, p: float) -> float:
+    """Expected profit per £1 backed at `back` if our chance p is right, after commission on winnings."""
+    return p * (back - 1) * (1 - COMM) - (1 - p)
+
+
+_NOT_MAIN = ("youth", "junior", "jdc", "senior", "women", "ladies", "cup", "matchplay", "grand prix")
+
+
+def _comp_match(wanted: str, name: str) -> bool:
+    """'world championship' matches 'World Darts Championship 2027' / 'PDC World Championship', not the youth,
+    women's, seniors' or JDC ones. Any other wanted text: plain substring."""
+    n = name.lower()
+    if wanted == "world championship":
+        return "world" in n and "championship" in n and not any(x in n for x in _NOT_MAIN)
+    return wanted in n
+
+
+def card(markets: list[dict], books: dict, model: Model, competition: str | None = "world championship",
+         now: datetime | None = None) -> str:
+    """Every upcoming (not in-play) match: both players' best back, our fair price and EV, best value first.
+    competition=None: all darts. Built on the CURRENT last traded prices - most reliable close to the start."""
+    now = now or datetime.now(timezone.utc)
+    lines, unrated = [], []
+    for m in markets:
+        if len(m["runners"]) != 2 or "- test" in m["event"].lower():
+            continue
+        if competition and not _comp_match(competition, m.get("competition") or ""):
+            continue
+        b = books.get(m["market_id"])
+        if not b or b["inplay"] or b["status"] != "OPEN":
+            continue
+        (s0, n0), (s1, n1) = m["runners"]
+        r0, r1 = b["runners"].get(s0), b["runners"].get(s1)
+        if not r0 or not r1 or not (r0["ltp"] and r1["ltp"]):
+            continue
+        p0, p1 = model.player(n0), model.player(n1)
+        start = m["start"].strftime("%a %H:%M") if m["start"] else ""
+        if not p0 or not p1:
+            unrated.append(f"{n0} v {n1} ({start})")
+            continue
+        c0 = model.chance(r0["ltp"], r1["ltp"], p0, p1)
+        sides = []
+        for name, r, p in ((n0, r0, c0), (n1, r1, 1 - c0)):
+            e = ev(r["back"], p) if r["back"] else None
+            sides.append((e if e is not None else -9, name, r["back"], r["size"], 1 / p))
+        best = max(sides)[0]
+        txt = f"{n0} v {n1} · {start}\n" + "\n".join(
+            f"  {'✅' if e >= 0.05 else '·'} {name}: back {bk or 0:.2f} (£{sz:.0f}) · ours {fair:.2f} · EV {e:+.0%}"
+            for e, name, bk, sz, fair in sides)
+        lines.append((best, txt))
+    lines.sort(key=lambda x: -x[0])
+    head = (f"🎯 DARTS MATCH CARD{' - ' + competition.title() if competition else ''} · {now:%a %d %b %H:%M} UTC\n"
+            f"Test model (last price + finishing + form). EV per £1 after 2% commission; ✅ = +5% or better.\n"
+            f"Unproven on the Worlds (sets, stage) - small stakes. Most reliable close to the start.")
+    if not lines:
+        return head + "\n\nNo upcoming rated matches open right now."
+    body = "\n\n".join(t for _, t in lines)
+    tail = ("\n\nNot rated (too few matches on record): " + "; ".join(unrated)) if unrated else ""
+    return head + "\n\n" + body + tail
+
+
+def send_card(bf, db, note, competition: str | None = "world championship", hours: float = 36) -> str:
+    model = Model.build(db, refit=False)
+    now = datetime.now(timezone.utc)
+    markets = fetch_markets(bf, now, ahead=timedelta(hours=hours))
+    books = fetch_books(bf, [m["market_id"] for m in markets]) if markets else {}
+    txt = card(markets, books, model, competition, now)
+    for i in range(0, len(txt), 3800):
+        note.send(txt[i:i + 3800])
+    return txt

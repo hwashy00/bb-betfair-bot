@@ -27,6 +27,10 @@ echo '30 8 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartsmc.lock sh -c ".venv/
 # 09:30 UTC live paper test (test mode, never bets) until 23:00 UTC; Monday 09:15 UTC weekly summary to Telegram
 echo '30 9 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartslive.lock .venv/bin/python -m bbbot dartslive >> /tmp/dartslive.log 2>&1' >> /etc/cron.d/bbbot-nightly
 echo '15 9 * * 1 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --report >> /tmp/dartslive.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# World Championship match card (every match, our price + EV) to Telegram 12:00 and 18:30 UTC, 10 Dec - 4 Jan only
+for W in '0 12 10-31 12' '30 18 10-31 12' '0 12 1-4 1' '30 18 1-4 1'; do
+  echo "$W * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --card >> /tmp/dartscard.log 2>&1" >> /etc/cron.d/bbbot-nightly
+done
 systemctl restart bbbot
 sleep 5
 systemctl is-active bbbot && journalctl -u bbbot -n 8 --no-pager

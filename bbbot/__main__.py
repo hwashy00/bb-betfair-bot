@@ -2000,6 +2000,9 @@ def cmd_dartslive(cfg: Config) -> None:
         print(txt)
         note.send(txt)
         return
+    if "--card" in sys.argv:  # every upcoming match with our price and EV (default: World Championship only)
+        print(dartslive.send_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
+        return
     t = time.time()
     model = dartslive.Model.build(db)
     print(f"model ready in {time.time() - t:.0f}s · weights a={model.weights[0]:.2f} g={model.weights[1]:.2f} "
@@ -2050,6 +2053,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--combo", action="store_true", help="dartsavg: last price + finishing + form trend")
     ap.add_argument("--report", action="store_true", help="dartslive: paper test summary")
     ap.add_argument("--alltypes", action="store_true", help="dartsbfdl --extra: every market type of known darts events")
+    ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
+    ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
     ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")
