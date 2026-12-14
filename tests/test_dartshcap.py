@@ -86,3 +86,76 @@ def test_sets_and_bad_dropped_and_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartshcap", lambda c: called.append(c)):
         m.main(["dartshcap"])
     assert called
+
+
+def test_set_probs():
+    for p, n in ((0.6, 3), (0.8, 4), (0.95, 7)):
+        d = C.set_probs(p, n)
+        assert abs(sum(d.values()) - 1) < 1e-9
+        assert abs(sum(v for k, v in d.items() if k > 0) - p) < 1e-6
+        assert set(d) == set(range(-n, 0)) | set(range(1, n + 1))
+
+
+def _sets_db(n=300, seed=8):
+    """Worlds-style matches, first to 3 or 4 sets, simulated leg by leg; set handicap priced off the maths."""
+    rnd = random.Random(seed)
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    for i in range(n):
+        day = f"{2021 + i * 5 // n}-12-{10 + i % 20:02d}"
+        p, ns = rnd.uniform(0.55, 0.9), 3 + i % 2
+        lo, hi = 0.5, 0.999
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if C._first_to(C._first_to(mid, 3), ns) < p:
+                lo = mid
+            else:
+                hi = mid
+        q = (lo + hi) / 2
+        a = b = 0
+        while a < ns and b < ns:
+            la = lb = 0
+            while la < 3 and lb < 3:
+                if rnd.random() < q:
+                    la += 1
+                else:
+                    lb += 1
+            a, b = a + (la == 3), b + (lb == 3)
+        fav, dog, ev = "Fav Player", "Dog Player", f"S{i}"
+        for mid, mt, name in ((f"1.{i}", "MATCH_ODDS", "Match Odds"), (f"2.{i}", "HANDICAP", "Set Handicap"),
+                              (f"3.{i}", "CORRECT_SCORE", "Correct Score")):
+            db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (mid, ev, mt, day, "", "", f"{fav} v {dog}",
+                                                                      name, "GB"))
+        db.executemany("INSERT INTO dbf_run VALUES (?,?,?,0,?,?,'',NULL,?,'',5)",
+                       [(f"1.{i}", 1, fav, int(a == ns), 1 / p, 1 / p),
+                        (f"1.{i}", 2, dog, int(b == ns), 1 / (1 - p), 1 / (1 - p))])
+        d, margin = C.set_probs(p, ns), a - b
+        for x in range(-ns, ns):
+            line = x + 0.5
+            for sel, name, side in ((1, fav, True), (2, dog, False)):
+                pc = C.cover(d, line, side)
+                won = int(((margin if side else -margin) + line) > 0)
+                price = round(0.97 / pc, 2) if 0.07 < pc < 0.99 else None  # a little margin
+                db.execute("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
+                           (f"2.{i}", sel, name, line, won, price, price))
+        k = 0
+        for w, l, who in [(ns, x, fav) for x in range(ns)] + [(ns, x, dog) for x in range(ns)]:
+            k += 1
+            won = int((who == fav and margin == w - l) or (who == dog and margin == -(w - l)))
+            db.execute("INSERT INTO dbf_run VALUES (?,?,?,0,?,?,'',NULL,?,'',5)",
+                       (f"3.{i}", k, f"{who} {w}-{l}", won, 5.0, 5.0))
+    return db
+
+
+def test_sets_backtest():
+    db = _sets_db()
+    rows, stats = C.set_events(db)
+    assert len(rows) == 300 and stats["with set handicap"] == 300
+    out = C.run(db)
+    assert "SET SCORE SPREAD" in out and "first to 3 sets (150)" in out and "first to 4 sets (150)" in out
+    # spread: model and real agree (simulated from the same maths)
+    line = next(ln for ln in out.split("SET SCORE SPREAD")[1].splitlines() if ln.strip().startswith("fav 1.3-1.6"))
+    pred, real = [int(x.rstrip("%")) for x in line.split()[3:6:2]]
+    assert abs(pred - real) <= 12
+    assert "favourite gives sets, main lines 1.5-3" in out
+    assert "SET HANDICAP - MODEL" in out  # fake prices carry a 3% margin -> rightly no model bets

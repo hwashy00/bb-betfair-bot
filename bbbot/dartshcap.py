@@ -37,6 +37,31 @@ def score_probs(p_match: float, n: int) -> dict[int, float]:
     return out
 
 
+SET_LEGS = 3  # legs to win a set (PDC sets: best of 5 legs)
+
+
+def _first_to(p: float, n: int) -> float:
+    return sum(comb(n - 1 + k, k) * p ** n * (1 - p) ** k for k in range(n))
+
+
+def set_probs(p_match: float, n_sets: int, set_legs: int = SET_LEGS) -> dict[int, float]:
+    """Favourite's SET margin -> chance, first to n_sets sets, each set first to set_legs legs, independent legs.
+    The leg chance is found so the match chance equals p_match."""
+    lo, hi = 0.5, 0.999
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if _first_to(_first_to(mid, set_legs), n_sets) < p_match:
+            lo = mid
+        else:
+            hi = mid
+    s = _first_to((lo + hi) / 2, set_legs)
+    out = {}
+    for l in range(n_sets):
+        out[n_sets - l] = comb(n_sets - 1 + l, l) * s ** n_sets * (1 - s) ** l
+        out[-(n_sets - l)] = comb(n_sets - 1 + l, l) * (1 - s) ** n_sets * s ** l
+    return out
+
+
 def cover(dist: dict[int, float], line: float, fav_side: bool) -> float:
     """Chance that the favourite (fav_side) or the underdog covers the handicap line given to that player."""
     return sum(p for k, p in dist.items() if ((k if fav_side else -k) + line) > 0)
@@ -106,6 +131,120 @@ def events(db):
         out.append({"event": ev, "day": d["day"], "p_fav": max(p0, 1 - p0), "n": n, "margin": result[0],
                     "hc": hc_rows or [], "cs": cs_rows})
     return out, bad
+
+
+def set_events(db):
+    """Sets matches: events with a SET HANDICAP market, settled set score from the correct score market."""
+    mkts = defaultdict(dict)
+    for mid, ev, day, mname, mtype in db.execute(
+            """SELECT market_id, event_id, day, market, mtype FROM dbf WHERE day < '2027'
+               AND event NOT LIKE '%- test%' AND team = 0"""):
+        ml = (mname or "").strip().lower()
+        kind = ("mo" if mtype == "MATCH_ODDS" else "shc" if ml == "set handicap" else
+                "cs" if ml == "correct score" else None)
+        if kind:
+            mkts[ev][kind] = mid
+            mkts[ev]["day"] = day
+    mkts = {ev: d for ev, d in mkts.items() if "shc" in d and "mo" in d}
+    wanted = {m for d in mkts.values() for k, m in d.items() if k in ("mo", "shc", "cs")}
+    runs = defaultdict(list)
+    for mid, name, hc, won, pre in db.execute(
+            """SELECT r.market_id, r.name, r.hc, r.won, r.pre FROM dbf_run r JOIN dbf m USING (market_id)
+               WHERE r.won IN (0, 1) AND m.mtype IN ('MATCH_ODDS', 'HANDICAP', 'CORRECT_SCORE')"""):
+        if mid in wanted:
+            runs[mid].append((name, hc, won, pre))
+    out, stats = [], defaultdict(int)
+    for ev, d in mkts.items():
+        stats["with set handicap"] += 1
+        mo = runs.get(d["mo"], [])
+        if len(mo) != 2 or not mo[0][3] or not mo[1][3]:
+            stats["no match odds price"] += 1
+            continue
+        names = [norm(mo[0][0]), norm(mo[1][0])]
+        i0, i1 = 1 / mo[0][3], 1 / mo[1][3]
+        p0 = i0 / (i0 + i1)
+        fav = 0 if p0 >= 0.5 else 1
+        result = None
+        for name, _, won, _ in runs.get(d.get("cs"), []):
+            mt = _CS.match(name or "")
+            if mt and won == 1:
+                who, a, b = norm(mt.group(1)), int(mt.group(2)), int(mt.group(3))
+                if who in names and a > b:
+                    result = ((a - b) if names.index(who) == fav else -(a - b), a)
+        if not result or result[1] > 7:
+            stats["no settled set score"] += 1
+            continue
+        hc_rows, bad = [], False
+        for name, line, won, pre in runs.get(d["shc"], []):
+            who = norm(name)
+            if who not in names or line is None or float(line) % 1 == 0:
+                continue
+            side_fav = names.index(who) == fav
+            if int(((result[0] if side_fav else -result[0]) + float(line)) > 0) != won:
+                bad = True
+                break
+            hc_rows.append({"fav": side_fav, "line": float(line), "won": won, "pre": pre})
+        if bad:
+            stats["handicap settlement didn't match the score"] += 1
+            continue
+        out.append({"event": ev, "day": d["day"], "p_fav": max(p0, 1 - p0), "n": result[1], "margin": result[0],
+                    "hc": hc_rows})
+    return out, stats
+
+
+def sets_report(rows, stats) -> str:
+    out = ["", "=" * 100, f"SETS (Worlds, Grand Prix ...) - SET HANDICAP, first to 3 legs a set. 'maths' has nothing "
+                          f"fitted to results, so every year is a fair test"]
+    out.append("matches: " + " · ".join(f"{k} {v}" for k, v in stats.items()) + f" · used {len(rows)} · formats: " +
+               ", ".join(f"first to {k} sets ({v})" for k, v in sorted(_count(rows, 'n').items())))
+    out += ["SET SCORE SPREAD - model v real:",
+            f"  {'favourite price':16}{'n':>6}{'fav wins':>16}{'fav by 2+':>16}{'dog by 2+':>16}{'close (by 1)':>16}"]
+    cells = defaultdict(lambda: [0] + [0.0] * 8)
+    for m in rows:
+        d = set_probs(m["p_fav"], m["n"])
+        c = cells[_band(m["p_fav"])]
+        c[0] += 1
+        for j, (pred, real) in enumerate((
+                (sum(p for k, p in d.items() if k > 0), m["margin"] > 0),
+                (sum(p for k, p in d.items() if k >= 2), m["margin"] >= 2),
+                (sum(p for k, p in d.items() if k <= -2), m["margin"] <= -2),
+                (d.get(1, 0) + d.get(-1, 0), abs(m["margin"]) == 1))):
+            c[1 + 2 * j] += pred
+            c[2 + 2 * j] += real
+    for b in ("fav under 1.3", "fav 1.3-1.6", "fav 1.6-2.0"):
+        c = cells.get(b)
+        if c and c[0]:
+            n = c[0]
+            out.append(f"  {b:16}{n:>6}" + "".join(f"{c[1 + 2 * j] / n:>9.0%} v {c[2 + 2 * j] / n:<4.0%}"
+                                                    for j in range(4)))
+    g = defaultdict(list)
+    for m in rows:
+        d = set_probs(m["p_fav"], m["n"])
+        for r in m["hc"]:
+            if not r["pre"] or not (1.01 <= r["pre"] <= CAP):
+                continue
+            b = (m["day"], r["pre"], r["won"])
+            who = "favourite" if r["fav"] else "underdog"
+            g[f"{who} {r['line']:+.1f} sets"].append(b)
+            if 1.5 <= r["pre"] <= 3.0:
+                g[f"{who} {'gives' if r['line'] < 0 else 'gets'} sets, main lines 1.5-3"].append(b)
+                ours = cover(d, r["line"], r["fav"])
+                for edge in (1.05, 1.10, 1.20):
+                    if ours > 0 and r["pre"] * ours >= edge:
+                        g[f"MODEL {who[:3]} edge {edge:.2f}"].append(b)
+                        g[f"MODEL all edge {edge:.2f}"].append(b)
+    out += ["", "SET HANDICAP - PLAIN CHECKS:"]
+    order = ["favourite gives sets, main lines 1.5-3", "underdog gets sets, main lines 1.5-3"]
+    order += sorted(k for k in g if k.startswith("favourite") and "main" not in k)
+    order += sorted(k for k in g if k.startswith("underdog") and "main" not in k)
+    for k in order:
+        out.append(_show(k, g.get(k, [])))
+    out += ["", "SET HANDICAP - MODEL (maths price from the match odds v Betfair's last price, main lines 1.5-3):"]
+    for k in sorted(k for k in g if k.startswith("MODEL")):
+        out.append(_show(k, g[k]))
+    if not any(k.startswith("MODEL") for k in g):
+        out.append("  no model bets")
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------- learnt spread
@@ -249,6 +388,6 @@ def _count(rows, key):
 
 def run(db) -> str:
     rows, bad = events(db)
-    if not rows:
-        return "No handicap / correct score events in darts.sqlite."
-    return report(rows, bad)
+    srows, sstats = set_events(db)
+    txt = report(rows, bad) if rows else "No legs handicap / correct score events in darts.sqlite."
+    return txt + "\n" + sets_report(srows, sstats)

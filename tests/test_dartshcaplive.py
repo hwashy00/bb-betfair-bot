@@ -86,3 +86,23 @@ def test_live_loop_calls_hcap():
                                          2: {"status": "ACTIVE", "back": 2.0, "size": 5, "ltp": 2.0}}} for i in ids}
     live = dartslive.Live(None, db, Note(), model, markets_fn=lambda now: mk, books_fn=books, hcap=H())
     assert live.step(datetime(2027, 2, 5, 19, tzinfo=timezone.utc)) == 2 and calls
+
+
+def test_set_handicap_alert():
+    db = sqlite3.connect(":memory:")
+    note = Note()
+    p = 0.8
+    d = dartshcap.set_probs(p, 3)
+    fair = 1 / dartshcap.cover(d, -1.5, True)
+    side = {"E9": {"hc": None, "shc": ("7.1", [(11, "Fav Guy"), (22, "Dog Guy")]), "n": 3, "sets": True}}
+    books = lambda ids: {i: {"status": "OPEN", "inplay": False,
+                             "runners": {(11, -1.5): {"status": "ACTIVE", "back": round(fair * 1.15, 2),
+                                                      "size": 25.0}}} for i in ids}
+    w = L.HcapWatch(None, db, note, side_fn=lambda ids: side, books_fn=books)
+    watch = {"1.9": {"market_id": "1.9", "event": "Fav Guy v Dog Guy", "event_id": "E9",
+                     "runners": [(11, "Fav Guy"), (22, "Dog Guy")]}}
+    mo = {"1.9": {"status": "OPEN", "inplay": False, "runners": {11: {"ltp": 1 / p}, 22: {"ltp": 1 / (1 - p)}}}}
+    assert w.step(datetime(2026, 12, 20, 13, tzinfo=timezone.utc), watch, mo) == 1
+    assert db.execute("SELECT unit, first_to, hc FROM dh_alert").fetchone() == ("sets", 3, -1.5)
+    assert "SET handicap" in note.sent[0] and "-1.5 sets" in note.sent[0] and "first to 3 sets" in note.sent[0]
+    assert "SET handicaps (all)" in L.report(db)

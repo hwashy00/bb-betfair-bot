@@ -4,9 +4,9 @@ Backtest (dartshcap, 2024+): when the handicap price on Betfair was 10%+ better 
 from the match odds, the favourite's line won far more than its price said (A/E 1.29 at 10%, 1.66 at 20%) - but
 that used LAST TRADED prices, which can be stale. This checks it on real back prices, live.
 
-Runs inside `dartslive` (same loop, every POLL): for each watched match-odds market (legs formats only - events
-with a set market are skipped) it looks up the event's HANDICAP and CORRECT SCORE markets once (correct score
-gives the format, first to N), then each pass:
+Runs inside `dartslive` (same loop, every POLL): for each watched match-odds market it looks up the event's
+HANDICAP / SET HANDICAP and CORRECT SCORE markets once (correct score gives the format, first to N legs - or N sets
+in a sets match like the Worlds, each set first to 3 legs), then each pass:
   favourite's chance from the match odds (last traded, both sides) -> chance of every score (independent legs,
   which matched real scores closely in the backtest) -> fair price of every handicap line
   -> record (dh_alert) any half-line with a BACK price 1.5-3.0 at >= EDGE_LOG x fair; Telegram at >= EDGE_ALERT.
@@ -19,7 +19,7 @@ import re
 from datetime import datetime
 
 from .dartself import norm
-from .dartshcap import cover, score_probs
+from .dartshcap import cover, score_probs, set_probs
 
 log = logging.getLogger(__name__)
 
@@ -34,11 +34,15 @@ def ensure(db) -> None:
                   name TEXT, fav INTEGER, first_to INTEGER, p_fav REAL, our_p REAL, fair REAL, back REAL,
                   back_size REAL, edge REAL, telegram INTEGER, alert_at TEXT, pre_back REAL, pre_at TEXT,
                   inplay_at TEXT, result INTEGER, settled_at TEXT, PRIMARY KEY (market_id, sel, hc))""")
+    cols = {r[1] for r in db.execute("PRAGMA table_info(dh_alert)")}
+    if "unit" not in cols:
+        db.execute("ALTER TABLE dh_alert ADD COLUMN unit TEXT")  # 'legs' or 'sets'
     db.commit()
 
 
 def fetch_side_markets(bf, event_ids: list[str]) -> dict[str, dict]:
-    """event id -> {"hc": (market_id, [(sel, name)]), "n": first-to from correct score, "sets": bool}."""
+    """event id -> {"hc": legs handicap (market_id, [(sel, name)]), "shc": SET handicap, "n": first-to (legs, or
+    sets in a sets match) from the correct score, "sets": True if any set market is up}."""
     out: dict[str, dict] = {}
     if not event_ids:
         return out
@@ -51,8 +55,10 @@ def fetch_side_markets(bf, event_ids: list[str]) -> dict[str, dict]:
             ev = c.event.id if c.event else None
             if not ev:
                 continue
-            d = out.setdefault(ev, {"hc": None, "n": None, "sets": False})
+            d = out.setdefault(ev, {"hc": None, "shc": None, "n": None, "sets": False})
             name = (c.market_name or "").strip().lower()
+            if name == "set handicap":
+                d["shc"] = (c.market_id, [(r.selection_id, r.runner_name) for r in c.runners])
             if "set" in name:
                 d["sets"] = True
             elif name == "handicap":
@@ -85,29 +91,35 @@ class HcapWatch:
                 log.warning("darts handicap lookup failed: %s", e)
                 got = {}
             for ev in new_ev:
-                self.side[ev] = got.get(ev, {"hc": None, "n": None, "sets": False})
+                self.side[ev] = got.get(ev, {"hc": None, "shc": None, "n": None, "sets": False})
         todo = []
         for m in live:
             s = self.side.get(m["event_id"])
-            if s and s["hc"] and s["n"] and s["n"] > 4 and not s["sets"] and s["hc"][0] not in self.done:
-                todo.append((m, s))
-        hc_ids = [s["hc"][0] for _, s in todo]
+            if not s or not s.get("n"):
+                continue
+            if s["sets"]:
+                if s.get("shc") and s["n"] <= 7:
+                    todo.append((m, s["shc"], s["n"], "sets"))
+            elif s.get("hc") and s["n"] > 4:
+                todo.append((m, s["hc"], s["n"], "legs"))
+        todo = [t for t in todo if t[1][0] not in self.done]
+        hc_ids = [t[1][0] for t in todo]
         books = self.books_fn(hc_ids) if hc_ids else {}
         new = 0
-        for m, s in todo:
-            hb = books.get(s["hc"][0])
+        for m, hc, n, unit in todo:
+            hb = books.get(hc[0])
             if not hb:
                 continue
             if hb["status"] == "CLOSED" or hb["inplay"]:
-                self._inplay(s["hc"][0], now)
-                self.done.add(s["hc"][0])
+                self._inplay(hc[0], now)
+                self.done.add(hc[0])
                 continue
             if hb["status"] == "OPEN":
-                new += self._price(now, m, mo_books[m["market_id"]], s, hb)
+                new += self._price(now, m, mo_books[m["market_id"]], hc, n, unit, hb)
         self._settle()
         return new
 
-    def _price(self, now, m, mob, s, hb) -> int:
+    def _price(self, now, m, mob, hc, n, unit, hb) -> int:
         (s0, n0), (s1, n1) = m["runners"]
         r0, r1 = mob["runners"].get(s0), mob["runners"].get(s1)
         if not r0 or not r1 or not r0.get("ltp") or not r1.get("ltp"):
@@ -116,10 +128,9 @@ class HcapWatch:
         p0 = i0 / (i0 + i1)
         fav_name = norm(n0 if p0 >= 0.5 else n1)
         p_fav = max(p0, 1 - p0)
-        n = s["n"]
-        dist = score_probs(p_fav, n)
-        names = dict(s["hc"][1])
-        mid = s["hc"][0]
+        dist = set_probs(p_fav, n) if unit == "sets" else score_probs(p_fav, n)
+        names = dict(hc[1])
+        mid = hc[0]
         new = 0
         for key, r in hb["runners"].items():
             if not isinstance(key, tuple):
@@ -143,17 +154,18 @@ class HcapWatch:
                 continue
             tele = int(edge >= EDGE_ALERT)
             self.db.execute("""INSERT INTO dh_alert (market_id, sel, hc, day, event, name, fav, first_to, p_fav,
-                               our_p, fair, back, back_size, edge, telegram, alert_at, pre_back, pre_at)
-                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                               our_p, fair, back, back_size, edge, telegram, alert_at, pre_back, pre_at, unit)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (mid, sel, line, now.date().isoformat(), m["event"], name, int(is_fav), n, p_fav, ours,
                              1 / ours, back, r.get("size"), edge, tele, now.isoformat(timespec="seconds"), back,
-                             now.isoformat(timespec="seconds")))
+                             now.isoformat(timespec="seconds"), unit))
             new += 1
             if tele:
                 mo_price = r0["ltp"] if norm(n0) == norm(name) else r1["ltp"]
                 self.note.send(
-                    f"📐 DARTS handicap paper (test - no bet placed)\nBack {name} {line:+.1f} legs @ {back:.2f} "
-                    f"(£{r.get('size') or 0:.0f} there)\n{m['event']} · first to {n} · our price {1 / ours:.2f} · "
+                    f"📐 DARTS {'SET ' if unit == 'sets' else ''}handicap paper (test - no bet placed)\n"
+                    f"Back {name} {line:+.1f} {unit} @ {back:.2f} "
+                    f"(£{r.get('size') or 0:.0f} there)\n{m['event']} · first to {n} {unit} · our price {1 / ours:.2f} · "
                     f"edge +{(edge - 1) * 100:.0f}%\nmatch odds {name} {mo_price:.2f} "
                     f"({'favourite' if is_fav else 'underdog'})")
         self.db.commit()
@@ -189,7 +201,7 @@ def report(db, since: str | None = None) -> str:
     from .dartsmkt import COMM
     ensure(db)
     where = "WHERE result IN (0, 1)" + (" AND day >= ?" if since else "")
-    rows = db.execute(f"SELECT back, pre_back, result, telegram, fav FROM dh_alert {where}",
+    rows = db.execute(f"SELECT back, pre_back, result, telegram, fav, COALESCE(unit, 'legs') FROM dh_alert {where}",
                       (since,) if since else ()).fetchall()
     pending = db.execute("SELECT COUNT(*) FROM dh_alert WHERE result IS NULL").fetchone()[0]
     out = [f"📐 DARTS HANDICAP PAPER TEST{' since ' + since if since else ''} - settled {len(rows)}, waiting {pending}"]
@@ -207,7 +219,8 @@ def report(db, since: str | None = None) -> str:
     for lab, sel in (("Telegram alerts (10%+)", [r for r in rows if r[3]]),
                      ("logged only (5-10%)", [r for r in rows if not r[3]]),
                      ("favourite lines (all)", [r for r in rows if r[4]]),
-                     ("underdog lines (all)", [r for r in rows if not r[4]])):
+                     ("underdog lines (all)", [r for r in rows if not r[4]]),
+                     ("SET handicaps (all)", [r for r in rows if r[5] == "sets"])):
         out.append(lab)
         out.append(line("at the alert back price", sel, 0))
         out.append(line("at the last pre-play back", sel, 1))
