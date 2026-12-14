@@ -228,4 +228,8 @@ def report(db, since: str | None = None) -> str:
         out.append(lab)
         out.append(line("at the alert back price", sel, 0))
         out.append(line("at the last pre-play back", sel, 1))
+        clv = [(r[0] / r[1] - 1) for r in sel if r[0] and r[1]]
+        if clv:
+            out.append(f"  closing line value: beat the last back price before the off in "
+                       f"{sum(c > 0 for c in clv) / len(clv):.0%} · average {sum(clv) / len(clv):+.1%}")
     return "\n".join(out)

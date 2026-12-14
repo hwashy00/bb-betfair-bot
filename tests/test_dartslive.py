@@ -146,3 +146,15 @@ def test_most_180s_and_zero_checkout():
                "VALUES (2,'2026-11-02','Anna Smith','Bob Jones',44.0,0,6,4)")
     st = L.player_stats(db)
     assert st["anna smith"]["co"] == 44.0 and st["bob jones"]["co"] == 40.0
+
+
+def test_report_closing_line_value():
+    import sqlite3
+    from bbbot import dartslive
+    db = sqlite3.connect(":memory:")
+    dartslive.ensure(db)
+    for i, (back, ltp, res) in enumerate(((2.2, 2.0, 1), (3.0, 3.3, 0), (1.9, 1.8, 0))):
+        db.execute("INSERT INTO dl_alert (market_id, sel, day, back, back_size, pre_back, pre_ltp, result, telegram, "
+                   "edge) VALUES (?,?,?,?,?,?,?,?,1,1.1)", (f"1.{i}", 1, "2027-01-01", back, 20.0, back, ltp, res))
+    rep = dartslive.report(db)
+    assert "closing line value: beat the last traded price before the off in 67%" in rep

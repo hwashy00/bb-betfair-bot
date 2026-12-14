@@ -295,6 +295,11 @@ def report(db, since: str | None = None) -> str:
         out.append(line("at the alert back price", sel, 1))
         out.append(line("at the last pre-play back", sel, 3))
         out.append(line("at the last traded price", sel, 4))
+        clv = [(r[1] / r[4] - 1) for r in sel if r[1] and r[4]]
+        if clv:
+            out.append(f"  closing line value: beat the last traded price before the off in "
+                       f"{sum(c > 0 for c in clv) / len(clv):.0%} of alerts · average {sum(clv) / len(clv):+.1%} "
+                       f"(consistently positive = the edge is real, even through losing runs)")
         sizes = sorted(r[2] for r in sel if r[2] is not None)
         if sizes:
             out.append(f"  money at the alert price: median £{sizes[len(sizes) // 2]:.0f} · "
