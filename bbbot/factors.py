@@ -423,6 +423,15 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             # flopped on its comeback last time: worrying if it usually goes well fresh, fine if it needs a run
             f["COMEBACK FLOP LTO × fresh record"] = fresh_label(comebacks[:-1])
 
+    # Harry: 2nd run back - "they'll get fitter, but I want to see them TRAVEL on the comeback and just fall off
+    # near the end". Comeback run = last run after 60+ days off; trav = comment says travelled well / cruised.
+    if len(nh) >= 2 and (tday - date.fromisoformat(nh[-1]["date"])).days < 60 and (
+            date.fromisoformat(nh[-1]["date"]) - date.fromisoformat(nh[-2]["date"])).days >= 60:
+        cb = nh[-1]
+        f["2ND RUN BACK × comeback run"] = ("ran well" if _good(cb) else
+                                           "travelled well, faded late" if cb.get("trav") else
+                                           "poor, never travelled")
+
     # Harry: back from a break - how was it running at the END of last season, when fittest? Poor then is a worry,
     # unless it has a time-of-year pattern (good runs around this date in earlier years)
     if len(nh) >= 2 and (tday - date.fromisoformat(nh[-1]["date"])).days >= 60:
