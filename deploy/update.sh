@@ -31,6 +31,10 @@ echo '15 9 * * 1 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --re
 for W in '0 12 10-31 12' '30 18 10-31 12' '0 12 1-4 1' '30 18 1-4 1'; do
   echo "$W * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --card >> /tmp/dartscard.log 2>&1" >> /etc/cron.d/bbbot-nightly
 done
+# darts Worlds cheat sheet (every upcoming Worlds match, all our numbers) - just after the card
+for W in '10 12 10-31 12' '40 18 10-31 12' '10 12 1-4 1' '40 18 1-4 1'; do
+  echo "$W * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --sheet >> /tmp/dartssheet.log 2>&1" >> /etc/cron.d/bbbot-nightly
+done
 systemctl restart bbbot
 sleep 5
 systemctl is-active bbbot && journalctl -u bbbot -n 8 --no-pager

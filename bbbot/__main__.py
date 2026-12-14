@@ -2089,6 +2089,10 @@ def cmd_dartslive(cfg: Config) -> None:
     if "--stats" in sys.argv:  # stats card: avg, 180s per leg, checkout % + Betfair 180s markets
         print(dartslive.send_stats_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
         return
+    if "--sheet" in sys.argv:  # Worlds cheat sheet: every upcoming Worlds match, all our numbers, tested v info
+        from . import dartssheet
+        print(dartssheet.send_sheet(_bf(cfg), db, note))
+        return
     if "--card" in sys.argv:  # every upcoming match with our price and EV (default: World Championship only)
         print(dartslive.send_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
         return
@@ -2295,6 +2299,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--combo", action="store_true", help="dartsavg: last price + finishing + form trend")
     ap.add_argument("--report", action="store_true", help="dartslive: paper test summary")
     ap.add_argument("--alltypes", action="store_true", help="dartsbfdl --extra: every market type of known darts events")
+    ap.add_argument("--sheet", action="store_true", help="dartslive: Worlds cheat sheet to Telegram")
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
     ap.add_argument("--lag", default=None, help="dartsavg --combo / dartsover: leak check, days")
