@@ -1266,6 +1266,9 @@ def cmd_replay(cfg: Config) -> None:
     if not model:
         print("no value model saved")
         return
+    if "--rules" in sys.argv:  # live picks re-judged under today's bot rules
+        print(replay.rules_replay(History(str(base / "history.sqlite"))))
+        return
     if "--core" in sys.argv:  # live results split by Harry's core angle
         print(replay.core_split(History(str(base / "history.sqlite"))))
         return
@@ -2197,6 +2200,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
+    ap.add_argument("--rules", action="store_true", help="replay: live picks re-judged under today's rules")
     ap.add_argument("--core", action="store_true", help="replay: live results split by Harry's core angle")
     ap.add_argument("--preview", action="store_true", help="picks: price the day with the current model, log nothing")
     ap.add_argument("--plan", action="store_true", help="bspbot: print + send today's plan only (no Betfair, no bets)")

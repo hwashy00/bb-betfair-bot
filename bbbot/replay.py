@@ -161,6 +161,28 @@ def _core_group(toks: set[str]) -> str:
     return {"-0/+3": "🎯 on mark to +3lb", "1-6 below": "🎯 1-6lb below", "7+ below": "🎯 7lb+ below"}.get(mark, "🎯 other")
 
 
+def _lookup(db):
+    """(day, horse name) -> (result row from the index, the backtest's factor tokens) or None. Cached."""
+    cache: dict = {}
+    day_runs: dict = {}
+
+    def look(day, horse):
+        key = (day, _norm(horse))
+        if key not in cache:
+            cache[key] = None
+            if day not in day_runs:
+                day_runs[day] = {_norm(hn): rid for rid, hn in db.execute(
+                    "SELECT r.race_id, r.horse FROM runs r JOIN races2 ra USING(race_id) WHERE ra.date=?", (day,))}
+            rid = day_runs[day].get(key[1])
+            if rid:
+                for r in _race_rows(db, rid):
+                    if _norm(r["horse"]) == key[1]:
+                        cache[key] = (r, _backtest_tokens(db, r))
+                        break
+        return cache[key]
+    return look
+
+
 def core_split(hist) -> str:
     """LIVE results split by Harry's core angle: the night-before list (1pt at the logged price) and the paper
     bot's bets (1pt at BSP). Each pick's result row is found in the index by date + name and run through the
@@ -169,24 +191,11 @@ def core_split(hist) -> str:
     from .values import _ensure
     db = hist.db
     _ensure(db)
-    cache: dict = {}
+    look = _lookup(db)
 
     def lookup(day, horse):
-        key = (day, _norm(horse))
-        if key not in cache:
-            cache[key] = None
-            rid = None
-            for r_id, hn in db.execute("SELECT r.race_id, r.horse FROM runs r JOIN races2 ra USING(race_id)"
-                                       " WHERE ra.date=?", (day,)):
-                if _norm(hn) == key[1]:
-                    rid = r_id
-                    break
-            if rid:
-                for r in _race_rows(db, rid):
-                    if _norm(r["horse"]) == key[1]:
-                        cache[key] = (r, _core_group(_backtest_tokens(db, r)))
-                        break
-        return cache[key]
+        hit = look(day, horse)
+        return (hit[0], _core_group(hit[1])) if hit else None
 
     def table(rows):  # rows: (group, won, pl)
         order = ["🎯 on mark to +3lb", "🎯 1-6lb below", "🎯 7lb+ below", "🎯 other", "not 🎯"]
@@ -232,4 +241,64 @@ def core_split(hist) -> str:
     if missing:
         out.append(f"  ({missing} picks not in the results index yet)")
     out += ["", "🤖 Paper bot bets, 1pt at BSP (all days, old + new rules):"] + (table(bot) or ["  nothing settled"])
+    return "\n".join(out)
+
+
+def rules_replay(hist) -> str:
+    """Every live pick re-judged under TODAY's bot rules (Class 1-2, edge 30%+, comeback flop, inexperienced
+    claimer, over 30/1 at 1 min), flags rebuilt from the backtest's factors. Night-before list at the logged price;
+    paper bot at BSP. Shows what the new rules would have kept and cut, and how each side did."""
+    from .bspbot import decide, ensure
+    from .history import is_exchange
+    from .values import _ensure, flags
+    db = hist.db
+    _ensure(db)
+    ensure(db)
+    look = _lookup(db)
+    bot_px = {(d, h): (p10, p1, bsp) for d, h, p10, p1, bsp in
+              db.execute("SELECT day, horse_id, p10, p1, bsp FROM bsppaper")}
+    lst, bot = {}, {}
+    missing = 0
+    for day, hid, horse, price, ours, cls, bk in db.execute(
+            "SELECT day, horse_id, horse, price, ours, cls, bookie FROM valuepicks WHERE COALESCE(watch,0)=0"):
+        if is_exchange(bk) or not price or not ours:
+            continue
+        hit = look(day, horse)
+        if not hit:
+            missing += 1
+            continue
+        r, toks = hit
+        if r.get("pos") is None and not r.get("nf"):
+            continue  # non-runner
+        won = r.get("pos") == 1
+        edge = price * ours - 1
+        flag = "|".join(flags({"toks": toks}))
+        pre = decide(1.0, 2.0, edge, cls, flag)  # pre-race skips only (the 30/1 cap needs the 1-min price)
+        lst.setdefault(pre if pre != "bet" else "keep", []).append((price - 1) if won else -1.0)
+        p10, p1, bsp = bot_px.get((day, hid), (None, None, None))
+        px = bsp or r.get("bsp") or p1
+        if p1 and px and px > 1:
+            dec = decide(p10, p1, edge, cls, flag)
+            bot.setdefault(dec, []).append((px - 1) * 0.98 if won else -1.0)
+    names = {"keep": "KEPT under new rules", "bet": "KEPT under new rules", "c12": "cut: Class 1-2",
+             "edge30": "cut: edge 30%+", "flop": "cut: comeback flop", "claimer": "cut: inexperienced claimer",
+             "long": "cut: over 30/1 at 1 min"}
+
+    def table(g):
+        out = []
+        for k in ("keep", "bet", "c12", "edge30", "flop", "claimer", "long"):
+            v = g.get(k)
+            if v:
+                out.append(f"  {names[k]:28} {len(v):>4} bets · {sum(1 for x in v if x > 0):>3} won · {sum(v):+7.1f}pt"
+                           f" · ROI {sum(v) / len(v):+.0%}")
+        allv = [x for v in g.values() for x in v]
+        if allv:
+            out.append(f"  {'everything (old rules)':28} {len(allv):>4} bets · {sum(1 for x in allv if x > 0):>3} won ·"
+                       f" {sum(allv):+7.1f}pt · ROI {sum(allv) / len(allv):+.0%}")
+        return out
+    out = ["LIVE PICKS RE-JUDGED UNDER TODAY'S RULES (flags rebuilt from the backtest's factors)", "",
+           "💷 Night-before list, 1pt at the price logged:"] + (table(lst) or ["  nothing settled"])
+    if missing:
+        out.append(f"  ({missing} picks not in the results index yet)")
+    out += ["", "🤖 Bot: every live pick with a Betfair 1-min price, 1pt at BSP:"] + (table(bot) or ["  nothing settled"])
     return "\n".join(out)

@@ -56,3 +56,37 @@ def test_core_split_groups_live_and_bot(tmp_path, monkeypatch):
     assert "🎯 on mark to +3lb 1 bets · 1 won · +10.0pt" in flat
     assert "not 🎯 2 bets · 0 won · -2.0pt" in flat  # the pulled-up horse counts as a loser
     assert "+10.8pt" in bot
+
+
+def test_rules_replay_cuts_with_todays_rules(tmp_path, monkeypatch):
+    from bbbot import bspbot, replay, values
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    h.db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT)")
+    h.db.execute("CREATE TABLE runs (race_id TEXT, horse TEXT)")
+    h.db.execute("INSERT INTO races2 VALUES ('R1', '2026-12-13')")
+    for nm in ("Keeper", "Toff", "Claimed"):
+        h.db.execute("INSERT INTO runs VALUES ('R1', ?)", (nm,))
+    values.log(h, [{"race_id": "c1", "horse_id": "a", "horse": "Keeper", "race": "S", "ours": 0.11, "price": 11.0,
+                    "bookie": "PP", "cls": "C4"},
+                   {"race_id": "c1", "horse_id": "b", "horse": "Toff", "race": "S", "ours": 0.11, "price": 11.0,
+                    "bookie": "PP", "cls": "C1"},
+                   {"race_id": "c1", "horse_id": "c", "horse": "Claimed", "race": "S", "ours": 0.11, "price": 11.0,
+                    "bookie": "PP", "cls": "C4"}], "2026-12-13")
+    bspbot.ensure(h.db)
+    for hid, nm in (("a", "Keeper"), ("b", "Toff"), ("c", "Claimed")):
+        h.db.execute("INSERT INTO bsppaper (day, horse_id, horse, p10, p1, decision, bsp) VALUES"
+                     " ('2026-12-13',?,?,12,12,'bet',13)", (hid, nm))
+    h.db.commit()
+    rows = [{"horse": "Keeper", "pos": 1, "nf": 0}, {"horse": "Toff", "pos": 3, "nf": 0},
+            {"horse": "Claimed", "pos": 5, "nf": 0}]
+    monkeypatch.setattr(replay, "_race_rows", lambda db, rid: rows)
+    monkeypatch.setattr(replay, "_backtest_tokens", lambda db, r: (
+        {"CLAIMER × jockey wins = 7lb, 1-4 wins in 12m"} if r["horse"] == "Claimed" else set()))
+    import re
+    out = re.sub(r" +", " ", replay.rules_replay(h))
+    assert "KEPT under new rules 1 bets · 1 won · +10.0pt" in out
+    assert "cut: Class 1-2 1 bets · 0 won · -1.0pt" in out
+    assert "cut: inexperienced claimer 1 bets" in out
+    assert "everything (old rules) 3 bets · 1 won · +8.0pt" in out
+    assert "+11.8pt" in out  # bot: 1pt at BSP 13, 2% commission
