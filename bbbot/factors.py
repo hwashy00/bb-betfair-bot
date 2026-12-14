@@ -132,6 +132,8 @@ def _add_race(db, rc: dict, in_hist: int) -> None:
 
 def build_index(hist) -> dict:
     db = hist.db
+    # wait (up to 2 min) for other readers/writers instead of dying half-built (14 Dec: 'database is locked')
+    db.execute("PRAGMA busy_timeout = 120000")
     for t in ("runs", "races2"):  # rebuild from scratch so rule changes (comment phrases etc.) apply
         db.execute(f"DROP TABLE IF EXISTS {t}")
     for s in SCHEMA:
