@@ -240,6 +240,13 @@ def parse_match(m: dict) -> tuple[dict, list[tuple]]:
     return row, legs
 
 
+def _year(season_name: str) -> int | None:
+    """'2025', '2025 PC 30 Wigan', 'UK Open 2019', '2019/2020' -> the first 4-digit year in the name."""
+    import re
+    m = re.search(r"(?<!\d)(19|20)\d{2}(?!\d)", season_name or "")
+    return int(m.group(0)) if m else None
+
+
 def _played(m: dict) -> bool:
     h, a = m.get("homeParticipant") or {}, m.get("awayParticipant") or {}
     sh, sa = _num(h.get("score")), _num(a.get("score"))
@@ -285,7 +292,8 @@ def download(db, getter=None, sleep=time.sleep, pause: float = PAUSE, first_year
         seasons = _items(call(f"leagues/{_id(lg, 'leagueID')}/") or {}, "seasonID")
         for s in seasons:
             sname = _name(s, "seasonName")
-            if not sname[:4].isdigit() or int(sname[:4]) < first_year:
+            yr = _year(sname)
+            if yr is None or yr < first_year:
                 continue
             sid = _id(s, "seasonID")
             sleep(pause)

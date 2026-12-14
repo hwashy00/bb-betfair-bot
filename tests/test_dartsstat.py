@@ -118,3 +118,8 @@ def test_download_resumable(monkeypatch):
     st = S.download(db, getter=g, sleep=lambda s: None)
     assert st["matches"] == 0 and st["skipped_known"] == 1 and not any(c.endswith("104326/") for c in calls)
     assert "Players Championships" in S.summary(db)
+
+
+def test_year_from_season_name():
+    assert S._year("2025 PC 30 Wigan") == 2025 and S._year("UK Open 2019") == 2019
+    assert S._year("2019/2020") == 2019 and S._year("Season one") is None and S._year("PC 12345") is None
