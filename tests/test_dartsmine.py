@@ -45,12 +45,14 @@ def test_miner_finds_form_and_luck_is_low():
     luck = float(out.split("by luck: ")[1].split()[0])
     assert both > max(5, 3 * luck)
     assert "form_gap top" in out or "my_form top" in out
+    assert "real best beats 100% of shuffled bests" in out and "VERDICT:" in out and "LOCKED 2026" in out
 
 
 def test_no_edge_means_few_survivors():
     out = M.run(_db(n=6000, edge=0.0), shuffles=3)
     both = int(out.split("pass LEARN + CHECK: ")[1].split()[0])
     assert both <= 15  # pure noise: a handful at most, like the shuffled runs
+    assert "no better than the best luck produces" in out or "beats 100%" not in out
 
 
 def test_cli_writes_report(tmp_path):

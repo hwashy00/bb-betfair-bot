@@ -33,6 +33,9 @@ LEARN_END, CHECK_END = "2024-01-01", "2026-01-01"
 LEARN = {"n": 100, "ae": 1.05, "z": 3.0}
 CHECK = {"n": 40, "ae": 1.03, "z": 1.5}
 QS = (0.10, 0.20)
+LEG_SLOPE = 0.067          # leg-win chance per point of average gap (leg model: 0.335 per 5 points)
+HOLD0 = 0.507              # leg model: an average player throwing first holds 62.4%
+MAX_N = 150                # 'best v best' luck test: rules need this many bets over 2019-2025
 
 
 def _st(db):
@@ -45,12 +48,13 @@ def _st(db):
 class P:
     """One player's running numbers (all from earlier days)."""
     __slots__ = ("n", "al", "alw", "as_", "asw", "co", "cow", "s", "sl", "st", "stw", "fl", "flw", "dn", "dw",
-                 "last", "recent")
+                 "last", "recent", "fin", "finw")
 
     def __init__(self):
         self.n = 0
         self.al = self.alw = self.as_ = self.asw = self.co = self.cow = self.s = self.sl = 0.0
         self.st = self.stw = self.fl = self.flw = self.dn = self.dw = 0.0
+        self.fin = self.finw = 0.0
         self.last = None
         self.recent = deque()
 
@@ -64,7 +68,7 @@ def _feat(p: P, day: str):
             "co": p.co / p.cow if p.cow >= 5 else None, "s180": p.s / p.sl if p.sl >= 30 else None,
             "stage": (p.st / p.stw - p.fl / p.flw) if p.stw >= 5 and p.flw >= 5 else None,
             "clutch": (p.dw + 4) / (p.dn + 8), "rest": min(60, (d0 - p.last).days) if p.last else None,
-            "busy": len(p.recent), "n": p.n}
+            "busy": len(p.recent), "n": p.n, "fin": (p.fin / (p.finw + 5)) if p.finw else 0.0}
 
 
 def _upd(p: P, r, home: bool):
@@ -90,18 +94,55 @@ def _upd(p: P, r, home: bool):
     if sh is not None and sa is not None and not is_sets(league) and abs(sh - sa) == 1 and max(sh, sa) >= 4:
         p.dn += 1
         p.dw += 1 if (sh > sa) == home else 0
+    # finishing: legs won beyond what the two averages say (legs formats) - the clinical-finisher factor
+    op_avg = r[8] if home else r[7]
+    if avg and op_avg and sh is not None and sa is not None and not is_sets(league) and (sh + sa) > 0:
+        share = (sh if home else sa) / (sh + sa)
+        exp_share = 1 / (1 + math.exp(-LEG_SLOPE * (avg - op_avg)))
+        p.fin, p.finw = p.fin * d20 + (share - exp_share), p.finw * d20 + 1
     d0 = date.fromisoformat(day)
     p.last = d0
     p.recent.append(d0)
 
 
 FEATURES = ["avg_gap", "form_gap", "my_form", "co_gap", "s180_gap", "stage_gap", "clutch_gap", "rest_gap", "my_rest",
-            "busy_gap", "h2h", "exp_gap"]
+            "busy_gap", "h2h", "exp_gap", "fin_gap", "model_edge", "steam"]
+
+
+def _bf_open(db, st_names):
+    """(frozenset(statorium pair), day) -> {name: (last pre-play price, won, opening price)}."""
+    from .dartself import name_map
+    rows = defaultdict(list)
+    for mid, day, name, pre, won, opn in db.execute(
+            """SELECT m.market_id, m.day, r.name, r.pre, r.won, r.open FROM dbf m JOIN dbf_run r USING (market_id)
+               WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%' AND r.won IN (0, 1)"""):
+        rows[mid].append((day, norm(name), pre, won, opn))
+    nm = name_map({x[1] for rs in rows.values() for x in rs}, st_names)
+    idx = {}
+    for rs in rows.values():
+        if len(rs) != 2 or not rs[0][2] or not rs[1][2] or rs[0][3] + rs[1][3] != 1:
+            continue
+        a, b = nm.get(rs[0][1], rs[0][1]), nm.get(rs[1][1], rs[1][1])
+        idx[(frozenset((a, b)), rs[0][0])] = {a: (rs[0][2], rs[0][3], rs[0][4]), b: (rs[1][2], rs[1][3], rs[1][4])}
+    return idx
+
+
+def _ours(fm, fo, n, sets):
+    """Leg model (averages only - the structural part) + exact format simulator -> our match chance."""
+    from .dartssim import match_dist, p_win
+    hm = 1 / (1 + math.exp(-(HOLD0 + 5 * LEG_SLOPE * (fm["avg"] - fo["avg"]) / 5)))
+    ho = 1 / (1 + math.exp(-(HOLD0 + 5 * LEG_SLOPE * (fo["avg"] - fm["avg"]) / 5)))
+    return p_win(match_dist(hm, ho, n, sets))
+
+
+def _lg(p):
+    p = min(max(p, 1e-4), 1 - 1e-4)
+    return math.log(p / (1 - p))
 
 
 def collect(db):
     st = _st(db)
-    idx = _bf(db, {norm(r[2]) for r in st} | {norm(r[3]) for r in st})
+    idx = _bf_open(db, {norm(r[2]) for r in st} | {norm(r[3]) for r in st})
     ps = defaultdict(P)
     h2h = defaultdict(lambda: [0, 0])  # frozenset -> [meetings, wins of the alphabetically-first player]
     last_pair = {}
@@ -133,17 +174,26 @@ def collect(db):
             fmt = "sets" if sets else "short" if n <= 6 else "long"
             hh = h2h[key]
             first = min(H, A)
+            ok_fmt = (sets and 2 <= n <= 7) or (not sets and 3 <= n <= 20)
+            p_h = _ours(fh, fa, n, sets) if ok_fmt else None
+            ih, ia = 1 / pr[H][0], 1 / pr[A][0]
+            mk_h = ih / (ih + ia)
             for me, op, fm, fo in ((H, A, fh, fa), (A, H, fa, fh)):
-                price, won = pr[me]
+                price, won, opn = pr[me]
                 if not price or not (1.01 <= price <= CAP):
                     continue
+                ours = (p_h if me == H else 1 - p_h) if p_h is not None else None
+                mk = mk_h if me == H else 1 - mk_h
+                edge = _lg(ours) - _lg(mk) if ours is not None else math.nan
+                steam = math.log(opn / price) if opn and opn > 1 else math.nan  # + = shortened open -> off
                 g = lambda k, fm=fm, fo=fo: (fm[k] - fo[k]) if fm[k] is not None and fo[k] is not None else math.nan
                 mine_w = hh[1] if me == first else hh[0] - hh[1]
                 out.append((day, tier, fmt, price, won, pr[op][0], [
                     fm["avg"] - fo["avg"], g("form"), fm["form"] if fm["form"] is not None else math.nan,
                     g("co"), g("s180"), g("stage") if tier != "floor" else math.nan, g("clutch"), g("rest"),
                     fm["rest"] if fm["rest"] is not None else math.nan, fm["busy"] - fo["busy"],
-                    (mine_w / hh[0] - 0.5) if hh[0] >= 3 else math.nan, math.log(fm["n"] / fo["n"])]))
+                    (mine_w / hh[0] - 0.5) if hh[0] >= 3 else math.nan, math.log(fm["n"] / fo["n"]),
+                    fm["fin"] - fo["fin"], edge, steam]))
         for r in st[i:j]:
             day, league, h, a, sh, sa = r[:6]
             H, A = norm(h), norm(a)
@@ -222,12 +272,14 @@ def _stats(m, won, inv, var, pnl):
     return n, w / e if e else 0.0, (w - e) / math.sqrt(v) if v else 0.0, float(pnl[m].sum()) / n
 
 
-def search(R, won, price, period):
+def search(R, won, price, period, keep_top: int = 0):
+    """-> (rules passing LEARN, rules passing LEARN + CHECK, best z over 2019-2025 [, top rules by that z])."""
     inv = 1 / price
     var = inv * (1 - inv)
     pnl = np.where(won > 0, (price - 1) * (1 - COMM), -1.0)
-    p0, p1 = period == 0, period == 1
-    learn_pass, both = [], []
+    p0, p1, p01 = period == 0, period == 1, period <= 1
+    learn_pass, both, top = [], [], []
+    best = -9.0
     for name, m in R:
         n, ae, z, _ = _stats(m & p0, won, inv, var, pnl)
         if n >= LEARN["n"] and ae >= LEARN["ae"] and z >= LEARN["z"]:
@@ -235,7 +287,15 @@ def search(R, won, price, period):
             n1, ae1, z1, _ = _stats(m & p1, won, inv, var, pnl)
             if n1 >= CHECK["n"] and ae1 >= CHECK["ae"] and z1 >= CHECK["z"]:
                 both.append(name)
-    return learn_pass, both
+        nn, _, zz, _ = _stats(m & p01, won, inv, var, pnl)
+        if nn >= MAX_N:
+            best = max(best, zz)
+            if keep_top:
+                top.append((zz, name))
+    if keep_top:
+        top.sort(reverse=True)
+        return learn_pass, both, best, top[:keep_top]
+    return learn_pass, both, best
 
 
 def shuffled(won, price, years, rng):
@@ -259,12 +319,15 @@ def run(db, shuffles: int = 20, out_path: Path | None = None) -> str:
     conds = conditions(X, period)
     R = rules(conds, seg)
     t1 = time.time()
-    learn_pass, both = search(R, won, price, period)
+    learn_pass, both, best, top = search(R, won, price, period, keep_top=15)
     rng = np.random.default_rng(7)
     luck = [search(R, shuffled(won, price, years, rng), price, period) for _ in range(shuffles)]
-    lp_avg = sum(len(a) for a, _ in luck) / max(1, shuffles)
-    b_avg = sum(len(b) for _, b in luck) / max(1, shuffles)
-    b_max = max((len(b) for _, b in luck), default=0)
+    lp_avg = sum(len(a) for a, _, _ in luck) / max(1, shuffles)
+    b_avg = sum(len(b) for _, b, _ in luck) / max(1, shuffles)
+    b_max = max((len(b) for _, b, _ in luck), default=0)
+    lbest = sorted(x for _, _, x in luck)
+    beat = sum(1 for x in lbest if best > x) / max(1, len(lbest))
+    p95 = lbest[int(0.95 * (len(lbest) - 1))] if lbest else 0.0
     inv = 1 / price
     var = inv * (1 - inv)
     pnl = np.where(won > 0, (price - 1) * (1 - COMM), -1.0)
@@ -275,7 +338,11 @@ def run(db, shuffles: int = 20, out_path: Path | None = None) -> str:
            f"by luck on shuffled results: {lp_avg:.1f} on average",
            f"pass LEARN + CHECK: {len(both)} rules · by luck: {b_avg:.1f} on average (worst shuffle {b_max})",
            ("  -> survivors are mostly LUCK (no more than shuffled results give)" if len(both) <= max(b_avg * 2, b_max)
-            else "  -> MORE survivors than luck gives - worth a look, but check the LOCKED 2026 column"), ""]
+            else "  -> MORE survivors than luck gives - worth a look, but check the LOCKED 2026 column"),
+           f"BEST v BEST: best real rule over 2019-2025 z {best:+.1f} · best rule on shuffled results: 95% of runs "
+           f"under {p95:+.1f} · real best beats {beat:.0%} of shuffled bests",
+           ("  -> the best real rules are BETTER than luck produces - see TOP RULES and their LOCKED 2026 results"
+            if beat >= 0.95 else "  -> the best real rules are no better than the best luck produces"), ""]
     names = dict(R)
     ranked = []
     for nm in both:
@@ -295,6 +362,22 @@ def run(db, shuffles: int = 20, out_path: Path | None = None) -> str:
                    f"ROI {s1[3]:+.0%} · LOCKED {lock}\n    by year {yrs}")
     if not ranked:
         out.append("No rule passed both periods.")
+    out.append("")
+    out.append("TOP RULES by z over 2019-2025 (chosen WITHOUT 2026) - then their LOCKED 2026 result:")
+    locked_ok = 0
+    for zz, nm in top:
+        m = names[nm]
+        s01 = _stats(m & (period <= 1), won, inv, var, pnl)
+        s2 = _stats(m & (period == 2), won, inv, var, pnl)
+        if s2[0] and s2[1] > 1.0:
+            locked_ok += 1
+        lock = f"{s2[0]} A/E {s2[1]:.2f} ROI {s2[3]:+.0%}" if s2[0] else "no 2026 bets"
+        out.append(f"• z {zz:+.1f} · {nm}\n    2019-25 {s01[0]} A/E {s01[1]:.2f} ROI {s01[3]:+.0%} · LOCKED 2026 {lock}")
+    if top:
+        out += ["", f"VERDICT: {locked_ok} of the top {len(top)} rules were still above their price in the locked 2026 "
+                    "year (by luck you'd expect about half). " +
+                ("Worth paper-testing the ones that held up." if beat >= 0.95 and locked_ok >= 0.7 * len(top) else
+                 "Not strong enough to bet - treat as leads at most.")]
     out.append(f"\n(collect {t1 - t0:.0f}s · search + {shuffles} luck runs {time.time() - t1:.0f}s)")
     text = "\n".join(out)
     if out_path:
