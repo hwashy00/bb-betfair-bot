@@ -168,3 +168,10 @@ def test_plan_text(tmp_path):
                     "price": 13.0, "bookie": "B365", "cls": "C5"}], "2026-12-14")
     txt = bspbot.plan_text(h.db, "2026-12-14")
     assert "1 paper bets" in txt and "✅ Naas 15:20 Good One +21%" in txt and "Big Edge – edge 30%+" in txt
+
+
+def test_decide_skips_big_drifter_from_night_price():
+    from bbbot.bspbot import decide
+    assert decide(14.0, 15.0, 0.15, "C4", "", night=10.0) == "drift"
+    assert decide(14.0, 14.0, 0.15, "C4", "", night=10.0) == "bet"
+    assert decide(14.0, 14.0, 0.15, "C4", "") == "bet"

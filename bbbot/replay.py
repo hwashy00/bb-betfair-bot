@@ -278,15 +278,15 @@ def rules_replay(hist) -> str:
         p10, p1, bsp = bot_px.get((day, hid), (None, None, None))
         px = bsp or r.get("bsp") or p1
         if p1 and px and px > 1:
-            dec = decide(p10, p1, edge, cls, flag)
+            dec = decide(p10, p1, edge, cls, flag, price)
             bot.setdefault(dec, []).append((px - 1) * 0.98 if won else -1.0)
     names = {"keep": "KEPT under new rules", "bet": "KEPT under new rules", "c12": "cut: Class 1-2",
              "edge30": "cut: edge 30%+", "flop": "cut: comeback flop", "claimer": "cut: inexperienced claimer",
-             "long": "cut: over 30/1 at 1 min"}
+             "long": "cut: over 30/1 at 1 min", "drift": "cut: drifted 1.5x+ (bot)"}
 
     def table(g):
         out = []
-        for k in ("keep", "bet", "c12", "edge30", "flop", "claimer", "long"):
+        for k in ("keep", "bet", "c12", "edge30", "flop", "claimer", "drift", "long"):
             v = g.get(k)
             if v:
                 out.append(f"  {names[k]:28} {len(v):>4} bets · {sum(1 for x in v if x > 0):>3} won · {sum(v):+7.1f}pt"

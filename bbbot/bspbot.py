@@ -93,7 +93,7 @@ def picks_for(db, day: str) -> list[dict]:
     rows = db.execute("SELECT race_id, horse_id, horse, race, ours, price, cls, flag FROM valuepicks"
                       " WHERE day=? AND COALESCE(watch, 0)=0", (day,)).fetchall()
     return [{"race_id": r, "horse_id": h, "horse": n, "race": rc,
-             "edge": (px * o - 1) if (px and o) else None, "cls": c, "flag": fl or ""}
+             "edge": (px * o - 1) if (px and o) else None, "cls": c, "flag": fl or "", "night": px}
             for r, h, n, rc, o, px, c, fl in rows]
 
 
@@ -119,11 +119,12 @@ def match(picks: list[dict], markets: list[dict]) -> list[dict]:
 
 
 TOP_CLASS = ("C1", "C2")  # Class 1-2 handicaps: -6% at BSP, lost in 2025 AND 2026 and on the random sample
+DRIFT = 1.5  # Harry: 1-min Betfair price 1.5x+ the night-before bookie price - exam: 1.5-2x -14%, 2-3x 0 from 30
 MAX_EDGE = 0.30  # edge 30%+: -11% at BSP (both years, random sample -43%) - fine at night-before prices, not at BSP
 
 
 def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: str | None = None,
-           flag: str = "") -> str:
+           flag: str = "", night: float | None = None) -> str:
     if not p1:
         return "missed"
     if cls in TOP_CLASS:
@@ -135,6 +136,8 @@ def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: 
     if "inexperienced claimer" in (flag or ""):  # 7lb/10lb claimer, 1-4 wins in 12m - our picks -16% to -67% at BSP
         return "claimer"
     # the late-money skip was dropped 13 Dec 2026: on the random sample the skipped horses still made ~+30% at BSP
+    if night and p1 >= night * DRIFT:
+        return "drift"
     if p1 > MAX_PRICE:
         return "long"
     return "bet"
@@ -164,7 +167,7 @@ def plan_text(db, day: str) -> str:
         return str(p["race"]).rsplit(" ", 1)[-1].zfill(5)
     bets = [p for p in picks if not left_out(p)]
     outs = [p for p in picks if left_out(p)]
-    lines = [f"🤖 BOT PLAN {day} · {len(bets)} paper bets at BSP (skipped at the off if over 30/1) · {len(outs)} left out"]
+    lines = [f"🤖 BOT PLAN {day} · {len(bets)} paper bets at BSP (skipped at the off if over 30/1 or drifted 1.5x+ last night's price) · {len(outs)} left out"]
     for p in sorted(bets, key=when):
         e = f" +{p['edge']:.0%}" if p.get("edge") is not None else ""
         lines.append(f"  ✅ {p['race']} {p['horse']}{e}{(' · ' + p['cls']) if p.get('cls') else ''}")
@@ -301,7 +304,7 @@ class Bot:
             p["p1"] = px[0] if px else None
             hold = p.get("kind") == "holdup"
             p["decision"] = (decide_holdup(p["p10"], p["p1"]) if hold
-                             else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls"), p.get("flag", "")))
+                             else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls"), p.get("flag", ""), p.get("night")))
             self.save(p)
             if (not hold and p["decision"] not in ("c12", "edge30", "flop", "claimer")) or p["decision"] == "bet":
                 self.note.send(message(p))
@@ -402,7 +405,8 @@ def _report(hist, since: str, title: str) -> str:
     for table, labels in (("bsppaper", (("bet", "🤖 value paper bets"), ("skip", "skipped"), ("long", "skipped over 30/1"),
                                          ("c12", "skipped Class 1-2"), ("edge30", "skipped edge 30%+"),
                                          ("flop", "skipped comeback flop (won fresh)"),
-                                         ("claimer", "skipped inexperienced claimer"))),
+                                         ("claimer", "skipped inexperienced claimer"),
+                                         ("drift", "skipped drifter (1.5x+ last night's price)"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
                                          ("long", "held-up backed late, over 30/1")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels), since)
