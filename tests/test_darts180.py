@@ -133,3 +133,23 @@ def test_calibration_learns_scale():
     assert cal and 0.65 < cal["k"] < 0.85  # model 30% too high -> k about 1/1.3
     out = X.run(db)
     assert "CALIBRATED MODEL" in out and "learnt: scale k" in out and "FIX total main under" in out
+
+
+def test_player_180s_markets():
+    db = _full_db(n=400)
+    # add a single-player 180s line market for the home player of each event, settled on Statorium's count
+    for i, a, ca in db.execute("SELECT match_id, home, s180_h FROM st_match").fetchall():
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)",
+                   (f"5.{i}", f"E{i}", "PLAYER_180S", db.execute("SELECT day FROM dbf WHERE market_id=?",
+                                                                  (f"1.{i}",)).fetchone()[0],
+                    "", "", "x", f"{a} 180s", "GB"))
+        for x in range(10):
+            ln = x + .5
+            db.executemany("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
+                           [(f"5.{i}", 1, "Over", ln, int(ca > ln), 2.0, 2.0),
+                            (f"5.{i}", 2, "Under", ln, int(ca < ln), 2.0, 2.0)])
+    rows = X.matches_with_markets(db)
+    assert sum(len(m["player"]) for m in rows) == 400 * 20
+    out = X.run(db)
+    assert "events with a settled player-180s market: 400" in out
+    assert "model expected v actual 180s per player-market" in out and "model Poisson" in out

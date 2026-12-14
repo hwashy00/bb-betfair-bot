@@ -86,7 +86,7 @@ def matches_with_markets(db):
             """SELECT m.market_id, m.event_id, m.day, r.name, r.sel, r.pre, r.won FROM dbf m JOIN dbf_run r USING
                (market_id) WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%'"""):
         mo.setdefault(ev, {"day": day, "runners": []})["runners"].append((name, pre, won))
-    out = defaultdict(lambda: {"most": [], "total": []})
+    out = defaultdict(lambda: {"most": [], "total": [], "player": []})
     # settlement check per market: most 180s = exactly one winner; total 180s = exactly one winner per line
     # (voided / abandoned markets come through with every runner lost, or every runner won)
     ok, ok_total_only = set(), set()
@@ -109,10 +109,15 @@ def matches_with_markets(db):
             out[ev]["most"].append(rec)
         elif ml.startswith("total 180") or ml.startswith("match total 180"):  # not per-player totals
             out[ev]["total"].append(rec)
+        elif ml.endswith(" 180s") and mid in ok_total_only:  # over/under lines, one winner per line
+            rec["who"] = norm(mname[:-5])  # "Michael Van Gerwen 180s" -> that player's own count
+            out[ev]["player"].append(rec)
     res = []
     for ev, mk in out.items():
         rs = mo[ev]["runners"]
         if len(rs) != 2 or not rs[0][1] or not rs[1][1]:
+            continue
+        if not mk["most"] and not mk["total"] and not mk["player"]:
             continue
         res.append({"event": ev, "day": mo[ev]["day"], "p": [norm(rs[0][0]), norm(rs[1][0])],
                     "names": [rs[0][0], rs[1][0]], "pre": [rs[0][1], rs[1][1]], **mk})
@@ -423,9 +428,68 @@ def run(db) -> str:
             nr = norm(r["runner"])
             if nr in old:
                 r["runner"] = m["p"][old.index(nr)]
+        for r in m["player"]:  # which of the two players the market is about
+            w = r["who"]
+            r["idx"] = (old.index(w) if w in old else m["p"].index(nm[w]) if nm.get(w) in m["p"] else
+                        next((i for i, x in enumerate(old) if x.split()[-1:] == w.split()[-1:]), None))
     att = attach_rates(rows, st)
     usable = [m for m in att if m["first_to"] and min(m["rn"]) >= RATE_MIN and None not in m["rate"]]
-    return report(att) + "\n" + calib_report(usable) + "\n\n" + market_names(db)
+    return report(att) + "\n" + calib_report(usable) + "\n" + player_report(att) + "\n\n" + market_names(db)
+
+
+def player_report(att) -> str:
+    """Single-player 180s over/under lines ('Michael Van Gerwen 180s')."""
+    out = ["", "=" * 100, "PLAYER 180s markets (one player's own 180s, over/under lines)"]
+    evs = [m for m in att if m["player"]]
+    out.append(f"events with a settled player-180s market: {len(evs)} · markets: "
+               f"{len({r['market_id'] for m in evs for r in m['player']})}")
+    plain, model, actual = defaultdict(list), defaultdict(list), [0, 0.0, 0]
+    for m in evs:
+        ok = m["first_to"] and None not in m["rate"] and min(m["rn"]) >= RATE_MIN
+        lam = None
+        if ok:
+            la, lb = _lams(m)
+        by_mkt = defaultdict(list)
+        for r in m["player"]:
+            by_mkt[r["market_id"]].append(r)
+        for mid, rs in by_mkt.items():
+            i = rs[0].get("idx")
+            lam = (la, lb)[i] if ok and i is not None else None
+            if lam is not None:
+                t = actual_total({"total": rs})
+                if t is not None:
+                    actual[0] += t
+                    actual[1] += lam
+                    actual[2] += 1
+            for r in rs:
+                if not r["pre"] or not (1.01 <= r["pre"] <= CAP):
+                    continue
+                side = "OVER" if "over" in (r["runner"] or "").lower() else "UNDER"
+                b = (m["day"], r["pre"], r["won"])
+                plain[f"every {side}"].append(b)
+                if 1.5 <= r["pre"] <= 3.0:
+                    plain[f"{side} main lines 1.5-3"].append(b)
+                line = _line_of(r)
+                if lam is None or line is None:
+                    continue
+                for tag, rr in (("Poisson", None), ("streaky", 3)):
+                    po = p_over_d(lam, line, rr)
+                    ours = po if side == "OVER" else 1 - po
+                    for edge in (1.10, 1.20):
+                        if ours > 0 and r["pre"] * ours >= edge:
+                            model[f"model {tag:7} {side:5} edge {edge:.2f}"].append(b)
+    out.append("PLAIN CHECKS (no model):")
+    for k in ("every OVER", "every UNDER", "OVER main lines 1.5-3", "UNDER main lines 1.5-3"):
+        out.append(_show(k, plain.get(k, [])))
+    if actual[2]:
+        out.append(f"model expected v actual 180s per player-market: {actual[1] / actual[2]:.2f} v "
+                   f"{actual[0] / actual[2]:.2f} (n{actual[2]})")
+    out.append("MODEL (player's 180s per leg x expected legs; 'streaky' = 180s allowed to swing more):")
+    for k in sorted(model):
+        out.append(_show(k, model[k]))
+    if not model:
+        out.append("  no model bets (players need 10+ earlier Statorium matches and a known format)")
+    return "\n".join(out)
 
 
 def market_names(db) -> str:
