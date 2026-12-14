@@ -144,8 +144,9 @@ def fetch_books(bf, market_ids: list[str]) -> dict[str, dict]:
 # ---------------------------------------------------------------- the loop
 
 class Live:
-    def __init__(self, bf, db, note, model: Model, markets_fn=None, books_fn=None):
+    def __init__(self, bf, db, note, model: Model, markets_fn=None, books_fn=None, hcap=None):
         self.bf, self.db, self.note, self.model = bf, db, note, model
+        self.hcap = hcap  # dartshcaplive.HcapWatch: leg-handicap paper test riding the same loop
         self.markets_fn = markets_fn or (lambda now: fetch_markets(bf, now))
         self.books_fn = books_fn or (lambda ids: fetch_books(bf, ids))
         self.watch: dict[str, dict] = {}
@@ -174,6 +175,11 @@ class Live:
             if b["status"] != "OPEN":
                 continue
             new += self._price(m, b, now)
+        if self.hcap:
+            try:
+                new += self.hcap.step(now, self.watch, books)
+            except Exception as e:  # noqa: BLE001
+                log.warning("darts handicap pass failed: %s", e)
         self._settle()
         return new
 
