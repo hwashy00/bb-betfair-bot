@@ -622,6 +622,15 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             move = ("up in class" if (lc and tc and tc < lc) else "down in class" if (lc and tc and tc > lc)
                     else "same class")
             f["FANCIED FLOP LTO × class move"] = move
+            # Harry (Jubilant): no excuse if it was already fit - a flop on its comeback is forgivable, a flop
+            # with a run under its belt (and a good one before it) is a worry
+            i_last = len(prev) - 1
+            before = prev[i_last - 1] if i_last >= 1 else None
+            first_back = (before is None or (date.fromisoformat(last["date"])
+                                             - date.fromisoformat(before["date"])).days >= 60)
+            fit = ("flop on its comeback run" if first_back else
+                   "flop when fit, after a good run" if _good(before) else "flop when fit, after a poor run")
+            f["FANCIED FLOP LTO × fitness"] = fit
 
     # Harry: the yard's pecking order - a 3rd-string (weak) jockey is a red flag, but an outside booking of a
     # strong jockey who rarely rides for the yard is not the same thing
