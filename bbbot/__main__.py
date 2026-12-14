@@ -974,7 +974,8 @@ def cmd_picks(cfg: Config) -> None:
             lo = left_out({"cls": p.get("cls"), "edge": p.get("edge", p["ours"] * p["price"] - 1),
                            "flag": "|".join(p.get("flags") or [])})
             fl = " ".join(p.get("flags") or [])
-            out.append(f"  {'⏭️' if lo else '✅'} {p['race']} {nm} +{p['ours'] * p['price'] - 1:.0%}"
+            out.append(f"  {'⏭️' if lo else '✅'} {p['race']} {nm} {p['price']:.2f} {p.get('bookie') or ''}"
+                       f" (min {1.10 / p['ours']:.2f}) +{p['ours'] * p['price'] - 1:.0%}"
                        f"{' · ' + p['cls'] if p.get('cls') else ''}{' · ' + fl if fl else ''}{' – ' + lo if lo else ''}")
         gone = sorted(logged - set(now))
         new = sorted(set(now) - logged)
