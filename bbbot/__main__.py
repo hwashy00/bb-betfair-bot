@@ -1255,6 +1255,13 @@ def cmd_bspbot(cfg: Config) -> None:
     from .notify import Notifier
 
     base = Path(cfg.db_path).resolve().parent
+    if "--plan" in sys.argv:  # just today's plan: print it and send it to Telegram (no Betfair, no bets)
+        from .bspbot import plan_text
+        day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), _d.today().isoformat())
+        txt = plan_text(History(str(base / "history.sqlite")).db, day)
+        print(txt)
+        Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(txt)
+        return
     Bot(_bf(cfg), History(str(base / "history.sqlite")).db, Notifier(cfg.telegram_token, cfg.telegram_chat_id),
         _d.today().isoformat()).run()
 

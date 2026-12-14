@@ -156,3 +156,15 @@ def test_save_retries_when_db_locked(tmp_path):
     assert p.get("_dirty") and real.execute("SELECT COUNT(*) FROM bsppaper").fetchone()[0] == 0
     bot.step([p], t0 + timedelta(minutes=2))                  # retried
     assert real.execute("SELECT bsp FROM bsppaper").fetchone()[0] == 9.4 and not p.get("_dirty")
+
+
+def test_plan_text(tmp_path):
+    from bbbot import values
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    values.log(h, [{"race_id": "r1", "horse_id": "a", "horse": "Good One", "race": "Naas 15:20", "ours": 0.11, "price": 11.0,
+                    "bookie": "Sky", "cls": "IRE"},
+                   {"race_id": "r2", "horse_id": "b", "horse": "Big Edge", "race": "Plumpton 14:30", "ours": 0.11,
+                    "price": 13.0, "bookie": "B365", "cls": "C5"}], "2026-12-14")
+    txt = bspbot.plan_text(h.db, "2026-12-14")
+    assert "1 paper bets" in txt and "✅ Naas 15:20 Good One +21%" in txt and "Big Edge – edge 30%+" in txt

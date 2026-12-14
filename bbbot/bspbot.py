@@ -140,6 +140,41 @@ def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: 
     return "bet"
 
 
+def left_out(p: dict) -> str | None:
+    """Why a value pick is left out before racing (the 30/1 cap is only known at 1 min)."""
+    if p.get("cls") in TOP_CLASS:
+        return "Class 1-2"
+    if (p.get("edge") or 0) >= MAX_EDGE:
+        return "edge 30%+"
+    fl = p.get("flag") or ""
+    if "flopped on comeback" in fl:
+        return "flopped on comeback, has won fresh"
+    if "inexperienced claimer" in fl:
+        return "inexperienced claimer"
+    return None
+
+
+def plan_text(db, day: str) -> str:
+    """Today's value list as the bot will play it: bets (at BSP, unless over 30/1 at 1 min) and left-outs, by time."""
+    picks = picks_for(db, day)
+    if not picks:
+        return f"🤖 Bot plan {day}: nothing on the value list"
+
+    def when(p):
+        return str(p["race"]).rsplit(" ", 1)[-1].zfill(5)
+    bets = [p for p in picks if not left_out(p)]
+    outs = [p for p in picks if left_out(p)]
+    lines = [f"🤖 BOT PLAN {day} · {len(bets)} paper bets at BSP (skipped at the off if over 30/1) · {len(outs)} left out"]
+    for p in sorted(bets, key=when):
+        e = f" +{p['edge']:.0%}" if p.get("edge") is not None else ""
+        lines.append(f"  ✅ {p['race']} {p['horse']}{e}{(' · ' + p['cls']) if p.get('cls') else ''}")
+    if outs:
+        lines.append("Left out:")
+        for p in sorted(outs, key=when):
+            lines.append(f"  ⏭️ {p['race']} {p['horse']} – {left_out(p)}")
+    return "\n".join(lines)
+
+
 def decide_holdup(p10: float | None, p1: float | None) -> str:
     """Held-up horse: paper bet only if the money came - 10%+ shorter at 1 min than at 10 min."""
     if not p1 or not p10:
@@ -283,6 +318,10 @@ class Bot:
                    for p in picks)
 
     def run(self, poll: float = 20.0, stop_hour_utc: int = 22) -> None:
+        try:  # the day's plan first, so the bets can be followed (and copied) before racing
+            self.note.send(plan_text(self.db, self.day))
+        except Exception:  # noqa: BLE001
+            log.exception("bspbot plan")
         picks = self.load()
         if not picks:
             log.info("bspbot: nothing on the value list for %s", self.day)
