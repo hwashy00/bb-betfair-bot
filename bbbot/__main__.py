@@ -961,6 +961,28 @@ def cmd_picks(cfg: Config) -> None:
         if "--send" in sys.argv:
             Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(fmsg[:3900])
         return
+    if "--preview" in sys.argv:  # price the day with the CURRENT model + flags, compare with the logged list, log nothing
+        from . import values
+        from .bspbot import left_out
+        model = values.load(base)
+        vp = values.todays(h, api, model, day)
+        logged = {r[0] for r in h.db.execute("SELECT horse FROM valuepicks WHERE day=? AND COALESCE(watch,0)=0", (day,))}
+        now = {p["horse"]: p for p in vp if not p.get("watch")}
+        out = [f"🔎 PREVIEW {day} with the current model (fitted {model.get('fitted')}) at the bookies' prices NOW"
+               " - nothing logged, the bot still plays last night's list"]
+        for nm, p in sorted(now.items(), key=lambda kv: kv[1]["race"]):
+            lo = left_out({"cls": p.get("cls"), "edge": p.get("edge", p["ours"] * p["price"] - 1),
+                           "flag": "|".join(p.get("flags") or [])})
+            fl = " ".join(p.get("flags") or [])
+            out.append(f"  {'⏭️' if lo else '✅'} {p['race']} {nm} +{p['ours'] * p['price'] - 1:.0%}"
+                       f"{' · ' + p['cls'] if p.get('cls') else ''}{' · ' + fl if fl else ''}{' – ' + lo if lo else ''}")
+        gone = sorted(logged - set(now))
+        new = sorted(set(now) - logged)
+        out.append(f"On last night's list but NOT now ({len(gone)}): " + (", ".join(gone) or "none"))
+        out.append(f"New now, not on last night's list ({len(new)}): " + (", ".join(new) or "none"))
+        out.append("(Prices have moved since last night, so some changes are the price, not the model.)")
+        print("\n".join(out))
+        return
     picks = corepicks.todays(h, api, day)
     corepicks.log(h, picks, day)
     print(corepicks.text(picks, when))
@@ -2159,6 +2181,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
+    ap.add_argument("--preview", action="store_true", help="picks: price the day with the current model, log nothing")
     ap.add_argument("--plan", action="store_true", help="bspbot: print + send today's plan only (no Betfair, no bets)")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco"])
