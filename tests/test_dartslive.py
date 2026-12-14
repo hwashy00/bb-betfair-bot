@@ -116,3 +116,17 @@ def test_comp_match():
     assert not L._comp_match("world championship", "Womens World Championship")
     assert not L._comp_match("world championship", "WDF World Youth Championship")
     assert not L._comp_match("world championship", "MODUS Super Series")
+
+
+def test_stats_card():
+    from bbbot import dartsstat
+    db = sqlite3.connect(":memory:")
+    dartsstat.ensure(db)
+    db.execute("INSERT INTO st_match (match_id, day, home, away, avg_h, avg_a, s180_h, s180_a, coacc_h, coacc_a, "
+               "score_h, score_a, legs) VALUES (1,'2026-11-01','Anna Smith','Bob Jones',99.0,92.0,4,1,45.0,35.0,6,4,10)")
+    st = L.player_stats(db)
+    assert st["anna smith"]["s180_leg"] == 0.4 and st["bob jones"]["co"] == 35.0
+    mk = [dict(MARKETS[0], competition="World Darts Championship", event_id="E1")]
+    out = L.stats_card(mk, st, {"E1": [("Most 180s", [("Anna Smith", 1.8, 50.0), ("Bob Jones", 2.6, 20.0)])]})
+    assert "Anna Smith: avg 99.0 · 180s/leg 0.40 · checkout 45% (1 matches)" in out
+    assert "Most 180s: Anna Smith 1.80 (£50)" in out

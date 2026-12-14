@@ -2045,6 +2045,9 @@ def cmd_dartslive(cfg: Config) -> None:
         print(txt)
         note.send(txt)
         return
+    if "--stats" in sys.argv:  # stats card: avg, 180s per leg, checkout % + Betfair 180s markets
+        print(dartslive.send_stats_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
+        return
     if "--card" in sys.argv:  # every upcoming match with our price and EV (default: World Championship only)
         print(dartslive.send_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
         return

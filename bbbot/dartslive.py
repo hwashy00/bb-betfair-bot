@@ -18,6 +18,7 @@ Everything goes in darts.sqlite (table dl_alert), never history.sqlite. `dartsli
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -114,6 +115,7 @@ def fetch_markets(bf, now: datetime, ahead: timedelta = START_AHEAD) -> list[dic
         market_projection=["EVENT", "RUNNER_DESCRIPTION", "MARKET_START_TIME", "COMPETITION"],
         max_results=500)
     return [{"market_id": c.market_id, "event": c.event.name if c.event else "",
+             "event_id": c.event.id if c.event else "",
              "competition": c.competition.name if getattr(c, "competition", None) else "",
              "start": c.market_start_time.replace(tzinfo=timezone.utc) if c.market_start_time else None,
              "runners": [(r.selection_id, r.runner_name) for r in c.runners]} for c in cats]
@@ -365,6 +367,98 @@ def send_card(bf, db, note, competition: str | None = "world championship", hour
     markets = fetch_markets(bf, now, ahead=timedelta(hours=hours))
     books = fetch_books(bf, [m["market_id"] for m in markets]) if markets else {}
     txt = card(markets, books, model, competition, now)
+    for i in range(0, len(txt), 3800):
+        note.send(txt[i:i + 3800])
+    return txt
+
+
+# ---------------------------------------------------------------- stats card (Statorium) for upcoming matches
+
+STATS_RECENT = 20
+
+
+def player_stats(db, recent: int = STATS_RECENT) -> dict:
+    """norm(name) -> recent Statorium form: average, 180s per leg, checkout %, matches used."""
+    from .dartsstat import ensure as st_ensure
+    st_ensure(db)
+    rows = db.execute("""SELECT day, home, away, avg_h, avg_a, s180_h, s180_a, coacc_h, coacc_a, score_h, score_a,
+                                legs FROM st_match WHERE day != '' ORDER BY day""").fetchall()
+    per = {}
+    for day, h, a, ah, aa, sh, sa, ch, ca, gh, ga, legs in rows:
+        n_legs = legs or ((gh or 0) + (ga or 0))
+        for name, avg, s180, co in ((h, ah, sh, ch), (a, aa, sa, ca)):
+            per.setdefault(norm(name), []).append((avg, s180, co, n_legs))
+    out = {}
+    for name, ms in per.items():
+        last = ms[-recent:]
+        avgs = [x[0] for x in last if x[0]]
+        legs = sum(x[3] for x in last if x[1] is not None and x[3])
+        s180 = sum(x[1] for x in last if x[1] is not None and x[3])
+        cos = [x[2] for x in last if x[2] is not None]
+        out[name] = {"n": len(last), "avg": sum(avgs) / len(avgs) if avgs else None,
+                     "s180_leg": s180 / legs if legs else None, "co": sum(cos) / len(cos) if cos else None}
+    return out
+
+
+def _fmt(st) -> str:
+    if not st:
+        return "no Statorium history"
+    parts = [f"avg {st['avg']:.1f}" if st["avg"] else "avg -",
+             f"180s/leg {st['s180_leg']:.2f}" if st["s180_leg"] is not None else "180s/leg -",
+             f"checkout {st['co']:.0f}%" if st["co"] is not None else "checkout -"]
+    return " · ".join(parts) + f" ({st['n']} matches)"
+
+
+def fetch_180_markets(bf, event_ids: list[str]) -> dict:
+    """event id -> [(market name, [(runner, best back, size)])] for every market with '180' in its name."""
+    if not event_ids:
+        return {}
+    f = bf.filters
+    cats = bf.client.betting.list_market_catalogue(
+        filter=f.market_filter(event_ids=event_ids), market_projection=["EVENT", "RUNNER_DESCRIPTION"],
+        max_results=500)
+    cats = [c for c in cats if "180" in (c.market_name or "")]
+    books = fetch_books(bf, [c.market_id for c in cats]) if cats else {}
+    out = defaultdict(list)
+    for c in cats:
+        b = books.get(c.market_id, {})
+        rs = [(r.runner_name, (b.get("runners", {}).get(r.selection_id) or {}).get("back"),
+               (b.get("runners", {}).get(r.selection_id) or {}).get("size")) for r in c.runners]
+        out[c.event.id if c.event else ""].append((c.market_name, rs))
+    return out
+
+
+def stats_card(markets, stats, m180, competition="world championship") -> str:
+    names = set(stats)
+    lines = []
+    for m in markets:
+        if len(m["runners"]) != 2 or "- test" in m["event"].lower():
+            continue
+        if competition and not _comp_match(competition, m.get("competition") or ""):
+            continue
+        (_, n0), (_, n1) = m["runners"]
+        nm = name_map({norm(n0), norm(n1)}, names)
+        s0, s1 = stats.get(nm.get(norm(n0), "")), stats.get(nm.get(norm(n1), ""))
+        start = m["start"].strftime("%a %H:%M") if m["start"] else ""
+        txt = [f"{n0} v {n1} · {start}", f"  {n0}: {_fmt(s0)}", f"  {n1}: {_fmt(s1)}"]
+        for mname, rs in m180.get(m.get("event_id", ""), []):
+            txt.append(f"  {mname}: " + " · ".join(f"{r} {b:.2f} (£{z:.0f})" if b else f"{r} -" for r, b, z in rs))
+        lines.append("\n".join(txt))
+    head = ("📊 DARTS STATS CARD - last 20 matches on record (Statorium)\n"
+            "180s/leg x legs played = expected 180s. Checkout = checkout accuracy.")
+    return head + "\n\n" + ("\n\n".join(lines) if lines else "No upcoming matches found.")
+
+
+def send_stats_card(bf, db, note, competition="world championship", hours: float = 36) -> str:
+    now = datetime.now(timezone.utc)
+    markets = fetch_markets(bf, now, ahead=timedelta(hours=hours))
+    ev_ids = sorted({m.get("event_id") for m in markets if m.get("event_id")})
+    try:
+        m180 = fetch_180_markets(bf, ev_ids)
+    except Exception as e:  # noqa: BLE001
+        log.warning("180s markets failed: %s", e)
+        m180 = {}
+    txt = stats_card(markets, player_stats(db), m180, competition)
     for i in range(0, len(txt), 3800):
         note.send(txt[i:i + 3800])
     return txt
