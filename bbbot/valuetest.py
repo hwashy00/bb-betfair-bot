@@ -833,6 +833,7 @@ def _full_rule_by_period(db, d, ii, y, fs, pb, samp=None) -> list[str]:
                        ("no skips, random sample only", base & samp), ("30/1 cap only, random sample", base & (p1 <= 31) & samp)):
             out.append(f"    {lab:32} " + stat(m) + f" · exam only {stat(m & (days >= BLEND_END[:7]))}")
     out += _core_mark_section(d, ii, y, fs, bs, days, base & (p1 <= 31), samp)
+    out += _todays_bot_section(d, ii, y, fs, pb, bs, p1, p10, days, base, samp)
     out += _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, base & (p1 <= 31), samp)
     gap = pb * fs
     core = (p1 > 1) & (fs >= 5) & (fs <= 20) & hc
@@ -887,6 +888,48 @@ def _per_race_section(d, ii, y, bs, gap, days, bot, samp) -> list[str]:
     out.append(stat(bot & (count == 1), "race with 1 pick"))
     out.append(stat(bot & (count == 2), "race with 2 picks"))
     out.append(stat(bot & (count >= 3), "race with 3+ picks"))
+    return out
+
+
+def _todays_bot_section(d, ii, y, fs, pb, bs, p1, p10, days, base, samp=None) -> list[str]:
+    """The bot EXACTLY as it runs today: every skip in bspbot.decide (Class 1-2, edge 30%+, comeback flop, claimer,
+    big trip change, fit flop, never travelled, drifter 1.5x+ the night-before price, over 30/1), flags rebuilt
+    from the factors. What each skip cut, and what's left, by year, at BSP and the night-before price."""
+    from .bspbot import decide
+    from .values import flags
+    flat, offs, *_ = d.arrays()
+    n = len(ii)
+    cb = np.array(d.cband, dtype=object)[ii] if d.cband else np.array(["?"] * n, dtype=object)
+    gap = pb * fs
+    dec = np.array([""] * n, dtype=object)
+    for j, i in enumerate(ii):
+        if not base[j]:
+            continue
+        toks = {d.names[t] for t in flat[offs[i]:offs[i + 1]]}
+        cls = "C1" if str(cb[j]).startswith("Class 1-2") else "C4"
+        dec[j] = decide(p10[j] if p10[j] > 1 else None, p1[j], gap[j] - 1, cls, "|".join(flags({"toks": toks})), fs[j])
+    y25, y26 = (days >= "2025-03") & (days < "2026-01"), days >= "2026-01"
+
+    def st(m):
+        k = int(m.sum())
+        if k < 10:
+            return f"n{k:<4}"
+        rb = np.where(y[m] > 0, (bs[m] - 1) * 0.98, -1.0)
+        rn = np.where(y[m] > 0, fs[m] - 1, -1.0)
+        return f"n{k:<4} won {int((y[m] > 0).sum()):<3} BSP {rb.mean():+5.0%} {rb.sum():+5.0f}pt · night-before {rn.mean():+5.0%}"
+    names = {"bet": "KEPT (bets)", "c12": "cut Class 1-2", "edge30": "cut edge 30%+", "flop": "cut comeback flop",
+             "claimer": "cut claimer", "trip": "cut big trip change", "fitflop": "cut fit flop, poor run before",
+             "notrav": "cut never travelled", "drift": "cut drifter 1.5x+", "long": "cut over 30/1"}
+    out = ["", "TODAY'S BOT, EVERY RULE (what each skip cut, and the bets left), at BSP:"]
+    for k, lab in names.items():
+        m = dec == k
+        if not m.any():
+            continue
+        out.append(f"  {lab:30} all {st(m)}")
+        out.append(f"  {'':30} 2025 {st(m & y25)} | 2026 {st(m & y26)}"
+                   + (f" | random {st(m & samp)}" if samp is not None else ""))
+    m = dec != ""
+    out.append(f"  {'everything, no skips':30} all {st(m)}" + (f" | random {st(m & samp)}" if samp is not None else ""))
     return out
 
 
