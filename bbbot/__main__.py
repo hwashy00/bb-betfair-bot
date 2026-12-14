@@ -2159,6 +2159,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
+    ap.add_argument("--plan", action="store_true", help="bspbot: print + send today's plan only (no Betfair, no bets)")
     ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco"])
     ap.add_argument("-v", "--verbose", action="store_true")
