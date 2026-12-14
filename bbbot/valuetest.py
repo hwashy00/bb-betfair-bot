@@ -844,6 +844,45 @@ def _full_rule_by_period(db, d, ii, y, fs, pb, samp=None) -> list[str]:
     return out
 
 
+def _per_race_section(d, ii, y, bs, gap, days, bot, samp) -> list[str]:
+    """Several picks in one race: back them all, or only the biggest edge(s)? Profit, ROI and how bumpy it is
+    (worst day, spread of daily P/L) - every loser in a multi-pick race counts."""
+    rid = np.array([d.rid[i] for i in ii], dtype=object)
+    pl = np.where(y > 0, (bs - 1) * 0.98, -1.0)
+    idx = np.flatnonzero(bot)
+    by_race: dict = {}
+    for j in idx:
+        by_race.setdefault(rid[j], []).append(j)
+    rank = np.full(len(ii), 99)
+    count = np.zeros(len(ii), int)
+    for js in by_race.values():
+        for k, j in enumerate(sorted(js, key=lambda j: -gap[j])):
+            rank[j] = k + 1
+            count[j] = len(js)
+
+    def stat(m, lab):
+        k = int(m.sum())
+        if k < 15:
+            return f"    {lab:34} n{k} (too few)"
+        daily: dict = {}
+        for j in np.flatnonzero(m):
+            daily[days[j]] = daily.get(days[j], 0.0) + pl[j]
+        dv = np.array(list(daily.values()))
+        rs = m & samp if samp is not None else m
+        extra = f" · random sample n{int(rs.sum())} {pl[rs].mean():+.0%}" if samp is not None and rs.sum() >= 15 else ""
+        return (f"    {lab:34} n{k:<5} won {int((y[m] > 0).sum()):<4} · BSP {pl[m].mean():+.1%} · {pl[m].sum():+.0f}pt"
+                f" · worst day {dv.min():+.0f}pt · daily swing ±{dv.std():.1f}pt{extra}")
+    out = ["", "PICKS PER RACE - the full bot's bets (30/1 cap), ROI at BSP, every loser counted:"]
+    out.append(stat(bot, "back them ALL"))
+    out.append(stat(bot & (rank <= 2), "max 2 per race (biggest edges)"))
+    out.append(stat(bot & (rank <= 1), "max 1 per race (biggest edge)"))
+    out.append("  by how many of our picks were in the race:")
+    out.append(stat(bot & (count == 1), "race with 1 pick"))
+    out.append(stat(bot & (count == 2), "race with 2 picks"))
+    out.append(stat(bot & (count >= 3), "race with 3+ picks"))
+    return out
+
+
 def _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, bot, samp=None) -> list[str]:
     """Every bet the NEW bot makes (value pick, 30/1 cap, no late skip) split every useful way, 2025 vs 2026.
     A filter is only worth having if the group loses in BOTH years - one bad year is noise."""
@@ -878,7 +917,8 @@ def _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, bot, samp=None) -> lis
                ("FIELD 16+", field >= 16),
                ("LAST 10 MIN backed 10%+", late), ("LAST 10 MIN drifted 10%+", drift), ("LAST 10 MIN steady", ~late & ~drift)]
     groups += [(f"STYLE {k}", sty == k) for k in ("F", "P", "M", "H")]
-    out = ["", "BOT FILTER HUNT - every bet the NEW bot makes (no late skip, 30/1 cap), ROI at BSP. "
+    out = _per_race_section(d, ii, y, bs, gap, days, bot, samp)
+    out += ["", "BOT FILTER HUNT - every bet the NEW bot makes (no late skip, 30/1 cap), ROI at BSP. "
            "Cut a group only if it loses in BOTH 2025 and 2026 (✂️). One bad year = noise:",
            f"    {'group':28} {'all':>12}   {'2025':>12}   {'2026':>12}" + ("   random sample" if samp is not None else "")]
     for lab, g in groups:
