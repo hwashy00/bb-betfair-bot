@@ -162,3 +162,17 @@ def test_player_180s_markets():
     assert "model expected v actual 180s per player-market" in out
     assert zeros == 0 or "confirmed by Statorium: 0)" not in out
     assert X._is_over(".5 180s or more") and X._is_over("Over 4.5") and not X._is_over("Under 4.5")
+
+
+def test_cold_spells():
+    db = _db(n=900)
+    db.execute("UPDATE dbf_run SET pre=2.0 WHERE market_id LIKE '2.%' AND sel=1")  # home = most-180s favourite
+    out = X.run(db)
+    assert "DO COLD / HOT 180s SPELLS LAST?" in out and "normal 0.85-1.15" in out
+    sec = out.split("COLD FAVOURITES")[1]
+    n_all = int(sec.split("all: back underdog")[1].split()[0][1:])
+    assert n_all > 300 and "fav cold (<0.85): back underdog" in sec
+    # steady players (fixed true rate): spells don't last -> 'next match' near normal for every bucket
+    for ln in out.split("SPELLS LAST?")[1].splitlines()[2:7]:
+        if "next match" in ln:
+            assert 0.8 < float(ln.split("next match")[1].split("x")[0]) < 1.2

@@ -146,6 +146,9 @@ def attach_rates(ms, st_rows):
     m['first_to'] = format of this match from its Statorium record (None if not found / sets)."""
     dec = 0.5 ** (1 / RATE_HL)
     s180, legs, n = defaultdict(float), defaultdict(float), defaultdict(int)
+    # cold/hot: recent (half-life COLD_SHORT matches) v normal level (half-life COLD_LONG)
+    ds, dl = 0.5 ** (1 / COLD_SHORT), 0.5 ** (1 / COLD_LONG)
+    ss, ls, sl, ll = (defaultdict(float) for _ in range(4))
     by_pair = defaultdict(list)
     for r in st_rows:
         by_pair[frozenset((norm(r[1]), norm(r[2])))].append(r)
@@ -171,6 +174,8 @@ def attach_rates(ms, st_rows):
             a, b = out[k]["p"]
             out[k]["rate"] = tuple(s180[x] / legs[x] if legs[x] else None for x in (a, b))
             out[k]["rn"] = (n[a], n[b])
+            out[k]["form"] = tuple((ss[x] / ls[x]) / (sl[x] / ll[x]) if ls[x] and sl[x] and ll[x] else None
+                                   for x in (a, b))  # recent 180s rate / normal rate (0.7 = 30% down)
             fmt = None
             for r in by_pair.get(frozenset((a, b)), []):
                 if abs((date.fromisoformat(r[0]) - date.fromisoformat(out[k]["day"])).days) <= TWIN_DAYS:
@@ -189,6 +194,61 @@ def attach_rates(ms, st_rows):
                 s180[name] = s180[name] * dec + c
                 legs[name] = legs[name] * dec + n_legs
                 n[name] += 1
+                ss[name] = ss[name] * ds + c
+                ls[name] = ls[name] * ds + n_legs
+                sl[name] = sl[name] * dl + c
+                ll[name] = ll[name] * dl + n_legs
+    return out
+
+
+COLD_SHORT = 3   # 'recent' = last few matches
+COLD_LONG = 40   # 'normal level'
+COLD_MIN = 15    # matches on record before a player counts
+
+
+def persistence(st_rows) -> list[str]:
+    """Statorium only: do cold/hot 180s spells carry on into the next match? actual / normal rate by recent form."""
+    ds, dl = 0.5 ** (1 / COLD_SHORT), 0.5 ** (1 / COLD_LONG)
+    ss, ls, sl, ll, n = (defaultdict(float) for _ in range(5))
+    cells = defaultdict(lambda: [0, 0.0, 0.0])  # n, sum actual 180s, sum expected at normal rate
+    i = 0
+    while i < len(st_rows):
+        day = st_rows[i][0]
+        j = i
+        while j < len(st_rows) and st_rows[j][0] == day:
+            j += 1
+        todo = []
+        for r in st_rows[i:j]:
+            _, h, aw, sh, sa, gh, ga, lg = r
+            legs = lg or ((gh or 0) + (ga or 0))
+            if not legs:
+                continue
+            for name, c in ((norm(h), sh), (norm(aw), sa)):
+                if n[name] >= COLD_MIN and sl[name] and ll[name] and ls[name] and sl[name] / ll[name] > 0.05:
+                    normal = sl[name] / ll[name]
+                    ratio = (ss[name] / ls[name]) / normal
+                    b = ("very cold (under 0.7)" if ratio < 0.7 else "cold 0.7-0.85" if ratio < 0.85 else
+                         "normal 0.85-1.15" if ratio <= 1.15 else "hot 1.15-1.3" if ratio <= 1.3 else
+                         "very hot (over 1.3)")
+                    cl = cells[b]
+                    cl[0] += 1
+                    cl[1] += c
+                    cl[2] += normal * legs
+                todo.append((name, c, legs))
+        for name, c, legs in todo:
+            ss[name] = ss[name] * ds + c
+            ls[name] = ls[name] * ds + legs
+            sl[name] = sl[name] * dl + c
+            ll[name] = ll[name] * dl + legs
+            n[name] += 1
+        i = j
+    out = ["DO COLD / HOT 180s SPELLS LAST? (Statorium, every match, players with 15+ matches on record)",
+           f"  recent = last ~{COLD_SHORT} matches v normal = last ~{COLD_LONG}. 'next match' = 180s actually hit "
+           f"next time as a share of his normal rate (1.00 = straight back to normal, same as recent = it lasts)"]
+    for b in ("very cold (under 0.7)", "cold 0.7-0.85", "normal 0.85-1.15", "hot 1.15-1.3", "very hot (over 1.3)"):
+        c = cells.get(b)
+        if c and c[2]:
+            out.append(f"  {b:24} n{c[0]:<7} next match {c[1] / c[2]:.2f} x normal")
     return out
 
 
@@ -287,7 +347,54 @@ def report(rows) -> str:
         out.append(_show(k, groups[k]))
     if not groups:
         out.append("  no model bets (need the side-markets download and Statorium data to overlap)")
+    out += cold_report(rows)
     return "\n".join(out)
+
+
+def cold_report(rows) -> list[str]:
+    """Most 180s: back the underdog when the favourite (shorter most-180s price) has gone cold, and checks."""
+    g = defaultdict(list)
+    for m in rows:
+        f = m.get("form")
+        if not f or None in f or min(m.get("rn") or (0, 0)) < COLD_MIN:
+            continue
+        pr = {}
+        for r in m["most"]:
+            nr = norm(r["runner"])
+            if nr in m["p"] and r["pre"]:
+                pr[m["p"].index(nr)] = r
+        if len(pr) != 2 or pr[0]["pre"] == pr[1]["pre"]:
+            continue
+        fav = 0 if pr[0]["pre"] < pr[1]["pre"] else 1
+        dog = 1 - fav
+        bf = (m["day"], pr[fav]["pre"], pr[fav]["won"])
+        bd = (m["day"], pr[dog]["pre"], pr[dog]["won"])
+        if not (1.01 <= pr[dog]["pre"] <= CAP):
+            continue
+        g["all: back underdog"].append(bd)
+        g["all: back favourite"].append(bf)
+        if f[fav] < 0.85:
+            g["fav cold (<0.85): back underdog"].append(bd)
+            g["fav cold (<0.85): back favourite"].append(bf)
+        if f[fav] < 0.7:
+            g["fav very cold (<0.7): back underdog"].append(bd)
+            g["fav very cold (<0.7): back favourite"].append(bf)
+        if f[dog] > 1.15:
+            g["dog hot (>1.15): back underdog"].append(bd)
+        if f[fav] < 0.85 and f[dog] > 1.0:
+            g["fav cold + dog above normal: underdog"].append(bd)
+        if f[fav] > 1.15:
+            g["fav hot (>1.15): back underdog"].append(bd)
+        if f[dog] < 0.85:
+            g["dog cold (<0.85): back underdog"].append(bd)
+    out = ["", "MOST 180s - COLD FAVOURITES (favourite = shorter most-180s price; recent 180s rate v his normal; "
+               f"both players {COLD_MIN}+ matches)"]
+    for k in ("all: back underdog", "all: back favourite", "fav cold (<0.85): back underdog",
+              "fav cold (<0.85): back favourite", "fav very cold (<0.7): back underdog",
+              "fav very cold (<0.7): back favourite", "fav cold + dog above normal: underdog",
+              "dog hot (>1.15): back underdog", "fav hot (>1.15): back underdog", "dog cold (<0.85): back underdog"):
+        out.append(_show(k, g.get(k, [])))
+    return out
 
 
 # ---------------------------------------------------------------- calibration (train before SPLIT, test after)
@@ -456,8 +563,10 @@ def run(db) -> str:
             r["idx"] = (old.index(w) if w in old else m["p"].index(nm[w]) if nm.get(w) in m["p"] else
                         next((i for i, x in enumerate(old) if x.split()[-1:] == w.split()[-1:]), None))
     att = attach_rates(rows, st)
+    persist = "\n".join([""] + persistence(st))
     usable = [m for m in att if m["first_to"] and min(m["rn"]) >= RATE_MIN and None not in m["rate"]]
-    return report(att) + "\n" + calib_report(usable) + "\n" + player_report(att) + "\n\n" + market_names(db)
+    return (report(att) + "\n" + persist + "\n" + calib_report(usable) + "\n" + player_report(att) + "\n\n"
+            + market_names(db))
 
 
 def player_report(att) -> str:
