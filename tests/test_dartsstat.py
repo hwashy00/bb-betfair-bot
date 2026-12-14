@@ -47,3 +47,9 @@ def test_no_key_and_masked_errors(monkeypatch):
         raise OSError(f"401 for url {url}?apikey={params['apikey']}")
     out = S.probe(getter=bad, sleep=lambda s: None)
     assert "ERROR" in out and "SECRET123" not in out and "***" in out
+
+
+def test_raw_shown_when_no_leagues(monkeypatch):
+    monkeypatch.setenv("STATORIUM_KEY", "SECRET123")
+    out = S.probe(getter=lambda url, params: {"error": "no access", "token": "SECRET123"}, sleep=lambda s: None)
+    assert "leagues available: 0" in out and "no access" in out and "SECRET123" not in out

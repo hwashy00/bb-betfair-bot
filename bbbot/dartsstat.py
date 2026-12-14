@@ -88,10 +88,16 @@ def probe(getter=None, sleep=time.sleep) -> str:
         return "No STATORIUM_KEY in /opt/bbbot/.env yet - add it with the hidden-input command, then restart."
     out = ["STATORIUM DARTS API PROBE (key masked)"]
     try:
-        leagues = _dicts(get("leagues/", getter), "leagueID")
+        raw = get("leagues/", getter)
     except RuntimeError as e:
         return "\n".join(out + [f"leagues: ERROR {e}"])
+    leagues = _dicts(raw, "leagueID") or _dicts(raw, "id")
     out.append(f"leagues available: {len(leagues)}")
+    if not leagues:
+        import json
+        out.append("raw answer (first 1500 characters, key masked):")
+        out.append(_mask(json.dumps(raw)[:1500]))
+        return "\n".join(out)
     wanted = [lg for lg in leagues if any(w in _name(lg, "leagueName", "name").lower() for w in WANT)]
     for lg in wanted[:40]:
         out.append(f"  {lg.get('leagueID'):>5}  {_name(lg, 'leagueName', 'name')}")
