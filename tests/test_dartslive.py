@@ -130,3 +130,19 @@ def test_stats_card():
     out = L.stats_card(mk, st, {"E1": [("Most 180s", [("Anna Smith", 1.8, 50.0), ("Bob Jones", 2.6, 20.0)])]})
     assert "Anna Smith: avg 99.0 · 180s/leg 0.40 · checkout 45% (1 matches)" in out
     assert "Most 180s: Anna Smith 1.80 (£50)" in out
+
+
+def test_most_180s_and_zero_checkout():
+    a, tie, b = L.most_180s(3.5, 3.5)
+    assert abs(a - b) < 1e-9 and 0.14 < tie < 0.17 and abs(a + tie + b - 1) < 1e-9
+    a, tie, b = L.most_180s(5.0, 2.0)
+    assert a > 0.7 and b < 0.15
+    from bbbot import dartsstat
+    db = sqlite3.connect(":memory:")
+    dartsstat.ensure(db)
+    db.execute("INSERT INTO st_match (match_id, day, home, away, coacc_h, coacc_a, score_h, score_a) "
+               "VALUES (1,'2026-11-01','Anna Smith','Bob Jones',0,40.0,6,4)")
+    db.execute("INSERT INTO st_match (match_id, day, home, away, coacc_h, coacc_a, score_h, score_a) "
+               "VALUES (2,'2026-11-02','Anna Smith','Bob Jones',44.0,0,6,4)")
+    st = L.player_stats(db)
+    assert st["anna smith"]["co"] == 44.0 and st["bob jones"]["co"] == 40.0

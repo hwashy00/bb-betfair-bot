@@ -133,8 +133,10 @@ def fetch_books(bf, market_ids: list[str]) -> dict[str, dict]:
             rs = {}
             for r in b.runners:
                 atb = r.ex.available_to_back if r.ex else []
-                rs[r.selection_id] = {"status": r.status, "back": atb[0].price if atb else None,
-                                      "size": float(atb[0].size) if atb else 0.0, "ltp": r.last_price_traded}
+                info = {"status": r.status, "back": atb[0].price if atb else None,
+                        "size": float(atb[0].size) if atb else 0.0, "ltp": r.last_price_traded}
+                rs[r.selection_id] = info
+                rs[(r.selection_id, float(r.handicap or 0))] = info  # line markets (Over/Under x.5) share ids
             out[b.market_id] = {"status": b.status, "inplay": bool(b.inplay), "runners": rs}
     return out
 
@@ -394,7 +396,7 @@ def player_stats(db, recent: int = STATS_RECENT) -> dict:
         avgs = [x[0] for x in last if x[0]]
         legs = sum(x[3] for x in last if x[1] is not None and x[3])
         s180 = sum(x[1] for x in last if x[1] is not None and x[3])
-        cos = [x[2] for x in last if x[2] is not None]
+        cos = [x[2] for x in last if x[2]]  # 0 = not recorded, not a 0% night
         out[name] = {"n": len(last), "avg": sum(avgs) / len(avgs) if avgs else None,
                      "s180_leg": s180 / legs if legs else None, "co": sum(cos) / len(cos) if cos else None}
     return out
@@ -421,11 +423,34 @@ def fetch_180_markets(bf, event_ids: list[str]) -> dict:
     books = fetch_books(bf, [c.market_id for c in cats]) if cats else {}
     out = defaultdict(list)
     for c in cats:
-        b = books.get(c.market_id, {})
-        rs = [(r.runner_name, (b.get("runners", {}).get(r.selection_id) or {}).get("back"),
-               (b.get("runners", {}).get(r.selection_id) or {}).get("size")) for r in c.runners]
-        out[c.event.id if c.event else ""].append((c.market_name, rs))
+        b = books.get(c.market_id, {}).get("runners", {})
+        rs = []
+        for r in c.runners:
+            hc = float(r.handicap or 0)
+            info = b.get((r.selection_id, hc)) or b.get(r.selection_id) or {}
+            label = f"{r.runner_name} {hc:g}" if hc else r.runner_name
+            rs.append((label, info.get("back"), info.get("size")))
+        rs = [x for x in rs if x[1]]  # only lines with a price
+        if rs:
+            out[c.event.id if c.event else ""].append((c.market_name, rs))
     return out
+
+
+LEGS_GUESS = 15  # a World Championship best-of-5-sets match is usually 13-18 legs
+
+
+def most_180s(lam_a: float, lam_b: float, cap: int = 40) -> tuple[float, float, float]:
+    """P(A hits more 180s), P(tie), P(B more) if each player's count is Poisson with the given expected counts."""
+    def pmf(lam):
+        p, out = math.exp(-lam), []
+        for k in range(cap):
+            out.append(p)
+            p *= lam / (k + 1)
+        return out
+    a, b = pmf(lam_a), pmf(lam_b)
+    tie = sum(x * y for x, y in zip(a, b))
+    more_a = sum(a[i] * sum(b[:i]) for i in range(cap))
+    return more_a, tie, max(0.0, 1 - more_a - tie)
 
 
 def stats_card(markets, stats, m180, competition="world championship") -> str:
@@ -441,6 +466,10 @@ def stats_card(markets, stats, m180, competition="world championship") -> str:
         s0, s1 = stats.get(nm.get(norm(n0), "")), stats.get(nm.get(norm(n1), ""))
         start = m["start"].strftime("%a %H:%M") if m["start"] else ""
         txt = [f"{n0} v {n1} · {start}", f"  {n0}: {_fmt(s0)}", f"  {n1}: {_fmt(s1)}"]
+        if s0 and s1 and min(s0["n"], s1["n"]) >= 10 and s0["s180_leg"] and s1["s180_leg"]:
+            pa, pt, pb = most_180s(s0["s180_leg"] * LEGS_GUESS, s1["s180_leg"] * LEGS_GUESS)
+            txt.append(f"  rough most-180s chance (~{LEGS_GUESS} legs, untested): {n0} {pa:.0%} (fair {1 / pa:.2f}) · "
+                       f"tie {pt:.0%} (fair {1 / pt:.2f}) · {n1} {pb:.0%} (fair {1 / pb:.2f})")
         for mname, rs in m180.get(m.get("event_id", ""), []):
             txt.append(f"  {mname}: " + " · ".join(f"{r} {b:.2f} (£{z:.0f})" if b else f"{r} -" for r, b, z in rs))
         lines.append("\n".join(txt))
