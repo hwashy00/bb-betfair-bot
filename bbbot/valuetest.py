@@ -832,6 +832,7 @@ def _full_rule_by_period(db, d, ii, y, fs, pb, samp=None) -> list[str]:
         for lab, m in (("FULL BOT, random sample only", full & samp), ("FULL BOT, core-angle horses", full & ~samp),
                        ("no skips, random sample only", base & samp), ("30/1 cap only, random sample", base & (p1 <= 31) & samp)):
             out.append(f"    {lab:32} " + stat(m) + f" · exam only {stat(m & (days >= BLEND_END[:7]))}")
+    out += _core_mark_section(d, ii, y, fs, bs, days, base & (p1 <= 31), samp)
     out += _bot_filters(db, d, ii, y, fs, pb, bs, p1, p10, days, base & (p1 <= 31), samp)
     gap = pb * fs
     core = (p1 > 1) & (fs >= 5) & (fs <= 20) & hc
@@ -886,6 +887,47 @@ def _per_race_section(d, ii, y, bs, gap, days, bot, samp) -> list[str]:
     out.append(stat(bot & (count == 1), "race with 1 pick"))
     out.append(stat(bot & (count == 2), "race with 2 picks"))
     out.append(stat(bot & (count >= 3), "race with 3+ picks"))
+    return out
+
+
+def _core_mark_section(d, ii, y, fs, bs, days, bot, samp=None) -> list[str]:
+    """Harry's core angle split by how far the mark is below the last winning mark (the 7lb+ group drifted and
+    lost in WHO DRIFTS). Full bot bets (30/1 cap), ROI at the night-before bookie price and at BSP, by year."""
+    flat, offs, *_ = d.arrays()
+    CORE = "CORE: on win mark, poor lately, conditions ok = yes"
+    n = len(ii)
+    core = np.zeros(n, bool)
+    mark = np.array([""] * n, dtype=object)
+    for j, i in enumerate(ii):
+        for t in flat[offs[i]:offs[i + 1]]:
+            nm = d.names[t]
+            if nm == CORE:
+                core[j] = True
+            elif nm.startswith("mark vs last win = "):
+                mark[j] = nm.split(" = ", 1)[1]
+
+    def stat(m):
+        k = int(m.sum())
+        if k < 15:
+            return f"n{k} (too few)"
+        rn = np.where(y[m] > 0, fs[m] - 1, -1.0)
+        rb = np.where(y[m] > 0, (bs[m] - 1) * 0.98, -1.0)
+        return f"n{k:<4} won {int((y[m] > 0).sum()):<3} · night-before {rn.mean():+6.1%} · BSP {rb.mean():+6.1%} {rb.sum():+5.0f}pt"
+
+    def yrs(m):
+        return " | ".join(f"{yr} {stat(m & (days >= f'{yr}-01') & (days < f'{yr + 1}-01'))}" for yr in (2025, 2026))
+    rest = bot & ~core
+    groups = (("CORE all", bot & core),
+              ("CORE 7lb+ below last win", bot & core & (mark == "7+ below")),
+              ("CORE 1-6lb below", bot & core & (mark == "1-6 below")),
+              ("CORE on mark to +3lb", bot & core & (mark == "-0/+3")),
+              ("CORE TIGHT (within 6lb)", bot & core & (mark != "7+ below")),
+              ("NOT core, random sample", rest & samp if samp is not None else rest),
+              ("NOT core, all", rest))
+    out = ["", "HARRY'S CORE ANGLE by distance below the last winning mark - full bot bets (30/1 cap):"]
+    for lab, m in groups:
+        out.append(f"  {lab:26} {stat(m)}")
+        out.append(f"  {'':26}   by year: {yrs(m)}")
     return out
 
 
