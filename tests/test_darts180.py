@@ -137,19 +137,28 @@ def test_calibration_learns_scale():
 
 def test_player_180s_markets():
     db = _full_db(n=400)
-    # add a single-player 180s line market for the home player of each event, settled on Statorium's count
-    for i, a, ca in db.execute("SELECT match_id, home, s180_h FROM st_match").fetchall():
-        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)",
-                   (f"5.{i}", f"E{i}", "PLAYER_180S", db.execute("SELECT day FROM dbf WHERE market_id=?",
-                                                                  (f"1.{i}",)).fetchone()[0],
-                    "", "", "x", f"{a} 180s", "GB"))
+    # single-player '[name] 180s' markets as Betfair has them: '.5 180s or more' ... '9.5 180s or more' (no Under)
+    rows = db.execute("SELECT match_id, home, s180_h FROM st_match").fetchall()
+    for i, a, ca in rows:
+        day = db.execute("SELECT day FROM dbf WHERE market_id=?", (f"1.{i}",)).fetchone()[0]
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (f"5.{i}", f"E{i}", "P", day, "", "", "x",
+                                                                      f"{a} 180s", "GB"))
+        void = i == 7 and ca > 0  # a void market: every line lost although he hit 180s
         for x in range(10):
             ln = x + .5
-            db.executemany("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
-                           [(f"5.{i}", 1, "Over", ln, int(ca > ln), 2.0, 2.0),
-                            (f"5.{i}", 2, "Under", ln, int(ca < ln), 2.0, 2.0)])
-    rows = X.matches_with_markets(db)
-    assert sum(len(m["player"]) for m in rows) == 400 * 20
+            nm = (f"{ln:g} 180s or more").lstrip("0")
+            db.execute("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
+                       (f"5.{i}", x + 1, nm, -ln, 0 if void else int(ca > ln), 2.0, 2.0))
+    # a team market ('Canada 180s') must be ignored, a broken pattern dropped
+    db.execute("INSERT INTO dbf VALUES ('6.1','E1','P','2020-01-01','','','x','Canada 180s','GB',0)")
+    db.execute("INSERT INTO dbf_run VALUES ('6.1',1,'.5 180s or more',-0.5,1,NULL,'',NULL,2.0,'',5)")
+    db.execute("UPDATE dbf_run SET won=1 WHERE market_id='5.3' AND hc=-9.5")
     out = X.run(db)
-    assert "events with a settled player-180s market: 400" in out
-    assert "model expected v actual 180s per player-market" in out and "model Poisson" in out
+    zeros = sum(1 for _, _, ca in rows if ca == 0)
+    used = int(out.split("single-player markets used: ")[1].split()[0])
+    assert 300 < used < 400 and f"confirmed by Statorium: " in out
+    sec = out.split("PLAYER 180s markets")[1]
+    assert "every OVER" in sec and "no bets" in sec.split("every UNDER")[1].splitlines()[0]
+    assert "model expected v actual 180s per player-market" in out
+    assert zeros == 0 or "confirmed by Statorium: 0)" not in out
+    assert X._is_over(".5 180s or more") and X._is_over("Over 4.5") and not X._is_over("Under 4.5")

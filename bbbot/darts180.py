@@ -90,6 +90,7 @@ def matches_with_markets(db):
     # settlement check per market: most 180s = exactly one winner; total 180s = exactly one winner per line
     # (voided / abandoned markets come through with every runner lost, or every runner won)
     ok, ok_total_only = set(), set()
+    player_raw = defaultdict(list)
     for mid, n, w in db.execute("""SELECT r.market_id, COUNT(*), SUM(r.won = 1) FROM dbf m JOIN dbf_run r USING
                                    (market_id) WHERE m.market LIKE '%180%' GROUP BY r.market_id"""):
         if w == 1 or (n % 2 == 0 and n >= 4 and w * 2 == n):
@@ -100,7 +101,9 @@ def matches_with_markets(db):
             """SELECT m.market_id, m.event_id, m.market, r.name, r.hc, r.won, r.open, r.pre FROM dbf m
                JOIN dbf_run r USING (market_id) WHERE m.market LIKE '%180%' AND r.won IN (0, 1)"""):
         ml = (mname or "").lower()
-        if ev not in mo or mid not in ok or "highest checkout" in ml or "win match" in ml:
+        if ev not in mo or "highest checkout" in ml or "win match" in ml:
+            continue
+        if mid not in ok and not (ml.endswith(" 180s") and not ml.startswith(("total", "most"))):
             continue
         rec = {"market_id": mid, "runner": rname, "hc": hc, "won": won, "open": opn, "pre": pre}
         if ml.startswith("most 180") or ml == "most 180s":
@@ -109,9 +112,23 @@ def matches_with_markets(db):
             out[ev]["most"].append(rec)
         elif ml.startswith("total 180") or ml.startswith("match total 180"):  # not per-player totals
             out[ev]["total"].append(rec)
-        elif ml.endswith(" 180s") and mid in ok_total_only:  # over/under lines, one winner per line
+        elif ml.endswith(" 180s") and not ml.startswith("test"):
             rec["who"] = norm(mname[:-5])  # "Michael Van Gerwen 180s" -> that player's own count
-            out[ev]["player"].append(rec)
+            player_raw[mid].append((ev, rec))
+    # player '[name] 180s' markets: 'X.5 180s or more' lines - valid if the won lines are exactly the ones below
+    # the real count. All lines lost = 0 180s OR void: flagged, decided later from Statorium's count.
+    for mid, items in player_raw.items():
+        lines = sorted(((_line_of(r), r["won"]) for _, r in items if _is_over(r["runner"])), key=lambda x: x[0] or 0)
+        if not lines or any(x is None for x, _ in lines):
+            continue
+        ws = [w for _, w in lines]
+        if ws != sorted(ws, reverse=True):
+            continue  # not a clean 1..1 0..0 pattern
+        allzero = not any(ws)
+        for ev, r in items:
+            if _is_over(r["runner"]):
+                r["allzero"] = allzero
+                out[ev]["player"].append(r)
     res = []
     for ev, mk in out.items():
         rs = mo[ev]["runners"]
@@ -160,6 +177,7 @@ def attach_rates(ms, st_rows):
                     hi = max(r[5] or 0, r[6] or 0)
                     if 3 <= hi <= 13 and (r[7] or (r[5] or 0) + (r[6] or 0)) >= hi:
                         fmt = int(hi)
+                    out[k]["twin180"] = (r[3], r[4]) if norm(r[1]) == a else (r[4], r[3])
                     break
             out[k]["first_to"] = fmt
         else:
@@ -175,6 +193,11 @@ def attach_rates(ms, st_rows):
 
 
 # ---------------------------------------------------------------- report
+
+def _is_over(name) -> bool:
+    n = (name or "").lower()
+    return "over" in n or "or more" in n
+
 
 def _line_of(rec) -> float | None:
     if rec["hc"]:
@@ -299,7 +322,7 @@ def actual_total(m) -> int | None:
     """Real total 180s from the settled Over lines (Over x.5 won <=> total > x.5). None if it can't be pinned."""
     lines, won = set(), set()
     for r in m["total"]:
-        if "over" not in (r["runner"] or "").lower():
+        if not _is_over(r["runner"]):
             continue
         ln = _line_of(r)
         if ln is None:
@@ -441,9 +464,10 @@ def player_report(att) -> str:
     """Single-player 180s over/under lines ('Michael Van Gerwen 180s')."""
     out = ["", "=" * 100, "PLAYER 180s markets (one player's own 180s, over/under lines)"]
     evs = [m for m in att if m["player"]]
-    out.append(f"events with a settled player-180s market: {len(evs)} · markets: "
+    out.append(f"events with a clean player-180s market: {len(evs)} · markets: "
                f"{len({r['market_id'] for m in evs for r in m['player']})}")
     plain, model, actual = defaultdict(list), defaultdict(list), [0, 0.0, 0]
+    stat = defaultdict(int)
     for m in evs:
         ok = m["first_to"] and None not in m["rate"] and min(m["rn"]) >= RATE_MIN
         lam = None
@@ -454,6 +478,14 @@ def player_report(att) -> str:
             by_mkt[r["market_id"]].append(r)
         for mid, rs in by_mkt.items():
             i = rs[0].get("idx")
+            if i is None:
+                continue  # team (World Cup) or unmatched name
+            if rs[0].get("allzero"):
+                tw = m.get("twin180")
+                if not tw or tw[i] != 0:
+                    continue  # all lines lost but Statorium says he hit 180s (or no record) -> void
+                stat["zero kept"] += 1
+            stat["markets"] += 1
             lam = (la, lb)[i] if ok and i is not None else None
             if lam is not None:
                 t = actual_total({"total": rs})
@@ -464,7 +496,7 @@ def player_report(att) -> str:
             for r in rs:
                 if not r["pre"] or not (1.01 <= r["pre"] <= CAP):
                     continue
-                side = "OVER" if "over" in (r["runner"] or "").lower() else "UNDER"
+                side = "OVER" if _is_over(r["runner"]) else "UNDER"
                 b = (m["day"], r["pre"], r["won"])
                 plain[f"every {side}"].append(b)
                 if 1.5 <= r["pre"] <= 3.0:
@@ -478,6 +510,8 @@ def player_report(att) -> str:
                     for edge in (1.10, 1.20):
                         if ours > 0 and r["pre"] * ours >= edge:
                             model[f"model {tag:7} {side:5} edge {edge:.2f}"].append(b)
+    out.append(f"single-player markets used: {stat['markets']} (of which 0-180s results confirmed by Statorium: "
+               f"{stat['zero kept']}) · 'X.5 180s or more' lines = OVER; there is no Under side to back")
     out.append("PLAIN CHECKS (no model):")
     for k in ("every OVER", "every UNDER", "OVER main lines 1.5-3", "UNDER main lines 1.5-3"):
         out.append(_show(k, plain.get(k, [])))
