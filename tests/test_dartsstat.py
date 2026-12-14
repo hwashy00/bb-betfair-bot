@@ -123,3 +123,22 @@ def test_download_resumable(monkeypatch):
 def test_year_from_season_name():
     assert S._year("2025 PC 30 Wigan") == 2025 and S._year("UK Open 2019") == 2019
     assert S._year("2019/2020") == 2019 and S._year("Season one") is None and S._year("PC 12345") is None
+
+
+def test_download_year_range(monkeypatch):
+    import sqlite3
+    monkeypatch.setenv("STATORIUM_KEY", "K")
+    lists = []
+
+    def g(url, params):
+        if url.endswith("leagues/"):
+            return {"leagues": [{"id": 35, "name": "Players Championships"}]}
+        if "/leagues/" in url:
+            return {"seasons": [{"id": 1, "name": "2012 PC 01"}, {"id": 2, "name": "2018 PC 03"},
+                                {"id": 3, "name": "2025 PC 30 Wigan"}]}
+        if url.endswith("matches/"):
+            lists.append(params.get("season_id"))
+            return {"matches": []}
+        return {"match": FULL}
+    st = S.download(sqlite3.connect(":memory:"), getter=g, sleep=lambda s: None, first_year=2012, last_year=2018)
+    assert st["seasons"] == 2 and 3 not in lists and set(lists) == {1, 2}

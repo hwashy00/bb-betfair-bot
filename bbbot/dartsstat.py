@@ -255,7 +255,7 @@ def _played(m: dict) -> bool:
 
 
 def download(db, getter=None, sleep=time.sleep, pause: float = PAUSE, first_year: int = FIRST_YEAR,
-             log_every: int = 200) -> dict:
+             log_every: int = 200, last_year: int | None = None) -> dict:
     """Leagues -> seasons (from first_year) -> match lists -> each played match's full record. Resumable:
     matches already stored are skipped; season match lists are re-read only for seasons of the last 60 days."""
     ensure(db)
@@ -293,7 +293,7 @@ def download(db, getter=None, sleep=time.sleep, pause: float = PAUSE, first_year
         for s in seasons:
             sname = _name(s, "seasonName")
             yr = _year(sname)
-            if yr is None or yr < first_year:
+            if yr is None or yr < first_year or (last_year is not None and yr > last_year):
                 continue
             sid = _id(s, "seasonID")
             sleep(pause)

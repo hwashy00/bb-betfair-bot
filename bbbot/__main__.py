@@ -2113,13 +2113,15 @@ def cmd_dartsover(cfg: Config) -> None:
 
 def cmd_dartsstat(cfg: Config) -> None:
     """Statorium darts API probe (needs STATORIUM_KEY in .env): leagues, seasons, one sample season's matches and
-    what a match record holds (stats, legs, visits). Read-only; the key is never printed."""
+    what a match record holds (stats, legs, visits). Read-only; the key is never printed.
+    --download [--first=YYYY --last=YYYY]: download seasons in that year range (default 2019 onwards)."""
     from . import darts, dartsstat
 
     if "--download" in sys.argv:  # full download -> darts.sqlite (resumable, ~1 request a second)
         db = darts.connect(darts.db_file(cfg))
         t = time.time()
-        st = dartsstat.download(db)
+        arg = lambda k: next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith(k + "=")), None)  # noqa: E731
+        st = dartsstat.download(db, first_year=arg("--first") or dartsstat.FIRST_YEAR, last_year=arg("--last"))
         print(f"seasons read {st['seasons']} · matches saved {st['matches']} · already had {st['skipped_known']} · "
               f"{(time.time() - t) / 60:.0f} min")
         if st["errors"]:
