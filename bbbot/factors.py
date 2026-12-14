@@ -179,9 +179,10 @@ def build_index(hist) -> dict:
     # next run of every horse (for hot form), dated so we never peek past the target race
     db.execute("DROP TABLE IF EXISTS hotlist")
     db.execute("""CREATE TABLE hotlist AS
-        SELECT race_id, horse_id, ndate, (npos BETWEEN 1 AND 3 OR nbtn <= 3) AS good FROM (
-          SELECT r.race_id, r.horse_id, r.pos,
-                 LEAD(ra.date) OVER w AS ndate, LEAD(r.pos) OVER w AS npos, LEAD(r.ovr) OVER w AS nbtn
+        SELECT race_id, horse_id, ndate, (npos BETWEEN 1 AND 3 OR nbtn <= 3) AS good, pos, pdate, rating FROM (
+          SELECT r.race_id, r.horse_id, r.pos, r.rating, ra.date AS rdate,
+                 LEAD(ra.date) OVER w AS ndate, LEAD(r.pos) OVER w AS npos, LEAD(r.ovr) OVER w AS nbtn,
+                 LAG(ra.date) OVER w AS pdate
           FROM runs r JOIN races2 ra USING(race_id)
           WINDOW w AS (PARTITION BY r.horse_id ORDER BY ra.date, ra.off))
         WHERE pos BETWEEN 1 AND 4 AND ndate IS NOT NULL""")
@@ -376,6 +377,24 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             f["LTO race hot × close"] = f"{hot}, {'close' if close else 'beaten far'}"
             if last["pos"] == 1:
                 f["won LTO × hot"] = hot
+        # Harry: WHY did it beat horses who franked the form? Were they fresh that day (needed the run), and has
+        # the handicapper since caught up with ours?
+        if last["pos"] and last["pos"] <= 3:
+            try:
+                fr = db.execute("SELECT h.pdate, ra.date FROM hotlist h JOIN races2 ra USING(race_id) WHERE"
+                                " h.race_id=? AND h.horse_id<>? AND h.ndate<? AND h.good=1 AND h.pos>?",
+                                (last["race_id"], t["horse_id"], t["date"], last["pos"])).fetchall()
+            except Exception:  # noqa: BLE001 - index not rebuilt with the new columns yet
+                fr = []
+            if fr:
+                fresh = sum(1 for pd, rd in fr if not pd
+                            or (date.fromisoformat(rd) - date.fromisoformat(pd)).days >= 60)
+                who = ("all fresh that day" if fresh == len(fr) else "some fresh" if fresh else "all fit that day")
+                mk = ""
+                if t["rating"] and last["rating"] and t["hcap"]:
+                    up = t["rating"] - last["rating"]
+                    mk = ", mark up 5lb+" if up >= 5 else ", mark up 1-4lb" if up >= 1 else ", mark same/down"
+                f["BEAT FRANKERS × why"] = who + mk
 
     # Harry: the horse's OWN record fresh (first run back after 60+ days) - goes well fresh, or needs a run?
     comebacks = []  # (index in nh, good, won, improved next time)
