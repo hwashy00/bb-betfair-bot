@@ -453,7 +453,25 @@ def most_180s(lam_a: float, lam_b: float, cap: int = 40) -> tuple[float, float, 
     return more_a, tie, max(0.0, 1 - more_a - tie)
 
 
-def stats_card(markets, stats, m180, competition="world championship") -> str:
+def _hc_line(hc, books, m, k0, k1, n0, n1) -> str | None:
+    """Fair highest-checkout prices from dartshco's model, needs live match odds and both players' form."""
+    from .dartshco import _ok, hc_prob
+    if not hc or not hc[0] or not books:
+        return None
+    model, form = hc
+    bk = books.get(m["market_id"], {}).get("runners", {})
+    (s0, _), (s1, _) = m["runners"]
+    b0, b1 = (bk.get(s0) or {}).get("back"), (bk.get(s1) or {}).get("back")
+    f0, f1 = form.get(k0), form.get(k1)
+    if not b0 or not b1 or not (_ok(f0) and _ok(f1)):
+        return None
+    pm = (1 / b0) / (1 / b0 + 1 / b1)
+    pa, pt, pb = hc_prob(model, f0, f1, pm)
+    return (f"  highest checkout (model): {n0} {pa:.0%} (fair {1 / pa:.2f}) · tie {pt:.0%} · "
+            f"{n1} {pb:.0%} (fair {1 / pb:.2f}) · checkout% {f0['co']:.0f} v {f1['co']:.0f}")
+
+
+def stats_card(markets, stats, m180, competition="world championship", hc=None, books=None) -> str:
     names = set(stats)
     lines = []
     for m in markets:
@@ -470,11 +488,16 @@ def stats_card(markets, stats, m180, competition="world championship") -> str:
             pa, pt, pb = most_180s(s0["s180_leg"] * LEGS_GUESS, s1["s180_leg"] * LEGS_GUESS)
             txt.append(f"  rough most-180s chance (~{LEGS_GUESS} legs, untested): {n0} {pa:.0%} (fair {1 / pa:.2f}) · "
                        f"tie {pt:.0%} (fair {1 / pt:.2f}) · {n1} {pb:.0%} (fair {1 / pb:.2f})")
+        hl = _hc_line(hc, books, m, nm.get(norm(n0), ""), nm.get(norm(n1), ""), n0, n1)
+        if hl:
+            txt.append(hl)
         for mname, rs in m180.get(m.get("event_id", ""), []):
             txt.append(f"  {mname}: " + " · ".join(f"{r} {b:.2f} (£{z:.0f})" if b else f"{r} -" for r, b, z in rs))
         lines.append("\n".join(txt))
     head = ("📊 DARTS STATS CARD - last 20 matches on record (Statorium)\n"
-            "180s/leg x legs played = expected 180s. Checkout = checkout accuracy.")
+            "180s/leg x legs played = expected 180s. Checkout = checkout accuracy.\n"
+            "Highest checkout fair prices: model from ~30k matches (match odds + average + checkout%) - compare "
+            "with the bookies by hand.")
     return head + "\n\n" + ("\n\n".join(lines) if lines else "No upcoming matches found.")
 
 
@@ -487,7 +510,18 @@ def send_stats_card(bf, db, note, competition="world championship", hours: float
     except Exception as e:  # noqa: BLE001
         log.warning("180s markets failed: %s", e)
         m180 = {}
-    txt = stats_card(markets, player_stats(db), m180, competition)
+    try:
+        books = fetch_books(bf, [m["market_id"] for m in markets])
+    except Exception as e:  # noqa: BLE001
+        log.warning("match odds failed: %s", e)
+        books = {}
+    try:
+        from .dartshco import live_hc
+        hc = live_hc(db)
+    except Exception as e:  # noqa: BLE001
+        log.warning("highest checkout model failed: %s", e)
+        hc = None
+    txt = stats_card(markets, player_stats(db), m180, competition, hc, books)
     for i in range(0, len(txt), 3800):
         note.send(txt[i:i + 3800])
     return txt

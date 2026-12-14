@@ -63,3 +63,41 @@ def test_names_and_empty():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartshco", lambda c: called.append(c)):
         m.main(["dartshco"])
     assert called
+
+
+def test_hc_result_rules():
+    r = lambda hh, ha, gh, ga: ("2025-01-01", "A", "B", 90, 90, 40, 40, 1, 1, hh, ha, gh, ga, None)
+    assert H.hc_result(r(120, 80, 6, 4)) == 1.0
+    assert H.hc_result(r(40, 40, 6, 4)) == 0.5
+    assert H.hc_result(r(0, 0, 6, 0)) is None          # nothing recorded
+    assert H.hc_result(r(0, 80, 2, 6)) is None         # won legs, no checkout -> missing
+    assert H.hc_result(r(0, 80, 0, 6)) == 0.0          # whitewashed -> genuine 0
+
+
+def test_statorium_hc_test_and_card_line():
+    db = _db()
+    rows = H.hc_rows(db)
+    assert len(rows) > 1000 and sum(1 for r in rows if r[5] is not None) > 1000
+    out = H.hc_report(rows)
+    assert "YOUR RULE - lower average + higher checkout %" in out and "trained on" in out
+    m = H.fit_hc(rows, before=H.SPLIT)
+    assert m["w"][1] < 0 and m["w"][2] > 0  # lower avg and higher checkout% both help, as planted
+    # rule rows: got-higher-HC % beats the baseline
+    def pct(title):
+        block = out.split(title)[1].split("\n\n")[0]
+        vals = [float(ln.split()[-2].rstrip("%")) for ln in block.splitlines()[2:] if ln.strip()]
+        return sum(vals) / len(vals)
+    assert pct("YOUR RULE - lower average") > pct("EVERY PLAYER (baseline)")
+    # stats card line
+    from datetime import datetime, timezone
+    from bbbot import dartslive
+    model, form = H.live_hc(db)
+    a, b = "Player A", "Player B"
+    mk = [{"market_id": "1.x", "event": "A v B", "event_id": "9", "competition": "PDC World Championship",
+           "start": datetime(2026, 12, 15, 19, tzinfo=timezone.utc), "runners": [(1, a), (2, b)]}]
+    books = {"1.x": {"runners": {1: {"back": 1.8}, 2: {"back": 2.2}}}}
+    stats = {H.norm(a): {"n": 20, "avg": 95, "s180_leg": .3, "co": 40},
+             H.norm(b): {"n": 20, "avg": 92, "s180_leg": .2, "co": 42}}
+    txt = dartslive.stats_card(mk, stats, {}, "world championship", (model, form), books)
+    assert "highest checkout (model): Player A" in txt and "fair" in txt
+    assert "highest checkout (model)" not in dartslive.stats_card(mk, stats, {}, "world championship")

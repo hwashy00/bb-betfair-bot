@@ -25,7 +25,8 @@ SPLIT = "2024-01-01"
 
 def is_hco(name: str) -> bool:
     ml = (name or "").lower()
-    return "checkout" in ml and "180" not in ml and "win" not in ml and "&" not in ml
+    return ("highest checkout" in ml and "180" not in ml and "win" not in ml and "&" not in ml
+            and "score" not in ml)
 
 
 def markets(db):
@@ -293,7 +294,8 @@ def run(db) -> str:
     from .dartself import name_map
     rows = markets(db)
     if not rows:
-        return "No highest checkout markets in darts.sqlite.\n" + market_names(db)
+        return ("No highest checkout markets in darts.sqlite.\n" + hc_report(hc_rows(db)) + "\n\n"
+                + market_names(db))
     st = _st(db)
     nm = name_map({p for m in rows for p in m["p"]}, {norm(x) for r in st for x in (r[1], r[2])})
     for m in rows:
@@ -303,4 +305,226 @@ def run(db) -> str:
             nr = norm(r["runner"])
             if nr in old:
                 r["runner"] = m["p"][old.index(nr)]
-    return report(attach(rows, st)) + "\n\n" + market_names(db)
+    return report(attach(rows, st)) + "\n" + hc_report(hc_rows(db)) + "\n\n" + market_names(db)
+
+
+# ================================================================ Statorium-only test (no HC prices needed)
+# Every Statorium match with both highest checkouts recorded: who got the higher one? Compared with the match odds
+# (Betfair, matched by pair within 2 days) so we know how big an underdog each player was.
+
+def hc_result(r):
+    """1 home higher, 0 away higher, 0.5 equal, None if not recorded. A 0 only counts for a player who won no leg."""
+    _, h, aw, ah, aa, ch, ca, ph, pa, hh, ha, gh, ga, lg = r
+    if not hh and not ha:
+        return None
+    if not hh and (gh or 0) > 0 or not ha and (ga or 0) > 0:
+        return None  # won legs but no checkout recorded -> missing
+    hh, ha = hh or 0, ha or 0
+    return 1.0 if hh > ha else 0.0 if ha > hh else 0.5
+
+
+def _bf_index(db, st_names):
+    """(frozenset(statorium-normed pair), day) -> {statorium-normed name: de-vigged match-win prob}."""
+    from .dartself import name_map
+    rows = defaultdict(list)
+    for mid, day, name, pre in db.execute(
+            """SELECT m.market_id, m.day, r.name, r.pre FROM dbf m JOIN dbf_run r USING (market_id)
+               WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%' AND r.won IN (0, 1)"""):
+        rows[mid].append((day, norm(name), pre))
+    nm = name_map({x[1] for rs in rows.values() for x in rs}, st_names)
+    idx = {}
+    for rs in rows.values():
+        if len(rs) != 2 or not rs[0][2] or not rs[1][2]:
+            continue
+        a, b = nm.get(rs[0][1], rs[0][1]), nm.get(rs[1][1], rs[1][1])
+        ia, ib = 1 / rs[0][2], 1 / rs[1][2]
+        idx[(frozenset((a, b)), rs[0][0])] = {a: ia / (ia + ib), b: ib / (ia + ib)}
+    return idx
+
+
+def _match_prob(idx, a, b, day):
+    d0 = date.fromisoformat(day)
+    for off in (0, -1, 1, -2, 2):
+        hit = idx.get((frozenset((a, b)), (d0.fromordinal(d0.toordinal() + off)).isoformat()))
+        if hit:
+            return hit.get(a)
+    return None
+
+
+class Form:
+    """Exponentially weighted player form (half-life HL matches) - same numbers as attach() uses."""
+
+    def __init__(self):
+        self.acc = defaultdict(lambda: defaultdict(float))
+        self.n = defaultdict(int)
+
+    def get(self, p):
+        a = self.acc.get(p)
+        g = lambda s, w: a[s] / a[w] if a and a.get(w) else None
+        return {"avg": g("avg", "avg_w"), "co": g("co", "co_w"), "c100": g("c100", "c100_w"),
+                "hco": g("hco", "hco_w"), "big": g("big", "hco_w"), "n": self.n[p]}
+
+    def add(self, r):
+        dec = 0.5 ** (1 / HL)
+        _, h, aw, ah, aa, ch, ca, ph, pa, hh, ha, gh, ga, lg = r
+        legs = lg or ((gh or 0) + (ga or 0))
+        for name, avg, co, c100, hco in ((norm(h), ah, ch, ph, hh), (norm(aw), aa, ca, pa, ha)):
+            a = self.acc[name]
+            self.n[name] += 1
+            for f, v, ok in (("avg", avg, bool(avg)), ("co", co, bool(co)),
+                             ("c100", (c100 or 0) / legs if legs else 0, c100 is not None and bool(legs)),
+                             ("hco", hco, bool(hco))):
+                if ok:
+                    a[f] = a[f] * dec + v
+                    a[f + "_w"] = a[f + "_w"] * dec + 1
+            if hco:
+                a["big"] = a["big"] * dec + (1.0 if hco >= 100 else 0.0)
+
+
+def live_hc(db):
+    """(model fitted on every match, current Form) for the stats card."""
+    rows, form = hc_rows(db, with_form=True)
+    return fit_hc(rows), form
+
+
+def hc_rows(db, with_form=False):
+    """[(day, home, away, form_h, form_a, match prob home or None, result)] - form from EARLIER days only."""
+    st = _st(db)
+    idx = _bf_index(db, {norm(x) for r in st for x in (r[1], r[2])})
+    form, out = Form(), []
+    i = 0
+    while i < len(st):
+        day = st[i][0]
+        j = i
+        while j < len(st) and st[j][0] == day:
+            j += 1
+        for r in st[i:j]:
+            res = hc_result(r)
+            if res is None:
+                continue
+            h, a = norm(r[1]), norm(r[2])
+            out.append((day, h, a, form.get(h), form.get(a), _match_prob(idx, h, a, day), res))
+        for r in st[i:j]:
+            form.add(r)
+        i = j
+    return (out, form) if with_form else out
+
+
+def _ok(f):
+    return f["n"] >= MIN and f["avg"] and f["co"]
+
+
+def hc_x(fa, fb, pm):
+    """Features for 'A gets the higher checkout' (no intercept: equal players -> 50/50)."""
+    return [_logit(pm), (fa["avg"] - fb["avg"]) / 5, (fa["co"] - fb["co"]) / 5,
+            ((fa["c100"] or 0) - (fb["c100"] or 0)) * 10, ((fa["hco"] or 0) - (fb["hco"] or 0)) / 20]
+
+
+HC_FEATURES = ["match odds", "avg gap/5", "checkout% gap/5", "100+ per leg gap x10", "typical hco gap/20"]
+
+
+def fit_hc(rows, before=None):
+    """Weights + tie rate from rows with both players' form and match odds (ties left out of the fit)."""
+    X, y, ties, n = [], [], 0, 0
+    for day, h, a, fh, fa, pm, res in rows:
+        if before and day >= before or pm is None or not (_ok(fh) and _ok(fa)):
+            continue
+        n += 1
+        if res == 0.5:
+            ties += 1
+            continue
+        X.append(hc_x(fh, fa, pm))
+        y.append(res)
+    if len(X) < 200:
+        return None
+    return {"w": _fit(X, y), "w_mo": _fit([[x[0]] for x in X], y), "tie": ties / n, "n": len(X)}
+
+
+def hc_prob(model, fa, fb, pm):
+    """(P(A higher), P(tie), P(B higher))."""
+    z = sum(a * b for a, b in zip(model["w"], hc_x(fa, fb, pm)))
+    p = 1 / (1 + math.exp(-max(-30, min(30, z))))
+    t = model["tie"]
+    return p * (1 - t), t, (1 - p) * (1 - t)
+
+
+def _band(p):
+    price = 1 / p
+    return ("fav under 1.5" if price < 1.5 else "fav 1.5-2.0" if price < 2.0 else "dog 2.0-3.0" if price < 3.0
+            else "dog 3.0-5.0" if price < 5.0 else "dog 5.0+")
+
+
+BANDS = ["fav under 1.5", "fav 1.5-2.0", "dog 2.0-3.0", "dog 3.0-5.0", "dog 5.0+"]
+
+
+def hc_report(rows) -> str:
+    out = ["", "=" * 100, "WHO GETS THE HIGHER CHECKOUT - real Statorium highest checkouts (no HC prices needed)"]
+    valid = [r for r in rows if r[5] is not None]
+    out.append(f"matches with both highest checkouts recorded: {len(rows)} · with Betfair match odds: {len(valid)} · "
+               f"equal checkouts: {sum(1 for r in rows if r[6] == 0.5) / max(1, len(rows)):.1%}")
+    out.append("  (bookies usually make the match favourite the HC favourite - so the key column is 'got higher HC' "
+               "next to 'match win chance')")
+
+    def tbl(title, pick):
+        cells = defaultdict(lambda: [0, 0.0, 0.0])  # n, sum match prob, sum hc result
+        for day, h, a, fh, fa, pm, res in valid:
+            for me, op, p, r in ((fh, fa, pm, res), (fa, fh, 1 - pm, 1 - res)):
+                if r == 0.5 or not pick(me, op):
+                    continue
+                c = cells[_band(p)]
+                c[0] += 1
+                c[1] += p
+                c[2] += r
+        out.append("")
+        out.append(title)
+        out.append(f"  {'match price':16}{'n':>7}{'match win chance':>18}{'got higher HC':>15}{'fair HC price':>15}")
+        for b in BANDS:
+            n, sp, sr = cells.get(b, (0, 0, 0))
+            if n:
+                out.append(f"  {b:16}{n:>7}{sp / n:>17.0%}{sr / n:>15.1%}{n / sr if sr else 0:>15.2f}")
+
+    ready = lambda me, op: _ok(me) and _ok(op)
+    tbl("EVERY PLAYER (baseline), ties left out:", ready)
+    tbl("YOUR RULE - lower average + higher checkout %:",
+        lambda me, op: ready(me, op) and me["avg"] < op["avg"] and me["co"] > op["co"])
+    tbl("YOUR RULE, bigger gaps - average 2+ lower, checkout 2+ points higher:",
+        lambda me, op: ready(me, op) and me["avg"] <= op["avg"] - 2 and me["co"] >= op["co"] + 2)
+    tbl("CHECK - lower average but NOT higher checkout %:",
+        lambda me, op: ready(me, op) and me["avg"] < op["avg"] and me["co"] <= op["co"])
+    tbl("OTHER - finishes 100+ more often (10 points more of his matches):",
+        lambda me, op: ready(me, op) and me["big"] is not None and op["big"] is not None
+        and me["big"] >= op["big"] + 0.1)
+
+    # model: learnt before SPLIT, judged after
+    m = fit_hc(rows, before=SPLIT)
+    out += ["", f"MODEL - learnt before {SPLIT}, judged {SPLIT} onwards (ties left out)"]
+    if not m:
+        return "\n".join(out + ["  not enough training matches"])
+    out.append(f"  trained on {m['n']} matches: " + " · ".join(f"{n} {v:+.2f}" for n, v in zip(HC_FEATURES, m["w"])))
+    out.append(f"  match-odds-only model: {m['w_mo'][0]:+.2f} x match odds (1.00 would mean HC follows the match "
+               f"exactly as the match odds do; under 1 = HC is more random than the match)")
+    ll = defaultdict(float)
+    cal = defaultdict(lambda: [0, 0.0, 0.0])
+    nt = 0
+    for day, h, a, fh, fa, pm, res in valid:
+        if day < SPLIT or res == 0.5 or not (_ok(fh) and _ok(fa)):
+            continue
+        nt += 1
+        x = hc_x(fh, fa, pm)
+        for k, w, xx in (("model", m["w"], x), ("match odds only", m["w_mo"], x[:1])):
+            p = 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(w, xx))))))
+            ll[k] -= math.log(max(1e-9, p if res == 1 else 1 - p))
+            if k == "model":
+                for pp, rr in ((p, res), (1 - p, 1 - res)):
+                    c = cal[min(9, int(pp * 10))]
+                    c[0] += 1
+                    c[1] += pp
+                    c[2] += rr
+        ll["50/50"] -= math.log(0.5)
+    if not nt:
+        return "\n".join(out + ["  no test matches"])
+    out.append(f"  test matches: {nt} · log loss (lower = better): " +
+               " · ".join(f"{k} {v / nt:.4f}" for k, v in ll.items()))
+    out.append("  model chance v what happened (test):  " + " · ".join(
+        f"{c[1] / c[0]:.0%}->{c[2] / c[0]:.0%} (n{c[0]})" for _, c in sorted(cal.items()) if c[0] >= 30))
+    return "\n".join(out)
