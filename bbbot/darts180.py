@@ -262,6 +262,153 @@ def report(rows) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- calibration (train before SPLIT, test after)
+
+SPLIT = "2024-01-01"
+R_GRID = (1.5, 2, 3, 4, 6, 8, 12, 20, 40, None)  # negative-binomial size; None = Poisson
+
+
+def _nb(mu: float, r, cap: int = 60):
+    if r is None:
+        return _pmf(mu, cap)
+    mu = max(mu, 1e-9)
+    lp, lq = math.log(r / (r + mu)), math.log(mu / (r + mu))
+    return [math.exp(math.lgamma(k + r) - math.lgamma(r) - math.lgamma(k + 1) + r * lp + k * lq) for k in range(cap)]
+
+
+def most_d(la: float, lb: float, r) -> tuple[float, float, float]:
+    a, b = _nb(la, r), _nb(lb, r)
+    tie = sum(x * y for x, y in zip(a, b))
+    more_a, run_b = 0.0, 0.0
+    for i in range(len(a)):
+        more_a += a[i] * run_b
+        run_b += b[i]
+    return more_a, tie, max(0.0, 1 - more_a - tie)
+
+
+def p_over_d(lam: float, line: float, r) -> float:
+    return 1 - sum(_nb(lam, r)[:int(math.floor(line)) + 1])
+
+
+def actual_total(m) -> int | None:
+    """Real total 180s from the settled Over lines (Over x.5 won <=> total > x.5). None if it can't be pinned."""
+    lines, won = set(), set()
+    for r in m["total"]:
+        if "over" not in (r["runner"] or "").lower():
+            continue
+        ln = _line_of(r)
+        if ln is None:
+            continue
+        lines.add(ln)
+        if r["won"] == 1:
+            won.add(ln)
+    if not lines:
+        return None
+    if not won:
+        return 0 if min(lines) == 0.5 else None
+    top = max(won)
+    if top >= max(lines) or (top + 1) not in lines:
+        return None
+    return int(top + 0.5)
+
+
+def _lams(m):
+    p0 = (1 / m["pre"][0]) / (1 / m["pre"][0] + 1 / m["pre"][1])
+    legs = expected_legs(leg_prob(p0, m["first_to"]), m["first_to"])
+    return m["rate"][0] * legs, m["rate"][1] * legs
+
+
+def _most_ll(train, k, r) -> float:
+    ll = 0.0
+    for m, la, lb in train:
+        pa, pt, pb = most_d(la * k, lb * k, r)
+        for x in m["most"]:
+            if x["won"] != 1:
+                continue
+            nr = norm(x["runner"])
+            p = pt if nr in ("tie", "draw") else pa if nr == m["p"][0] else pb if nr == m["p"][1] else None
+            if p is not None:
+                ll += math.log(max(p, 1e-9))
+    return ll
+
+
+def calibrate(usable):
+    """k = actual / predicted total 180s on training events; r_tot, r_most = best dispersion by likelihood."""
+    train = [(m, *_lams(m)) for m in usable if m["day"] < SPLIT]
+    tot = [(t, la + lb) for m, la, lb in train if (t := actual_total(m)) is not None]
+    if len(tot) < 50:
+        return None
+    k = sum(t for t, _ in tot) / sum(mu for _, mu in tot)
+    def ll_tot(r):
+        return sum(math.log(max(_nb(mu * k, r)[min(t, 59)], 1e-12)) for t, mu in tot)
+    r_tot = max(R_GRID, key=ll_tot)
+    most_train = [x for x in train if x[0]["most"]]
+    r_most = max(R_GRID, key=lambda r: _most_ll(most_train, k, r)) if len(most_train) >= 50 else None
+    return {"k": k, "r_tot": r_tot, "r_most": r_most, "n_tot": len(tot), "n_most": len(most_train)}
+
+
+def _bets(m, la, lb, r_most, r_tot):
+    """[(group, day, price, won)] for one event at the given lambdas / dispersions."""
+    out = []
+    pa, pt, pb = most_d(la, lb, r_most)
+    for x in m["most"]:
+        nr = norm(x["runner"])
+        ours = pt if nr in ("tie", "draw") else pa if nr == m["p"][0] else pb if nr == m["p"][1] else None
+        if ours and x["pre"] and 1.01 <= x["pre"] <= CAP:
+            tag = "tie" if nr in ("tie", "draw") else "player"
+            for edge in (1.05, 1.10, 1.20):
+                if x["pre"] * ours >= edge:
+                    out.append((f"most 180s {tag:6} edge {edge:.2f}", m["day"], x["pre"], x["won"]))
+    for x in m["total"]:
+        line = _line_of(x)
+        if line is None or not x["pre"] or not (1.5 <= x["pre"] <= 3.0):
+            continue
+        po = p_over_d(la + lb, line, r_tot)
+        side = "over" if "over" in (x["runner"] or "").lower() else "under"
+        ours = po if side == "over" else 1 - po
+        for edge in (1.05, 1.10, 1.20):
+            if ours > 0 and x["pre"] * ours >= edge:
+                out.append((f"total main {side:5} edge {edge:.2f}", m["day"], x["pre"], x["won"]))
+    return out
+
+
+def calib_report(usable) -> str:
+    out = ["", "=" * 100, f"CALIBRATED MODEL - correction learnt on events before {SPLIT}, bets shown {SPLIT} onwards only"]
+    # how far off is the raw model? predicted v actual total by year
+    by_year = defaultdict(lambda: [0, 0.0, 0])
+    for m in usable:
+        t = actual_total(m)
+        if t is None:
+            continue
+        la, lb = _lams(m)
+        y = by_year[m["day"][:4]]
+        y[0] += t
+        y[1] += la + lb
+        y[2] += 1
+    out.append("raw model expected total 180s v actual (events with a pinned total):")
+    out.append("  " + " ".join(f"{y[2:]}: {v[1] / v[2]:.1f} v {v[0] / v[2]:.1f} (n{v[2]})" for y, v in sorted(by_year.items())))
+    cal = calibrate(usable)
+    if not cal:
+        return "\n".join(out + ["  not enough training events with a pinned total (need 50)"])
+    rs = lambda r: "Poisson" if r is None else f"{r:g}"
+    out.append(f"learnt: scale k = {cal['k']:.3f} (x expected 180s) · total dispersion {rs(cal['r_tot'])} · "
+               f"most-180s dispersion {rs(cal['r_most'])} · from {cal['n_tot']} totals / {cal['n_most']} most-180s "
+               f"training events (lower dispersion number = 180s swing more)")
+    raw, fix = defaultdict(list), defaultdict(list)
+    test = [m for m in usable if m["day"] >= SPLIT]
+    for m in test:
+        la, lb = _lams(m)
+        for g, d, p, w in _bets(m, la, lb, None, None):
+            raw[g].append((d, p, w))
+        for g, d, p, w in _bets(m, la * cal["k"], lb * cal["k"], cal["r_most"], cal["r_tot"]):
+            fix[g].append((d, p, w))
+    out.append(f"test events: {len(test)} · RAW = old model, FIX = calibrated, same matches and prices")
+    for g in sorted(set(raw) | set(fix)):
+        out.append(_show(f"RAW {g}", raw.get(g, [])))
+        out.append(_show(f"FIX {g}", fix.get(g, [])))
+    return "\n".join(out)
+
+
 def run(db) -> str:
     from .dartself import name_map
     rows = matches_with_markets(db)
@@ -276,7 +423,9 @@ def run(db) -> str:
             nr = norm(r["runner"])
             if nr in old:
                 r["runner"] = m["p"][old.index(nr)]
-    return report(attach_rates(rows, st)) + "\n\n" + market_names(db)
+    att = attach_rates(rows, st)
+    usable = [m for m in att if m["first_to"] and min(m["rn"]) >= RATE_MIN and None not in m["rate"]]
+    return report(att) + "\n" + calib_report(usable) + "\n\n" + market_names(db)
 
 
 def market_names(db) -> str:

@@ -78,3 +78,58 @@ def test_void_markets_dropped():
     assert sum(1 for m in rows if m["most"]) == 59
     out = X.run(db)
     assert "main lines 1.5-3" in out
+
+
+def test_nb_and_actual_total():
+    for r in (2, 8, None):
+        assert abs(sum(X._nb(6.0, r)) - 1) < 1e-6
+        assert abs(sum(k * p for k, p in enumerate(X._nb(6.0, r))) - 6.0) < 1e-3
+    a, t, b = X.most_d(3.0, 3.0, 4)
+    assert abs(a - b) < 1e-9 and t < X.most(3.0, 3.0)[1]  # more swing -> counts spread out -> fewer ties
+    lines = [{"runner": f"Over {x + .5}", "hc": x + .5, "won": int(7 > x + .5)} for x in range(15)]
+    assert X.actual_total({"total": lines}) == 7
+    assert X.actual_total({"total": [{"runner": "Over 5.5", "hc": 5.5, "won": 1}]}) is None
+
+
+def _full_db(inflate=1.0, n=900, seed=5):
+    """Totals markets with every line 0.5..19.5; Statorium rates inflated by `inflate` v the real 180s."""
+    rnd = random.Random(seed)
+    rates = {f"Player {chr(65 + i)}": rnd.uniform(0.1, 0.45) for i in range(20)}
+    names = list(rates)
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    dartsstat.ensure(db)
+    for i in range(n):
+        a, b = rnd.sample(names, 2)
+        day = f"{2019 + i * 7 // n}-{1 + i % 12:02d}-{1 + i % 28:02d}"
+        ca = sum(rnd.random() < rates[a] for _ in range(10))
+        cb = sum(rnd.random() < rates[b] for _ in range(10))
+        # Statorium shows inflated counts (so earlier-day rates run high); Betfair settles on the real ones
+        db.execute("INSERT INTO st_match (match_id, day, home, away, s180_h, s180_a, score_h, score_a, legs) "
+                   "VALUES (?,?,?,?,?,?,6,4,10)", (i, day, a, b, round(ca * inflate), round(cb * inflate)))
+        ev = f"E{i}"
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (f"1.{i}", ev, "MATCH_ODDS", day, "", "",
+                                                                      f"{a} v {b}", "Match Odds", "GB"))
+        db.executemany("INSERT INTO dbf_run VALUES (?,?,?,0,?,?,'',NULL,?,'',5)",
+                       [(f"1.{i}", 1, a, 1, 2.0, 2.0), (f"1.{i}", 2, b, 0, 2.0, 2.0)])
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (f"3.{i}", ev, "TOTAL_180S", day, "", "",
+                                                                      f"{a} v {b}", "Total 180s", "GB"))
+        tot = ca + cb
+        for x in range(20):
+            ln = x + .5
+            db.executemany("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
+                           [(f"3.{i}", 1, "Over", ln, int(tot > ln), 2.0, 2.0),
+                            (f"3.{i}", 2, "Under", ln, int(tot < ln), 2.0, 2.0)])
+    return db
+
+
+def test_calibration_learns_scale():
+    from bbbot.dartself import norm
+    db = _full_db(inflate=1.3)
+    rows = X.matches_with_markets(db)
+    att = X.attach_rates(rows, X._st(db))
+    usable = [m for m in att if m["first_to"] and min(m["rn"]) >= X.RATE_MIN and None not in m["rate"]]
+    cal = X.calibrate(usable)
+    assert cal and 0.65 < cal["k"] < 0.85  # model 30% too high -> k about 1/1.3
+    out = X.run(db)
+    assert "CALIBRATED MODEL" in out and "learnt: scale k" in out and "FIX total main under" in out
