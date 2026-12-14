@@ -533,7 +533,7 @@ def _still_value(fs, pb, bsp, mv, y, exam, has, hc, line) -> list[str]:
     return out
 
 
-def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40) -> list[str]:
+def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40, drift: bool = False) -> list[str]:
     """Can we tell the night before which value picks the market will back hard (Betfair 10-min price 20%+
     shorter than the bookie's opening price)? Find markers on the FIRST half of the exam, check them on the
     SECOND half they weren't chosen on. Markers = the model's own factors + edge / price / class / field size."""
@@ -544,7 +544,8 @@ def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40) 
     idx = np.where(live)[0]
     if len(idx) < 200:
         return ["", f"  WHO GETS BACKED: only {len(idx)} picks - too few"]
-    backed = (p10 / fs - 1) <= -0.20
+    # 'backed' = the event we look for: backed hard (20%+ shorter), or with drift=True a BIG DRIFT (40%+ bigger)
+    backed = ((p10 / fs - 1) >= 0.40) if drift else ((p10 / fs - 1) <= -0.20)
     cut = int(np.median(day[idx]))
     first, second = idx[day[idx] <= cut], idx[day[idx] > cut]
 
@@ -573,10 +574,11 @@ def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40) 
             cnt.setdefault(m, []).append(j)
     cands = [(len([j for j in js if backed[j]]) / len(js), m) for m, js in cnt.items() if len(js) >= min_n]
     cands.sort(reverse=True)
-    out = ["", f"  WHO GETS BACKED? Live-rule picks: {len(idx)} · backed hard (Betfair 10-min 20%+ under the opening "
-           f"price): {backed[idx].mean():.0%} of them. Markers found on the 1st half (to {cut // 10000}-{cut // 100 % 100:02d}-{cut % 100:02d}), checked on the 2nd.",
+    what = ("WHO DRIFTS? (Harry: the ones to axe) · drifted big (Betfair 10-min 40%+ BIGGER than the night-before"
+            " price)" if drift else "WHO GETS BACKED? · backed hard (Betfair 10-min 20%+ under the opening price)")
+    out = ["", f"  {what} · live-rule picks: {len(idx)} · {backed[idx].mean():.0%} of them. Markers found on the 1st half (to {cut // 10000}-{cut // 100 % 100:02d}-{cut % 100:02d}), checked on the 2nd.",
            f"    base rate: 1st half {b1:.0%} · 2nd half {b2:.0%}",
-           "    marker                                          1st half: n backed  |  2nd half: n backed · ROI night-before · at BSP"]
+           f"    marker                                          1st half: n {'drift' if drift else 'backed'}  |  2nd half: n {'drift' if drift else 'backed'} · ROI night-before · at BSP"]
 
     def fmt(name, a, b):
         return (f"    {name[:48]:48} n{a[0]:<4} {a[1]:.0%}  |  n{b[0]:<4} {b[1]:.0%} · {b[2]:+.0%} · {b[3]:+.0%}")
@@ -590,7 +592,7 @@ def _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, min_n: int = 40) 
             js = [j for j in idx if m in mk[j]]
             n, br, rn, rb = stats(js)
             if n >= 20:
-                out.append(f"    {m[:48]:48} n{n:<5} backed {br:.0%} · ROI night-before {rn:+.0%} · at BSP {rb:+.0%}")
+                out.append(f"    {m[:48]:48} n{n:<5} {'drifted' if drift else 'backed'} {br:.0%} · ROI night-before {rn:+.0%} · at BSP {rb:+.0%}")
     return out
 
 
@@ -1035,6 +1037,7 @@ def _moves_section(hist, d, ii, fs, y, exam, samp, pb, line) -> list[str]:
                 out.append(f"    {g:15} " + line(pick, exam) + roi_bsp(pick))
     out += _still_value(fs, pb, bsp, mv, y, exam, has, hc, line)
     out += _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc)
+    out += _who_gets_backed(d, ii, fs, pb, bsp, mv, y, exam, has, hc, drift=True)
     out += _ranking_section(d, ii, fs, pb, bsp, y, live & has, samp)
     out += _late_rule(db, d, ii, y, exam, value, live, line, fs)
     out.append("  by running style (all value picks) - F front · P prominent · M mid · H held up:")
