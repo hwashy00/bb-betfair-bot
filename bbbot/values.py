@@ -267,7 +267,7 @@ def report(hist, table: str = "valuepicks", title: str = "💷 Value list") -> s
     _ensure(hist.db, table)
     from .history import is_exchange
     # rows logged at an exchange price (before bookies-only, 9 Dec) don't count
-    rows = [r for r in hist.db.execute(f"SELECT day, race_id, horse_id, price, bookie, horse FROM {table}"
+    rows = [r for r in hist.db.execute(f"SELECT day, race_id, horse_id, price, bookie, horse, ours, cls FROM {table}"
                                       " WHERE COALESCE(watch, 0) = 0") if not is_exchange(r[4])]
     if not rows:
         return f"{title}: nothing logged yet"
@@ -281,12 +281,13 @@ def report(hist, table: str = "valuepicks", title: str = "💷 Value list") -> s
             by_name[(d, norm(rn.get("horse")))] = hit
     # settle on the RESULT (the feed's BSP is often blank); BSP stats only where a BSP exists. Non-runners drop out.
     settled = []
-    for day, rid, hid, price, _bk, horse in rows:
+    for day, rid, hid, price, _bk, horse, ours, cls in rows:
         hit = res.get((rid, hid)) or by_name.get((day, norm(horse)))
         if not hit or not hit[3] or hit[3].upper() in ("NR", "RR"):
             continue
         bsp, won, sp, _pos = hit
-        settled.append({"bsp": bsp, "won": won, "px": price, "sp": sp})
+        settled.append({"bsp": bsp, "won": won, "px": price, "sp": sp,
+                        "edge": (price * ours - 1) if ours else None, "cls": cls})
     if not settled:
         return f"{title}: {len(rows)} logged, none settled yet"
     n = len(settled)
@@ -306,8 +307,24 @@ def report(hist, table: str = "valuepicks", title: str = "💷 Value list") -> s
         moved = (f"\n   prices by the off: {short:.0%} shortened (we beat SP) · {drift:.0%} drifted · "
                  f"ROI with BOG {bog:+.1%}")
     pts = sum((r["px"] - 1) if r["won"] else -1 for r in settled)
+    clv = ""
+    if with_sp:  # beating the SP is the quick, low-noise sign of real value (results take months)
+        avg = sum(r["px"] / r["sp"] for r in with_sp) / len(with_sp) - 1
+        clv = f"\n   price logged vs SP: on average {avg:+.0%} bigger than the SP (above 0 = we beat the market)"
+
+    def grp(lab, keep):
+        g = [r for r in settled if keep(r)]
+        if not g:
+            return None
+        gp = sum((r["px"] - 1) if r["won"] else -1 for r in g)
+        return f"{lab} {len(g)} · {sum(r['won'] for r in g)} won · {gp:+.1f}pt"
+    parts = [grp("edge 10-20%", lambda r: r["edge"] is not None and r["edge"] < 0.20),
+             grp("20-30%", lambda r: r["edge"] is not None and 0.20 <= r["edge"] < 0.30),
+             grp("30%+", lambda r: r["edge"] is not None and r["edge"] >= 0.30),
+             grp("Class 1-2", lambda r: r["cls"] in ("C1", "C2"))]
+    split = "\n   " + " | ".join(p for p in parts if p) if any(parts) else ""
     return (f"{title} so far: {n} settled · {w} won · {pts:+.1f}pt · ROI at the price logged {roi_px:+.1%}"
-            + bsp_txt + moved)
+            + bsp_txt + moved + clv + split)
 
 
 def results(hist, day: str, table: str = "valuepicks") -> str:
