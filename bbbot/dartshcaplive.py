@@ -25,6 +25,9 @@ log = logging.getLogger(__name__)
 
 EDGE_LOG = 1.05
 EDGE_ALERT = 1.10
+# sets: backtest (510 matches) showed no edge at 5-10% (A/E 1.00 / 0.98), only 20%+ looked any good (40 bets,
+# A/E 1.29), and the maths has middle favourites' matches too close -> log from 10%, Telegram only at 20%+
+SETS_LOG, SETS_ALERT = 1.10, 1.20
 LO, HI = 1.5, 3.0   # main lines only, as backtested
 _CS = re.compile(r"(\d+)\s*-\s*(\d+)\s*$")
 
@@ -147,12 +150,13 @@ class HcapWatch:
                 continue
             ours = cover(dist, line, is_fav)
             edge = back * ours
-            if ours <= 0 or edge < EDGE_LOG:
+            log_at, alert_at = (SETS_LOG, SETS_ALERT) if unit == "sets" else (EDGE_LOG, EDGE_ALERT)
+            if ours <= 0 or edge < log_at:
                 continue
             if self.db.execute("SELECT 1 FROM dh_alert WHERE market_id = ? AND sel = ? AND hc = ?",
                                (mid, sel, line)).fetchone():
                 continue
-            tele = int(edge >= EDGE_ALERT)
+            tele = int(edge >= alert_at)
             self.db.execute("""INSERT INTO dh_alert (market_id, sel, hc, day, event, name, fav, first_to, p_fav,
                                our_p, fair, back, back_size, edge, telegram, alert_at, pre_back, pre_at, unit)
                                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
