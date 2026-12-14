@@ -149,3 +149,87 @@ def run(hist, model: dict, days: int = 7) -> str:
     else:
         out += ["", "(No stored live factors yet - from tomorrow's list the replay will name the factors that differ.)"]
     return "\n".join(out)
+
+
+CORE_TOK = "CORE: on win mark, poor lately, conditions ok = yes"
+
+
+def _core_group(toks: set[str]) -> str:
+    if CORE_TOK not in toks:
+        return "not 🎯"
+    mark = next((t.split(" = ", 1)[1] for t in toks if t.startswith("mark vs last win = ")), "")
+    return {"-0/+3": "🎯 on mark to +3lb", "1-6 below": "🎯 1-6lb below", "7+ below": "🎯 7lb+ below"}.get(mark, "🎯 other")
+
+
+def core_split(hist) -> str:
+    """LIVE results split by Harry's core angle: the night-before list (1pt at the logged price) and the paper
+    bot's bets (1pt at BSP). Each pick's result row is found in the index by date + name and run through the
+    backtest's factors, so the 🎯 test is exactly the one the backtest used."""
+    from .history import is_exchange
+    from .values import _ensure
+    db = hist.db
+    _ensure(db)
+    cache: dict = {}
+
+    def lookup(day, horse):
+        key = (day, _norm(horse))
+        if key not in cache:
+            cache[key] = None
+            rid = None
+            for r_id, hn in db.execute("SELECT r.race_id, r.horse FROM runs r JOIN races2 ra USING(race_id)"
+                                       " WHERE ra.date=?", (day,)):
+                if _norm(hn) == key[1]:
+                    rid = r_id
+                    break
+            if rid:
+                for r in _race_rows(db, rid):
+                    if _norm(r["horse"]) == key[1]:
+                        cache[key] = (r, _core_group(_backtest_tokens(db, r)))
+                        break
+        return cache[key]
+
+    def table(rows):  # rows: (group, won, pl)
+        order = ["🎯 on mark to +3lb", "🎯 1-6lb below", "🎯 7lb+ below", "🎯 other", "not 🎯"]
+        out = []
+        for g in order + ["🎯 ALL"]:
+            rs = [x for x in rows if (x[0].startswith("🎯") if g == "🎯 ALL" else x[0] == g)]
+            if not rs:
+                continue
+            pl = sum(x[2] for x in rs)
+            out.append(f"  {g:20} {len(rs):>4} bets · {sum(x[1] for x in rs):>3} won · {pl:+7.1f}pt · ROI {pl / len(rs):+.0%}")
+        return out
+
+    live, missing = [], 0
+    for day, horse, price, bk in db.execute("SELECT day, horse, price, bookie FROM valuepicks WHERE COALESCE(watch,0)=0"):
+        if is_exchange(bk) or not price:
+            continue
+        hit = lookup(day, horse)
+        if not hit:
+            missing += 1
+            continue
+        r, g = hit
+        if r.get("pos") is None and not r.get("nf"):  # non-runner (pulled up/fell = nf, a loser)
+            continue
+        won = r.get("pos") == 1
+        live.append((g, won, (price - 1) if won else -1.0))
+    bot = []
+    try:
+        rows = db.execute("SELECT day, horse, bsp, p1 FROM bsppaper WHERE decision='bet'").fetchall()
+    except Exception:  # noqa: BLE001 - table not there yet
+        rows = []
+    for day, horse, bsp, p1 in rows:
+        hit = lookup(day, horse)
+        if not hit:
+            continue
+        r, g = hit
+        px = bsp or r.get("bsp") or p1
+        if (r.get("pos") is None and not r.get("nf")) or not px or px <= 1:
+            continue
+        won = r.get("pos") == 1
+        bot.append((g, won, (px - 1) * 0.98 if won else -1.0))
+    out = ["LIVE RESULTS BY HARRY'S 🎯 ANGLE (same 🎯 test as the backtest)", "",
+           "💷 Night-before list, 1pt at the price logged:"] + (table(live) or ["  nothing settled"])
+    if missing:
+        out.append(f"  ({missing} picks not in the results index yet)")
+    out += ["", "🤖 Paper bot bets, 1pt at BSP (all days, old + new rules):"] + (table(bot) or ["  nothing settled"])
+    return "\n".join(out)
