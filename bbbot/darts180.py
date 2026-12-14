@@ -87,14 +87,25 @@ def matches_with_markets(db):
                (market_id) WHERE m.mtype='MATCH_ODDS' AND m.team=0 AND m.event NOT LIKE '%- test%'"""):
         mo.setdefault(ev, {"day": day, "runners": []})["runners"].append((name, pre, won))
     out = defaultdict(lambda: {"most": [], "total": []})
+    # settlement check per market: most 180s = exactly one winner; total 180s = exactly one winner per line
+    # (voided / abandoned markets come through with every runner lost, or every runner won)
+    ok, ok_total_only = set(), set()
+    for mid, n, w in db.execute("""SELECT r.market_id, COUNT(*), SUM(r.won = 1) FROM dbf m JOIN dbf_run r USING
+                                   (market_id) WHERE m.market LIKE '%180%' GROUP BY r.market_id"""):
+        if w == 1 or (n % 2 == 0 and n >= 4 and w * 2 == n):
+            ok.add(mid)
+        if w != 1:
+            ok_total_only.add(mid)
     for mid, ev, mname, rname, hc, won, opn, pre in db.execute(
             """SELECT m.market_id, m.event_id, m.market, r.name, r.hc, r.won, r.open, r.pre FROM dbf m
                JOIN dbf_run r USING (market_id) WHERE m.market LIKE '%180%' AND r.won IN (0, 1)"""):
         ml = (mname or "").lower()
-        if ev not in mo or "highest checkout" in ml or "win match" in ml:
+        if ev not in mo or mid not in ok or "highest checkout" in ml or "win match" in ml:
             continue
         rec = {"market_id": mid, "runner": rname, "hc": hc, "won": won, "open": opn, "pre": pre}
         if ml.startswith("most 180") or ml == "most 180s":
+            if mid in ok_total_only:
+                continue
             out[ev]["most"].append(rec)
         elif ml.startswith("total 180") or ml.startswith("match total 180"):  # not per-player totals
             out[ev]["total"].append(rec)
@@ -207,8 +218,11 @@ def report(rows) -> str:
             if r["pre"] and r["pre"] <= CAP:
                 side = "OVER" if "over" in (r["runner"] or "").lower() else "UNDER"
                 plain[f"total 180s: every {side}"].append((m["day"], r["pre"], r["won"]))
+                if 1.5 <= r["pre"] <= 3.0:
+                    plain[f"total 180s: {side} main lines 1.5-3"].append((m["day"], r["pre"], r["won"]))
     out += ["", "PLAIN MARKET CHECKS (no model) - backing everything in the group at the last pre-play price"]
-    for k in ("most 180s: players", "most 180s: TIE", "total 180s: every OVER", "total 180s: every UNDER"):
+    for k in ("most 180s: players", "most 180s: TIE", "total 180s: every OVER", "total 180s: every UNDER",
+              "total 180s: OVER main lines 1.5-3", "total 180s: UNDER main lines 1.5-3"):
         out.append(_show(k, plain.get(k, [])))
 
     # model
@@ -235,9 +249,12 @@ def report(rows) -> str:
                 continue
             po = p_over(la + lb, line)
             ours = po if "over" in (r["runner"] or "").lower() else 1 - po
+            side = "over" if "over" in (r["runner"] or "").lower() else "under"
             for edge in (1.05, 1.10, 1.20):
                 if ours > 0 and r["pre"] * ours >= edge:
                     groups[f"total 180s edge {edge:.2f}"].append((m["day"], r["pre"], r["won"]))
+                    if 1.5 <= r["pre"] <= 3.0:
+                        groups[f"total 180s edge {edge:.2f} main {side}"].append((m["day"], r["pre"], r["won"]))
     for k in sorted(groups):
         out.append(_show(k, groups[k]))
     if not groups:

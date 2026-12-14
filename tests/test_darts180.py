@@ -66,3 +66,15 @@ def test_empty_and_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_darts180", lambda c: called.append(c)):
         m.main(["darts180"])
     assert called
+
+
+def test_void_markets_dropped():
+    db = _db(n=60)
+    # void every total-180s market (all runners lost) and one most-180s market (no winner)
+    db.execute("UPDATE dbf_run SET won=0 WHERE market_id LIKE '3.%'")
+    db.execute("UPDATE dbf_run SET won=0 WHERE market_id='2.0'")
+    rows = X.matches_with_markets(db)
+    assert all(not m["total"] for m in rows)
+    assert sum(1 for m in rows if m["most"]) == 59
+    out = X.run(db)
+    assert "main lines 1.5-3" in out
