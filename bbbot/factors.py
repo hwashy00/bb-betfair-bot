@@ -404,6 +404,21 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             # flopped on its comeback last time: worrying if it usually goes well fresh, fine if it needs a run
             f["COMEBACK FLOP LTO × fresh record"] = fresh_label(comebacks[:-1])
 
+    # Harry: back from a break - how was it running at the END of last season, when fittest? Poor then is a worry,
+    # unless it has a time-of-year pattern (good runs around this date in earlier years)
+    if len(nh) >= 2 and (tday - date.fromisoformat(nh[-1]["date"])).days >= 60:
+        end = nh[-3:]
+        g = sum(_good(p) for p in end)
+        endl = "ended well (2+ good of last 3)" if g >= 2 else "mixed (1 good)" if g == 1 else "ended poorly (0 good)"
+        f["SEASON END form (back from a break)"] = endl
+        doy = tday.timetuple().tm_yday
+        near = [p for p in nh if date.fromisoformat(p["date"]).year < tday.year
+                and min(abs(date.fromisoformat(p["date"]).timetuple().tm_yday - doy),
+                        365 - abs(date.fromisoformat(p["date"]).timetuple().tm_yday - doy)) <= 45]
+        toy = ("good at this time of year" if any(_good(p) for p in near) else
+               "ran at this time of year, no good run" if near else "never ran at this time of year")
+        f["SEASON END × time-of-year record"] = f"{endl.split(' (')[0]}, {toy}"
+
     # Harry (Macari): a jumper's runs on the Flat (or a Flat horse's over jumps) since its last run in today's
     # sphere - the model's form lines only look at the same sphere, the market sees it all
     other = [p for p in prev if (code(p["type"]) in "HCB") != (c in "HCB")]
