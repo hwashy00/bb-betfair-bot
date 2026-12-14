@@ -176,12 +176,13 @@ def _ll(p, y):
     return float(-(y * np.log(p) + (1 - y) * np.log(1 - p)).mean())
 
 
-WHEN = {"first": "first show", "10am": "10am", "60": "60 min before"}
+WHEN = {"first": "first show", "1730": "17:30 night-before", "10am": "10am", "60": "60 min before"}
 
 
 def bookie_prices(hist, when: str = "first") -> dict:
     """(race_id, horse_id) -> (best bookie price at `when`, group, median bookie price) from the odds history.
-    when: 'first' = first show, '10am' = 10:00 UK on race day, '60' = an hour before the off."""
+    when: 'first' = first show, '1730' = 17:30 UK the evening before (when the live list is made),
+    '10am' = 10:00 UK on race day, '60' = an hour before the off."""
     from datetime import datetime, timedelta
 
     from .oddshist import UK, _ensure, first_show, first_show_median, price_at
@@ -209,6 +210,9 @@ def bookie_prices(hist, when: str = "first") -> dict:
                 if when == "10am":
                     loc = off.astimezone(UK)
                     at = datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK)
+                elif when == "1730":  # when the live list is made: 17:30 UK the evening before - prices you can get
+                    loc = (off.astimezone(UK) - timedelta(days=1))
+                    at = datetime(loc.year, loc.month, loc.day, 17, 30, tzinfo=UK)
                 else:
                     at = off - timedelta(minutes=60)
                 p = price_at(odds, at)
