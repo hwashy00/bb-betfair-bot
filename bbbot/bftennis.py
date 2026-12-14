@@ -19,9 +19,10 @@ import logging
 import os
 import tempfile
 import time
+import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
 SLEEP = 1.0
@@ -35,6 +36,17 @@ def ensure(db) -> None:
                   ticks INTEGER)""")
     db.execute("CREATE INDEX IF NOT EXISTS tbf_day ON tbf (day)")
     db.execute("CREATE TABLE IF NOT EXISTS tbf_files (path TEXT PRIMARY KEY)")
+    # in-play price path of a MATCH_ODDS market (--inplay): zlib JSON [[minute since in-play, ltp p1, ltp p2], ...]
+    # one entry per minute in which a price changed (carry the last one forward)
+    db.execute("CREATE TABLE IF NOT EXISTS tbf_ip (market_id TEXT PRIMARY KEY, inplay_at TEXT, path BLOB)")
+    db.execute("CREATE TABLE IF NOT EXISTS tbf_files_ip (path TEXT PRIMARY KEY)")
+    # any other tennis market type (--type=COMBINED_TOTAL,HANDICAP...), kept whole so its layout can be decoded later:
+    # defn = trimmed market definition (bettingType, line fields, runners with handicap + final status),
+    # early / pre = {"runnerId|handicap": ltp} 2 h before the scheduled start / last before in-play
+    db.execute("""CREATE TABLE IF NOT EXISTS tbf_mkt (market_id TEXT PRIMARY KEY, mtype TEXT, day TEXT, start TEXT,
+                  event TEXT, betting_type TEXT, defn TEXT, early TEXT, pre TEXT, ticks INTEGER)""")
+    db.execute("CREATE INDEX IF NOT EXISTS tbf_mkt_ev ON tbf_mkt (mtype, day)")
+    db.execute("CREATE TABLE IF NOT EXISTS tbf_mkt_files (path TEXT PRIMARY KEY)")
     # tennis-data match -> Betfair prices for ITS winner (w) and loser (l); bf_ok = Betfair settled the same winner
     db.execute("""CREATE TABLE IF NOT EXISTS tbf_link (tour TEXT, mdate TEXT, winner TEXT, loser TEXT,
                   market_id TEXT, ew REAL, el REAL, prew REAL, prel REAL, ticks INTEGER, bf_ok INTEGER,
@@ -44,7 +56,84 @@ def ensure(db) -> None:
 
 def parse(lines) -> tuple | None:
     """One MATCH_ODDS stream file -> one tbf row, or None (not singles match odds)."""
+    return parse_full(lines)[0]
+
+
+def parse_full(lines, keep_ip: bool = False):
+    """-> (tbf row or None, tbf_ip row or None). keep_ip keeps the per-minute in-play price path."""
     defn, mid, ticks = {}, None, {}
+    ip = {}
+    inplay_at = None
+    for line in lines:
+        msg = json.loads(line)
+        pt = msg.get("pt")
+        for mc in msg.get("mc") or []:
+            mid = mc.get("id", mid)
+            d = mc.get("marketDefinition")
+            if d:
+                if d.get("inPlay") and inplay_at is None and pt:
+                    inplay_at = pt
+                defn = d
+            for rc in mc.get("rc") or []:
+                if "ltp" in rc and pt:
+                    if inplay_at is None:
+                        ticks.setdefault(rc["id"], []).append((pt, rc["ltp"]))
+                    elif keep_ip:
+                        ip.setdefault(rc["id"], []).append((pt, rc["ltp"]))
+    if not defn or defn.get("marketType") != "MATCH_ODDS" or not mid:
+        return None, None
+    runners = sorted(defn.get("runners") or [], key=lambda r: r.get("sortPriority", 9))
+    if len(runners) != 2:
+        return None, None
+    names = [(r.get("name") or "").strip() for r in runners]
+    if not all(names) or any("/" in n for n in names):  # doubles
+        return None, None
+    try:
+        start = datetime.fromisoformat(defn["marketTime"].replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return None, None
+    start_ms = start.timestamp() * 1000
+    cutoff = inplay_at if inplay_at is not None else start_ms  # never in-play: only trust trades before the start
+    early_ms = start_ms - EARLY_H * 3600 * 1000
+
+    def last(i, upto):
+        s = [p for (t, p) in ticks.get(runners[i].get("id"), []) if t <= upto]
+        return s[-1] if s else None
+
+    winner = next((i for i, r in enumerate(runners) if r.get("status") == "WINNER"), None)
+    n = sum(1 for i in (0, 1) for (t, _) in ticks.get(runners[i].get("id"), []) if t <= cutoff)
+    row = (mid, start.date().isoformat(), start.isoformat(), defn.get("eventName") or "", names[0], names[1],
+           defn.get("countryCode") or "", winner, last(0, min(early_ms, cutoff)), last(1, min(early_ms, cutoff)),
+           last(0, cutoff), last(1, cutoff), n)
+    ipr = None
+    if keep_ip and inplay_at is not None:
+        ipr = (mid, datetime.fromtimestamp(inplay_at / 1000, tz=timezone.utc).isoformat(),
+               zlib.compress(json.dumps(ip_path(ip, runners, inplay_at, row[10], row[11])).encode()))
+    return row, ipr
+
+
+def ip_path(ip: dict, runners, inplay_at, pre1, pre2) -> list:
+    """Per-minute in-play path [[minute, ltp1, ltp2], ...]: last price in each minute, carried forward, one entry per
+    minute in which either price changed (starts from the pre-off prices)."""
+    ev = sorted([(t, 0, p) for t, p in ip.get(runners[0].get("id"), [])] +
+                [(t, 1, p) for t, p in ip.get(runners[1].get("id"), [])])
+    cur = [pre1, pre2]
+    out, last_m, last_row = [], None, None
+    for t, i, p in ev:
+        mnt = int((t - inplay_at) // 60000)
+        if last_m is not None and mnt != last_m and last_row != cur:
+            out.append([last_m, cur[0], cur[1]])
+            last_row = list(cur)
+        cur[i] = p
+        last_m = mnt
+    if last_m is not None and last_row != cur:
+        out.append([last_m, cur[0], cur[1]])
+    return out
+
+
+def parse_any(lines, mtype: str) -> tuple | None:
+    """Any other market type -> one tbf_mkt row (kept whole: the layout of line/handicap markets is decoded later)."""
+    defn, mid, ticks = {}, None, defaultdict(list)
     inplay_at = None
     for line in lines:
         msg = json.loads(line)
@@ -57,35 +146,35 @@ def parse(lines) -> tuple | None:
                     inplay_at = pt
                 defn = d
             if inplay_at is not None:
-                continue  # pre-match only
+                continue
             for rc in mc.get("rc") or []:
                 if "ltp" in rc and pt:
-                    ticks.setdefault(rc["id"], []).append((pt, rc["ltp"]))
-    if not defn or defn.get("marketType") != "MATCH_ODDS" or not mid:
-        return None
-    runners = sorted(defn.get("runners") or [], key=lambda r: r.get("sortPriority", 9))
-    if len(runners) != 2:
-        return None
-    names = [(r.get("name") or "").strip() for r in runners]
-    if not all(names) or any("/" in n for n in names):  # doubles
+                    ticks[f"{rc.get('id')}|{rc.get('hc', 0)}"].append((pt, rc["ltp"]))
+    if not defn or not mid or defn.get("marketType") != mtype:
         return None
     try:
         start = datetime.fromisoformat(defn["marketTime"].replace("Z", "+00:00"))
     except (KeyError, ValueError):
         return None
     start_ms = start.timestamp() * 1000
-    cutoff = inplay_at if inplay_at is not None else start_ms  # never in-play: only trust trades before the start
-    early_ms = start_ms - EARLY_H * 3600 * 1000
+    cutoff = inplay_at if inplay_at is not None else start_ms
+    early_ms = min(start_ms - EARLY_H * 3600 * 1000, cutoff)
 
-    def last(i, upto):
-        s = [p for (t, p) in ticks.get(runners[i].get("id"), []) if t <= upto]
-        return s[-1] if s else None
-
-    winner = next((i for i, r in enumerate(runners) if r.get("status") == "WINNER"), None)
-    n = sum(1 for i in (0, 1) for (t, _) in ticks.get(runners[i].get("id"), []) if t <= cutoff)
-    return (mid, start.date().isoformat(), start.isoformat(), defn.get("eventName") or "", names[0], names[1],
-            defn.get("countryCode") or "", winner, last(0, min(early_ms, cutoff)), last(1, min(early_ms, cutoff)),
-            last(0, cutoff), last(1, cutoff), n)
+    def snap(upto):
+        out = {}
+        for k, v in ticks.items():
+            s_ = [p for t, p in v if t <= upto]
+            if s_:
+                out[k] = s_[-1]
+        return out
+    keep = {k: defn.get(k) for k in ("bettingType", "lineMinUnit", "lineMaxUnit", "lineInterval", "priceLadderDefinition",
+                                     "marketBaseRate", "eventName", "name", "numberOfWinners", "countryCode")
+            if defn.get(k) is not None}
+    keep["runners"] = [{k: r.get(k) for k in ("id", "name", "hc", "sortPriority", "status", "adjustmentFactor")
+                        if r.get(k) is not None} for r in defn.get("runners") or []]
+    n = sum(1 for v in ticks.values() for t, _ in v if t <= cutoff)
+    return (mid, mtype, start.date().isoformat(), start.isoformat(), defn.get("eventName") or "",
+            defn.get("bettingType") or "", json.dumps(keep), json.dumps(snap(early_ms)), json.dumps(snap(cutoff)), n)
 
 
 def purchased(bf) -> str | None:
@@ -116,7 +205,7 @@ def _countries(bf, a: date, b: date, errors: Counter) -> list[str]:
     return []
 
 
-def _file_list_daily(bf, a: date, b: date, errors: Counter):
+def _file_list_daily(bf, a: date, b: date, errors: Counter, mtype: str = "MATCH_ODDS"):
     """No country filter: from 2024 most tennis markets have a BLANK country, and a country list (which can't name
     the blank one - Betfair answers 400) silently dropped ~60% of them (probe 12 Nov 2026: 41 of 103 files)."""
     files, d = [], a
@@ -125,7 +214,7 @@ def _file_list_daily(bf, a: date, b: date, errors: Counter):
             try:
                 files += bf.client.historic.get_file_list(
                     "Tennis", "Basic Plan", str(d.day), str(d.month), str(d.year), str(d.day), str(d.month),
-                    str(d.year), market_types_collection=["MATCH_ODDS"], file_type_collection=["M"])
+                    str(d.year), market_types_collection=[mtype], file_type_collection=["M"])
                 break
             except Exception as e:  # noqa: BLE001
                 if attempt == 2:
@@ -135,19 +224,25 @@ def _file_list_daily(bf, a: date, b: date, errors: Counter):
     return sorted(set(files))
 
 
-def download(db, bf, start: date, end: date, errors: Counter | None = None) -> int:
+def download(db, bf, start: date, end: date, errors: Counter | None = None, mtype: str = "MATCH_ODDS",
+             inplay: bool = False) -> int:
+    """MATCH_ODDS pre-match (default) · MATCH_ODDS with in-play paths (inplay=True; also refills tbf) · any other
+    market type kept whole (mtype=...). Each mode remembers its own finished files."""
     ensure(db)
     errors = Counter() if errors is None else errors
-    done = {p for (p,) in db.execute("SELECT path FROM tbf_files")}
+    mo = mtype == "MATCH_ODDS"
+    done_t = ("tbf_files_ip" if inplay else "tbf_files") if mo else "tbf_mkt_files"
+    done = {p for (p,) in db.execute(f"SELECT path FROM {done_t}")}
     tmp = tempfile.mkdtemp(prefix="bft")
     n = 0
     m = date(start.year, start.month, 1)
     while m <= end:
         nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
         a, b = max(m, start), min(end, nxt - timedelta(days=1))
-        files = _file_list_daily(bf, a, b, errors)
+        files = _file_list_daily(bf, a, b, errors, mtype)
         todo = [f for f in files if f not in done]
-        log.info("bftennis %s: %d files (%d new)", m.strftime("%Y-%m"), len(files), len(todo))
+        log.info("bftennis %s%s %s: %d files (%d new)", mtype, " +in-play" if inplay else "", m.strftime("%Y-%m"),
+                 len(files), len(todo))
 
         def fetch(path):
             for attempt in range(3):
@@ -160,7 +255,9 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
                     time.sleep(1 + 2 * attempt)
             try:
                 with bz2.open(local, "rt") as fh:
-                    return parse(fh)
+                    if not mo:
+                        return parse_any(fh, mtype)
+                    return parse_full(fh, keep_ip=inplay) if inplay else parse(fh)
             finally:
                 os.remove(local)
 
@@ -178,19 +275,42 @@ def download(db, bf, start: date, end: date, errors: Counter | None = None) -> i
                 paths.append((futs[fut],))
                 n += 1
                 if i % 500 == 0:
-                    _flush(db, batch, paths)
+                    _flush(db, batch, paths, mo, inplay)
                     batch, paths = [], []
-                    log.info("bftennis %s: %d/%d", m.strftime("%Y-%m"), i, len(todo))
+                    log.info("bftennis %s %s: %d/%d", mtype, m.strftime("%Y-%m"), i, len(todo))
                     bf.keep_alive()
-        _flush(db, batch, paths)
+        _flush(db, batch, paths, mo, inplay)
         m = nxt
     return n
 
 
-def _flush(db, batch, paths):
-    db.executemany("INSERT OR REPLACE INTO tbf VALUES (" + ",".join("?" * 13) + ")", batch)
-    db.executemany("INSERT OR IGNORE INTO tbf_files VALUES (?)", paths)
+def _flush(db, batch, paths, mo=True, inplay=False):
+    if not mo:
+        db.executemany("INSERT OR REPLACE INTO tbf_mkt VALUES (" + ",".join("?" * 10) + ")", batch)
+        db.executemany("INSERT OR IGNORE INTO tbf_mkt_files VALUES (?)", paths)
+    elif inplay:
+        db.executemany("INSERT OR REPLACE INTO tbf VALUES (" + ",".join("?" * 13) + ")", [r for r, _ in batch if r])
+        db.executemany("INSERT OR REPLACE INTO tbf_ip VALUES (?,?,?)", [ip for _, ip in batch if ip])
+        db.executemany("INSERT OR IGNORE INTO tbf_files_ip VALUES (?)", paths)
+        db.executemany("INSERT OR IGNORE INTO tbf_files VALUES (?)", paths)
+    else:
+        db.executemany("INSERT OR REPLACE INTO tbf VALUES (" + ",".join("?" * 13) + ")", batch)
+        db.executemany("INSERT OR IGNORE INTO tbf_files VALUES (?)", paths)
     db.commit()
+
+
+def show(db, mtype: str, k: int = 3) -> str:
+    """A few stored markets of one type, to see how Betfair lays it out (lines, runners, prices)."""
+    ensure(db)
+    n = db.execute("SELECT COUNT(*) FROM tbf_mkt WHERE mtype=?", (mtype,)).fetchone()[0]
+    out = [f"{mtype}: {n} markets stored"]
+    for r in db.execute("SELECT market_id, day, event, betting_type, defn, early, pre, ticks FROM tbf_mkt "
+                        "WHERE mtype=? AND ticks > 5 ORDER BY day DESC LIMIT ?", (mtype, k)):
+        out.append(f"--- {r[0]} {r[1]} {r[2]} · {r[3]} · {r[7]} pre-match price changes")
+        out.append(f"defn: {r[4][:700]}")
+        out.append(f"early: {r[5][:300]}")
+        out.append(f"pre:   {r[6][:300]}")
+    return "\n".join(out)
 
 
 def link(db) -> str:

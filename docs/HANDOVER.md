@@ -101,6 +101,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   (Benter). Bets at 5%+ value, fav/dog apart, Pinnacle/best/BF; log loss vs market; blend weights as z-scores.
 - bftennisdl: NO country filter since 10 Dec - from 2024 most tennis markets have a blank country and were skipped
   (probe: 41 of 103 files on 12 Nov 2026). `bftennisdl --probe` compares. Re-run --from=2023-01-01 fills the gap.
+- bftennisdl --inplay (14 Dec): MATCH_ODDS again with the per-minute in-play path -> tbf_ip (zlib JSON
+  [[minute, ltp1, ltp2]...], minute 0 = turned in-play); own done list tbf_files_ip; refills tbf. For 'favourites a set
+  down' (set end estimated from Sackmann set scores + match minutes). --type=COMBINED_TOTAL,HANDICAP: other market
+  types kept whole in tbf_mkt (trimmed definition incl. bettingType/line fields/runner hc + final status, early/pre
+  LTP per 'runnerId|hc', ticks); --show=TYPE prints a few. Layout to be decoded before an overs test.
 - `bftennisdl [--from=] [--link]` (bbbot/bftennis.py): Betfair BASIC tennis MATCH_ODDS, singles, PRE-MATCH ONLY
   (no in-play kept) -> tbf (LTP 2h before scheduled start + last trade before in-play, pre-match tick count, winner),
   linked to todds -> tbf_link (bf_ok=0 when Betfair has no/different winner, e.g. walkovers void). Countries asked

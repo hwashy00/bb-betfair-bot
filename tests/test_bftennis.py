@@ -126,3 +126,81 @@ def test_download_lists_without_country_filter(tmp_path):
     bt.SLEEP = 0
     assert bt.download(db, B(), date(2026, 11, 1), date(2026, 11, 3)) == 0
     assert len(seen) == 3 and all("countries_collection" not in k for k in seen)
+
+
+def test_inplay_path_per_minute():
+    m = 60000
+    msgs = [
+        {"pt": T0 - 3600 * 1000, "mc": [{"id": "1.9", "marketDefinition": _defn(), "rc": [{"id": 1, "ltp": 1.5},
+                                                                                       {"id": 2, "ltp": 2.8}]}]},
+        {"pt": T0 + 5 * m, "mc": [{"id": "1.9", "marketDefinition": _defn(inplay=True)}]},
+        {"pt": T0 + 5 * m + 10000, "mc": [{"id": "1.9", "rc": [{"id": 1, "ltp": 1.6}]}]},
+        {"pt": T0 + 5 * m + 50000, "mc": [{"id": "1.9", "rc": [{"id": 1, "ltp": 1.7}, {"id": 2, "ltp": 2.4}]}]},
+        {"pt": T0 + 45 * m, "mc": [{"id": "1.9", "rc": [{"id": 1, "ltp": 3.0}, {"id": 2, "ltp": 1.5}]}]},  # set lost
+        {"pt": T0 + 90 * m, "mc": [{"id": "1.9", "marketDefinition": _defn(True, ("WINNER", "LOSER"))}]},
+    ]
+    row, ip = bt.parse_full(_lines(msgs), keep_ip=True)
+    assert row[7] == 0 and (row[10], row[11]) == (1.5, 2.8)  # pre-match untouched by in-play trades
+    import zlib
+    path = json.loads(zlib.decompress(ip[2]))
+    assert path == [[0, 1.7, 2.4], [40, 3.0, 1.5]]
+    assert bt.parse_full(_lines(msgs))[1] is None  # not kept unless asked
+    assert bt.parse(_lines(msgs)) == row
+
+
+def test_parse_any_line_market():
+    h = 3600 * 1000
+    d = {"marketType": "COMBINED_TOTAL", "bettingType": "ASIAN_HANDICAP_DOUBLE_LINE", "marketTime": START,
+         "eventName": "A v B", "inPlay": False,
+         "runners": [{"id": 11, "name": "Under", "hc": 22.5, "sortPriority": 1, "status": "ACTIVE"},
+                     {"id": 12, "name": "Over", "hc": 22.5, "sortPriority": 2, "status": "ACTIVE"}]}
+    d_end = dict(d, inPlay=True, runners=[dict(d["runners"][0], status="LOSER"), dict(d["runners"][1], status="WINNER")])
+    msgs = [{"pt": T0 - 3 * h, "mc": [{"id": "1.20", "marketDefinition": d,
+                                      "rc": [{"id": 11, "hc": 22.5, "ltp": 1.9}, {"id": 12, "hc": 22.5, "ltp": 2.0}]}]},
+            {"pt": T0 - 10000, "mc": [{"id": "1.20", "rc": [{"id": 12, "hc": 22.5, "ltp": 1.85}]}]},
+            {"pt": T0 + 60000, "mc": [{"id": "1.20", "marketDefinition": d_end,
+                                      "rc": [{"id": 12, "hc": 22.5, "ltp": 1.2}]}]}]
+    r = bt.parse_any(_lines(msgs), "COMBINED_TOTAL")
+    mid, mt, day, start, ev, bt_, defn, early, pre, ticks = r
+    assert mid == "1.20" and bt_ == "ASIAN_HANDICAP_DOUBLE_LINE" and ticks == 3
+    assert json.loads(early) == {"11|22.5": 1.9, "12|22.5": 2.0}
+    assert json.loads(pre) == {"11|22.5": 1.9, "12|22.5": 1.85}  # in-play 1.2 ignored
+    runners = json.loads(defn)["runners"]
+    assert runners[1]["status"] == "WINNER" and runners[1]["hc"] == 22.5
+    assert bt.parse_any(_lines(msgs), "HANDICAP") is None
+
+
+def test_download_modes_store_and_remember(tmp_path, monkeypatch):
+    from datetime import date
+    db = tn.connect(str(tmp_path / "t.sqlite"))
+    calls = []
+
+    class H:
+        def get_file_list(self, *a, market_types_collection=None, **k):
+            calls.append(market_types_collection[0])
+            return [f"/x/{market_types_collection[0]}/f1.bz2"]
+
+        def download_file(self, path, store_directory):
+            import bz2
+            import os
+            p = os.path.join(store_directory, "f.bz2")
+            with bz2.open(p, "wt") as fh:
+                fh.write("\n".join(_lines([{"pt": T0, "mc": [{"id": "1.1", "marketDefinition": _defn()}]}])))
+            return p
+
+    class B:
+        client = type("C", (), {"historic": H()})()
+
+        def keep_alive(self):
+            pass
+
+    bt.SLEEP = 0
+    one = date(2026, 11, 1)
+    assert bt.download(db, B(), one, one, inplay=True) == 1
+    assert db.execute("SELECT COUNT(*) FROM tbf").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM tbf_files_ip").fetchone()[0] == 1
+    assert bt.download(db, B(), one, one, inplay=True) == 0      # remembered
+    assert bt.download(db, B(), one, one) == 0                   # pre-match mode also counts it done
+    assert bt.download(db, B(), one, one, mtype="COMBINED_TOTAL") == 1  # other type: own memory
+    assert calls[-1] == "COMBINED_TOTAL"
+    assert "COMBINED_TOTAL: 0 markets stored" in bt.show(db, "COMBINED_TOTAL")  # file wasn't that type

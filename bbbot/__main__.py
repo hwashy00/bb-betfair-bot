@@ -1711,8 +1711,10 @@ def cmd_tennisscan(cfg: Config) -> None:
 
 
 def cmd_bftennisdl(cfg: Config) -> None:
-    """Betfair BASIC historic tennis MATCH_ODDS (free, pre-match prices only) -> tennis.sqlite, then link to the
-    tennis-data matches. Resumable. --from=YYYY-MM-DD (default 2016-01-01). --link = only re-run the linking."""
+    """Betfair BASIC historic tennis MATCH_ODDS (free) -> tennis.sqlite, then link to the tennis-data matches.
+    Resumable. --from=YYYY-MM-DD (default 2016-01-01). --link = only re-run the linking. --inplay = also keep the
+    per-minute in-play price path (tbf_ip). --type=COMBINED_TOTAL,HANDICAP = other market types kept whole (tbf_mkt);
+    --show=TYPE prints a few stored ones."""
     from collections import Counter as _C
     from datetime import date as _d, timedelta as _td
 
@@ -1733,6 +1735,26 @@ def cmd_bftennisdl(cfg: Config) -> None:
         for a, b in ((_d(last.year, last.month, 1), last), (_d(2019, 6, 1), _d(2019, 6, 30))):
             print(bftennis.market_types(bf, a, b))
         return
+    show = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--show=")), None)
+    if show:  # how a stored market type is laid out (lines / runners / prices)
+        print(bftennis.show(db, show))
+        return
+    types = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--type=")), None)
+    if types:  # other market types, kept whole: --type=COMBINED_TOTAL,HANDICAP
+        bf = _bf(cfg)
+        start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2016-01-01"))
+        for mt in types.split(","):
+            errors = _C()
+            n = bftennis.download(db, bf, start, _d.today() - _td(days=1), errors, mtype=mt.strip())
+            got = db.execute("SELECT COUNT(*) FROM tbf_mkt WHERE mtype=?", (mt.strip(),)).fetchone()[0]
+            print(f"{mt}: processed {n} files in {time.time() - t:.0f}s; {got} markets stored")
+            for msg, c in errors.most_common(8):
+                print(f"  {c} · {msg}")
+            months = db.execute("SELECT substr(day,1,7), COUNT(*) FROM tbf_mkt WHERE mtype=? GROUP BY 1 ORDER BY 1",
+                                (mt.strip(),)).fetchall()
+            print(f"{mt} per month: " + " ".join(f"{m[2:]}:{c}" for m, c in months))
+            print(bftennis.show(db, mt.strip()))
+        return
     if "--link" not in sys.argv:
         bf = _bf(cfg)
         warn = bftennis.purchased(bf)
@@ -1740,7 +1762,10 @@ def cmd_bftennisdl(cfg: Config) -> None:
             print(warn)
         start = _d.fromisoformat(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2016-01-01"))
         errors = _C()
-        n = bftennis.download(db, bf, start, _d.today() - _td(days=1), errors)
+        inplay = "--inplay" in sys.argv  # keep the per-minute in-play path too (re-fetches every file once)
+        n = bftennis.download(db, bf, start, _d.today() - _td(days=1), errors, inplay=inplay)
+        if inplay:
+            print("in-play paths stored:", db.execute("SELECT COUNT(*) FROM tbf_ip").fetchone()[0])
         print(f"processed {n} market files in {time.time() - t:.0f}s;",
               db.execute("SELECT COUNT(*) FROM tbf").fetchone()[0], "singles markets stored")
         if errors:
@@ -2210,6 +2235,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tune", action="store_true", help="inplayscan: tune the goal detector on real scores")
     ap.add_argument("--det", default=None, help="inplayscan: detector up,down,eq,window e.g. 0.06,0.03,0.10,3")
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle; tennisscan: won-more-games + fade-tiebreak-losers grid")
+    ap.add_argument("--inplay", action="store_true", help="bftennisdl: keep in-play price paths")
+    ap.add_argument("--type", default=None, help="bftennisdl: other market types, e.g. COMBINED_TOTAL,HANDICAP")
+    ap.add_argument("--show", default=None, help="bftennisdl: print a few stored markets of a type")
     ap.add_argument("--probe", action="store_true", help="bftennisdl: compare file counts with/without the country filter")
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")
     ap.add_argument("--link", action="store_true", help="bffbdl / bftennisdl / bfcricketdl: only re-link; tennisscan --copy: link Betfair so far")
