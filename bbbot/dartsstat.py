@@ -57,17 +57,32 @@ def _dicts(obj, need: str) -> list[dict]:
 
 
 def _name(d: dict, *keys) -> str:
-    for k in keys:
+    for k in keys + ("name", "title", "fullName", "shortName"):
         if d.get(k):
             return str(d[k])
     return ""
+
+
+def _id(d: dict, *keys):
+    for k in keys + ("id", "ID"):
+        if d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
+def _items(obj, idkey: str) -> list[dict]:
+    """Dicts that carry an id (documented key or plain 'id') AND a name - skips nested bits like {'id': country}."""
+    found = _dicts(obj, idkey)
+    if found:
+        return found
+    return [d for d in _dicts(obj, "id") if _name(d)]
 
 
 def match_summary(m: dict) -> list[str]:
     """What one match record holds: players, score, stats fields, legs/visits."""
     h, a = m.get("homeParticipant") or {}, m.get("awayParticipant") or {}
     out = [f"    {m.get('matchDate', '?')} {_name(h, 'participantName')} {h.get('score', '?')}-"
-           f"{a.get('score', '?')} {_name(a, 'participantName')}  (matchID {m.get('matchID', '?')})"]
+           f"{a.get('score', '?')} {_name(a, 'participantName')}  (match id {_id(m, 'matchID')})"]
     stats = m.get("statistic") or []
     if stats:
         out.append("      stats: " + ", ".join(f"{s.get('fieldName')} {s.get('homeValue')}/{s.get('awayValue')}"
@@ -91,16 +106,15 @@ def probe(getter=None, sleep=time.sleep) -> str:
         raw = get("leagues/", getter)
     except RuntimeError as e:
         return "\n".join(out + [f"leagues: ERROR {e}"])
-    leagues = _dicts(raw, "leagueID") or _dicts(raw, "id")
+    import json
+    leagues = _items(raw, "leagueID")
     out.append(f"leagues available: {len(leagues)}")
+    out.append("raw answer sample (key masked): " + _mask(json.dumps(raw)[:700]))
     if not leagues:
-        import json
-        out.append("raw answer (first 1500 characters, key masked):")
-        out.append(_mask(json.dumps(raw)[:1500]))
         return "\n".join(out)
     wanted = [lg for lg in leagues if any(w in _name(lg, "leagueName", "name").lower() for w in WANT)]
     for lg in wanted[:40]:
-        out.append(f"  {lg.get('leagueID'):>5}  {_name(lg, 'leagueName', 'name')}")
+        out.append(f"  {str(_id(lg, 'leagueID')):>5}  {_name(lg, 'leagueName')}")
     others = [_name(lg, "leagueName", "name") for lg in leagues if lg not in wanted]
     if others:
         out.append("  other leagues: " + ", ".join(others[:30]) + (" ..." if len(others) > 30 else ""))
@@ -112,12 +126,15 @@ def probe(getter=None, sleep=time.sleep) -> str:
     for lg in order[:6]:
         sleep(PAUSE)
         try:
-            seasons = _dicts(get(f"leagues/{lg['leagueID']}/", getter), "seasonID")
+            sraw = get(f"leagues/{_id(lg, 'leagueID')}/", getter)
+            seasons = _items(sraw, "seasonID")
+            if not seasons:
+                out.append("    league raw sample: " + _mask(json.dumps(sraw)[:500]))
         except RuntimeError as e:
-            out.append(f"  {_name(lg, 'leagueName', 'name')}: seasons ERROR {e}")
+            out.append(f"  {_name(lg, 'leagueName')}: seasons ERROR {e}")
             continue
         names = sorted(_name(s, "seasonName", "name") for s in seasons)
-        out.append(f"  {_name(lg, 'leagueName', 'name')}: {len(seasons)} seasons"
+        out.append(f"  {_name(lg, 'leagueName')}: {len(seasons)} seasons"
                    + (f", {names[0]} .. {names[-1]}" if names else ""))
         if sample_season is None and seasons:
             done = [s for s in seasons if _name(s, "seasonName", "name") < "2026-12"]
@@ -127,20 +144,24 @@ def probe(getter=None, sleep=time.sleep) -> str:
     if sample_season:
         lg, s = sample_season
         sleep(PAUSE)
-        out.append(f"\nSAMPLE: {_name(lg, 'leagueName', 'name')} season {_name(s, 'seasonName', 'name')} "
-                   f"(seasonID {s.get('seasonID')})")
+        sid = _id(s, "seasonID")
+        out.append(f"\nSAMPLE: {_name(lg, 'leagueName')} season {_name(s, 'seasonName')} (season id {sid})")
         try:
-            ms = _dicts(get("matches/", getter, season_id=s["seasonID"]), "matchID")
+            mraw = get("matches/", getter, season_id=sid)
+            ms = _items(mraw, "matchID") or [d for d in _dicts(mraw, "homeParticipant")]
         except RuntimeError as e:
             return "\n".join(out + [f"  matches: ERROR {e}"])
+        if not ms:
+            out.append("  matches raw sample: " + _mask(json.dumps(mraw)[:700]))
         out.append(f"  matches in the season: {len(ms)}")
         played = [m for m in ms if str((m.get("matchStatus") or {}).get("statusID")) in ("1", "2", "3")] or ms
         for m in played[:2]:
             out += match_summary(m)
-            if not m.get("statistic") and m.get("matchID"):
+            mid = _id(m, "matchID")
+            if not m.get("statistic") and mid:
                 sleep(PAUSE)
                 try:
-                    full = _dicts(get(f"matches/{m['matchID']}/", getter), "matchID")
+                    full = _items(get(f"matches/{mid}/", getter), "matchID") or []
                     if full:
                         out.append("    full match record:")
                         out += match_summary(full[0])

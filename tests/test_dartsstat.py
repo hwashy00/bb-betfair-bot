@@ -53,3 +53,19 @@ def test_raw_shown_when_no_leagues(monkeypatch):
     monkeypatch.setenv("STATORIUM_KEY", "SECRET123")
     out = S.probe(getter=lambda url, params: {"error": "no access", "token": "SECRET123"}, sleep=lambda s: None)
     assert "leagues available: 0" in out and "no access" in out and "SECRET123" not in out
+
+
+def test_plain_id_naming(monkeypatch):
+    monkeypatch.setenv("STATORIUM_KEY", "K")
+
+    def g(url, params):
+        if url.endswith("leagues/"):
+            return {"leagues": [{"id": 7, "name": "Players Championship", "country": {"id": 3}}]}
+        if "/leagues/" in url:
+            return {"seasons": [{"id": 70, "name": "2025"}]}
+        if url.endswith("matches/"):
+            return {"matches": [dict(MATCH, matchID=None, id=5)]}
+        return {"match": dict(MATCH, id=5)}
+    out = S.probe(getter=g, sleep=lambda s: None)
+    assert "leagues available: 1" in out and "Players Championship" in out and "1 seasons, 2025 .. 2025" in out
+    assert "Luke Littler 6-3 Ryan Searle" in out
