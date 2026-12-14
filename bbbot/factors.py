@@ -12,7 +12,7 @@ import logging
 import math
 import re
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from .careers import unpack
 from .courses import group as track_group
@@ -403,6 +403,17 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         elif nh and comebacks and comebacks[-1][0] == len(nh) - 1 and _poor(nh[-1]):
             # flopped on its comeback last time: worrying if it usually goes well fresh, fine if it needs a run
             f["COMEBACK FLOP LTO × fresh record"] = fresh_label(comebacks[:-1])
+
+    # Harry (Macari): a jumper's runs on the Flat (or a Flat horse's over jumps) since its last run in today's
+    # sphere - the model's form lines only look at the same sphere, the market sees it all
+    other = [p for p in prev if (code(p["type"]) in "HCB") != (c in "HCB")]
+    since = nh[-1]["date"] if nh else (tday - timedelta(days=365)).isoformat()
+    recent_other = [p for p in other if p["date"] > since]
+    if recent_other:
+        good_o = sum(_good(p) for p in recent_other)
+        f["OTHER CODE form since last run here"] = (
+            ("Flat" if c in "HCB" else "jumps") + (" - good run(s)" if good_o else
+                                                   f" - {'all poor' if len(recent_other) >= 2 else '1 poor run'}"))
 
     # conditions gate: going, trip, track type (own record)
     def record(pred):
