@@ -289,3 +289,16 @@ def test_stable_jockey_flag():
     assert values.flags({"toks": ["STABLE JOCKEY pecking order × jockey = rarely rides for yard, strong",
                                   "FANCIED FLOP LTO × class move = down in class"]}) == [
         "✅ good jockey booked from outside the yard", "✅ fancied flop last time, dropping in class"]
+
+
+def test_report_settles_without_bsp(tmp_path):
+    import json
+    from bbbot import values
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    values.log(h, [{"race_id": "card1", "horse_id": "x", "horse": "Outrace (IRE)", "race": "Wolverhampton (AW) 16:00",
+                    "ours": 0.1, "price": 17.0, "bookie": "Sky Bet"}], "2026-12-12", "valuepicks_flat")
+    rc = {"race_id": "res1", "runners": [{"horse_id": "y", "horse": "Outrace", "position": "1", "bsp": "", "sp_dec": "12"}]}
+    h.db.execute("INSERT INTO races VALUES (?,?,?)", ("res1", "2026-12-12", json.dumps(rc)))
+    out = values.report(h, "valuepicks_flat", "FLAT")
+    assert "1 settled · 1 won · +16.0pt" in out

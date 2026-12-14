@@ -267,24 +267,36 @@ def report(hist, table: str = "valuepicks", title: str = "💷 Value list") -> s
     _ensure(hist.db, table)
     from .history import is_exchange
     # rows logged at an exchange price (before bookies-only, 9 Dec) don't count
-    rows = [r[:4] for r in hist.db.execute(f"SELECT day, race_id, horse_id, price, bookie FROM {table}"
-                                          " WHERE COALESCE(watch, 0) = 0") if not is_exchange(r[4])]
+    rows = [r for r in hist.db.execute(f"SELECT day, race_id, horse_id, price, bookie, horse FROM {table}"
+                                      " WHERE COALESCE(watch, 0) = 0") if not is_exchange(r[4])]
     if not rows:
         return f"{title}: nothing logged yet"
-    res = {}
-    for _d, rc in hist.races():
+    norm = lambda x: "".join(ch for ch in str(x or "").lower().split("(")[0] if ch.isalnum())  # noqa: E731
+    res, by_name = {}, {}
+    for d, rc in hist.races():
         for rn in rc.get("runners") or []:
-            res[(rc.get("race_id"), rn.get("horse_id"))] = (_f(rn.get("bsp")), str(rn.get("position") or "").strip() == "1",
-                                                            _f(rn.get("sp_dec")))
+            pos = str(rn.get("position") or "").strip()
+            hit = (_f(rn.get("bsp")), pos == "1", _f(rn.get("sp_dec")), pos)
+            res[(rc.get("race_id"), rn.get("horse_id"))] = hit
+            by_name[(d, norm(rn.get("horse")))] = hit
+    # settle on the RESULT (the feed's BSP is often blank); BSP stats only where a BSP exists. Non-runners drop out.
     settled = []
-    for _day, rid, hid, price in rows:
-        bsp, won, sp = res.get((rid, hid), (None, False, None))
-        if bsp:
-            settled.append({"bsp": bsp, "won": won, "px": price, "sp": sp})
+    for day, rid, hid, price, _bk, horse in rows:
+        hit = res.get((rid, hid)) or by_name.get((day, norm(horse)))
+        if not hit or not hit[3] or hit[3].upper() in ("NR", "RR"):
+            continue
+        bsp, won, sp, _pos = hit
+        settled.append({"bsp": bsp, "won": won, "px": price, "sp": sp})
     if not settled:
         return f"{title}: {len(rows)} logged, none settled yet"
-    s = stats(settled)
-    roi_px = sum((r["px"] - 1) if r["won"] else -1 for r in settled) / len(settled)
+    n = len(settled)
+    w = sum(r["won"] for r in settled)
+    roi_px = sum((r["px"] - 1) if r["won"] else -1 for r in settled) / n
+    with_bsp = [r for r in settled if r["bsp"]]
+    bsp_txt = ""
+    if with_bsp:
+        s = stats(with_bsp)
+        bsp_txt = f" · at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f} ({len(with_bsp)} with a BSP)"
     with_sp = [r for r in settled if r["sp"]]
     moved = ""
     if with_sp:
@@ -293,8 +305,9 @@ def report(hist, table: str = "valuepicks", title: str = "💷 Value list") -> s
         bog = sum((max(r["px"], r["sp"]) - 1) if r["won"] else -1 for r in with_sp) / len(with_sp)
         moved = (f"\n   prices by the off: {short:.0%} shortened (we beat SP) · {drift:.0%} drifted · "
                  f"ROI with BOG {bog:+.1%}")
-    return (f"{title} so far: {s['n']} settled · {s['w']} won · ROI at the price logged {roi_px:+.1%} · "
-            f"at BSP {s['roi']:+.1%} · A/E vs BSP {s['ae']:.2f}" + moved)
+    pts = sum((r["px"] - 1) if r["won"] else -1 for r in settled)
+    return (f"{title} so far: {n} settled · {w} won · {pts:+.1f}pt · ROI at the price logged {roi_px:+.1%}"
+            + bsp_txt + moved)
 
 
 def results(hist, day: str, table: str = "valuepicks") -> str:
