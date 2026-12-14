@@ -159,3 +159,43 @@ def test_sets_backtest():
     assert abs(pred - real) <= 12
     assert "favourite gives sets, main lines 1.5-3" in out
     assert "SET HANDICAP - MODEL" in out  # fake prices carry a 3% margin -> rightly no model bets
+
+
+def _add_totals(db, unit):
+    """Add a Total Legs / Total Sets over/under market to every event, settled on the correct-score total and
+    priced off the maths."""
+    evs = db.execute("SELECT event_id, MAX(day) FROM dbf GROUP BY event_id").fetchall()
+    for ev, day in evs:
+        mo = db.execute("SELECT r.pre FROM dbf m JOIN dbf_run r USING (market_id) WHERE m.event_id=? AND "
+                        "m.mtype='MATCH_ODDS'", (ev,)).fetchall()
+        cs = db.execute("SELECT r.name FROM dbf m JOIN dbf_run r USING (market_id) WHERE m.event_id=? AND "
+                        "m.market='Correct Score' AND r.won=1", (ev,)).fetchone()
+        a, b = (int(x) for x in cs[0].split()[-1].split("-"))
+        i0, i1 = 1 / mo[0][0], 1 / mo[1][0]
+        p = max(i0, i1) / (i0 + i1)
+        dist = C.total_dist(C.set_probs(p, a) if unit == "sets" else C.score_probs(p, a), a)
+        mid = f"9.{ev}"
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (mid, ev, "COMBINED_TOTAL", day, "", "", "x",
+                                                                      f"Total {unit.title()}", "GB"))
+        for k, line in enumerate(x + 0.5 for x in range(a, 2 * a - 1)):
+            po = sum(q for t, q in dist.items() if t > line)
+            for side, pc, won in (("Over", po, int(a + b > line)), ("Under", 1 - po, int(a + b < line))):
+                price = round(1 / pc, 2) if 0.07 < pc < 0.99 else None
+                db.execute("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
+                           (mid, 2 * k + (side == "Under"), f"{side} {line}", line, won, price, price))
+
+
+def test_totals():
+    sdb = _sets_db(n=200)
+    _add_totals(sdb, "sets")
+    rows, stats = C.total_events(sdb)
+    assert len(rows) == 200 and all(m["unit"] == "sets" for m in rows)
+    out = C.totals_report(rows, stats)
+    assert "TOTAL SETS: 200 markets" in out and "every UNDER" in out
+    pred, real = (float(x) for x in out.split("model average total ")[1].split(" sets")[0].split(" v real "))
+    assert abs(pred - real) < 0.4  # simulated from the same maths
+    ldb = _db(n=300)
+    _add_totals(ldb, "legs")
+    rows, stats = C.total_events(ldb)
+    assert len(rows) == 300 and all(m["unit"] == "legs" for m in rows)
+    assert "TOTAL LEGS: 300 markets" in C.run(ldb)

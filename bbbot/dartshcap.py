@@ -247,6 +247,133 @@ def sets_report(rows, stats) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- total legs / total sets
+
+_LINE = re.compile(r"(\d+(?:\.\d+)?)")
+
+
+def total_dist(margins: dict[int, float], n: int) -> dict[int, float]:
+    """Margin distribution (first to n) -> total legs/sets distribution: winner n + loser n - |margin|."""
+    out = defaultdict(float)
+    for k, p in margins.items():
+        out[2 * n - abs(k)] += p
+    return dict(out)
+
+
+def total_events(db):
+    """Events with a Total Legs (legs formats) or Total Sets (sets formats) market, the real total from the
+    settled correct score, and the over/under runners (settlement checked against that total)."""
+    mkts = defaultdict(dict)
+    for mid, ev, day, mname, mtype in db.execute(
+            """SELECT market_id, event_id, day, market, mtype FROM dbf WHERE day < '2027'
+               AND event NOT LIKE '%- test%' AND team = 0"""):
+        ml = (mname or "").strip().lower()
+        d = mkts[ev]
+        d["day"] = day
+        if mtype == "MATCH_ODDS":
+            d["mo"] = mid
+        elif ml == "correct score":
+            d["cs"] = mid
+        elif ml == "total legs":
+            d["tl"] = mid
+        elif ml == "total sets":
+            d.setdefault("ts", []).append(mid)
+        if "set" in ml:
+            d["sets"] = True
+    mkts = {ev: d for ev, d in mkts.items() if "mo" in d and "cs" in d and ("tl" in d or "ts" in d)}
+    wanted = set()
+    for d in mkts.values():
+        wanted |= {d["mo"], d["cs"], d.get("tl")} | set(d.get("ts", []))
+    runs = defaultdict(list)
+    for mid, name, hc, won, pre in db.execute("SELECT market_id, name, hc, won, pre FROM dbf_run WHERE won IN (0, 1)"):
+        if mid in wanted:
+            runs[mid].append((name, hc, won, pre))
+    out, stats = [], defaultdict(int)
+    for ev, d in mkts.items():
+        mo = runs.get(d["mo"], [])
+        if len(mo) != 2 or not mo[0][3] or not mo[1][3]:
+            continue
+        i0, i1 = 1 / mo[0][3], 1 / mo[1][3]
+        p_fav = max(i0, i1) / (i0 + i1)
+        score = None
+        for name, _, won, _ in runs.get(d["cs"], []):
+            mt = _CS.match(name or "")
+            if mt and won == 1 and int(mt.group(2)) > int(mt.group(3)):
+                score = (int(mt.group(2)), int(mt.group(3)))
+        if not score:
+            continue
+        sets = bool(d.get("sets"))
+        n = score[0]
+        if (sets and n > 7) or (not sets and n <= 4):
+            continue
+        unit = "sets" if sets else "legs"
+        mids = d.get("ts", []) if sets else [d["tl"]] if d.get("tl") else []
+        total = sum(score)
+        for mid in mids:
+            rows, bad = [], False
+            for name, hc, won, pre in runs.get(mid, []):
+                nm = (name or "").lower()
+                side = "over" if "over" in nm or "more" in nm else "under" if "under" in nm or "fewer" in nm else None
+                if side is None:
+                    continue
+                line = abs(float(hc)) if hc else None
+                if not line:
+                    mt = _LINE.search(nm)
+                    line = float(mt.group(1)) if mt else None
+                if line is None or line % 1 == 0:
+                    continue
+                if int((total > line) if side == "over" else (total < line)) != won:
+                    bad = True
+                    break
+                rows.append({"side": side, "line": line, "won": won, "pre": pre})
+            if bad:
+                stats[f"{unit} market settlement didn't match the score"] += 1
+                continue
+            if rows:
+                stats[f"total {unit} markets used"] += 1
+                out.append({"event": ev, "day": d["day"], "p_fav": p_fav, "n": n, "unit": unit, "total": total,
+                            "rows": rows})
+    return out, stats
+
+
+def totals_report(rows, stats) -> str:
+    out = ["", "=" * 100, "TOTAL LEGS (legs formats) / TOTAL SETS (sets formats) - over/under, Betfair last prices. "
+                          "'maths' has nothing fitted, every year is a fair test"]
+    out.append("  " + " · ".join(f"{k} {v}" for k, v in sorted(stats.items())))
+    for unit in ("legs", "sets"):
+        rs = [m for m in rows if m["unit"] == unit]
+        if not rs:
+            out.append(f"  no total {unit} markets")
+            continue
+        pred = act = 0.0
+        g = defaultdict(list)
+        for m in rs:
+            dist = total_dist(set_probs(m["p_fav"], m["n"]) if unit == "sets" else score_probs(m["p_fav"], m["n"]),
+                              m["n"])
+            pred += sum(t * p for t, p in dist.items())
+            act += m["total"]
+            for r in m["rows"]:
+                if not r["pre"] or not (1.01 <= r["pre"] <= CAP):
+                    continue
+                b = (m["day"], r["pre"], r["won"])
+                side = r["side"].upper()
+                g[f"every {side}"].append(b)
+                if 1.5 <= r["pre"] <= 3.0:
+                    g[f"{side} main lines 1.5-3"].append(b)
+                    po = sum(p for t, p in dist.items() if t > r["line"])
+                    ours = po if r["side"] == "over" else 1 - po
+                    for edge in (1.05, 1.10, 1.20):
+                        if ours > 0 and r["pre"] * ours >= edge:
+                            g[f"MODEL {side:5} edge {edge:.2f}"].append(b)
+        out += ["", f"TOTAL {unit.upper()}: {len(rs)} markets · model average total {pred / len(rs):.2f} v real "
+                    f"{act / len(rs):.2f} {unit}"]
+        for k in ("every OVER", "every UNDER", "OVER main lines 1.5-3", "UNDER main lines 1.5-3"):
+            out.append(_show(k, g.get(k, [])))
+        for k in sorted(k for k in g if k.startswith("MODEL")):
+            out.append(_show(k, g[k]))
+    return "\n".join(out)
+
+
 # ---------------------------------------------------------------- learnt spread
 
 def learn(rows, before=SPLIT):
@@ -390,4 +517,5 @@ def run(db) -> str:
     rows, bad = events(db)
     srows, sstats = set_events(db)
     txt = report(rows, bad) if rows else "No legs handicap / correct score events in darts.sqlite."
-    return txt + "\n" + sets_report(srows, sstats)
+    trows, tstats = total_events(db)
+    return txt + "\n" + sets_report(srows, sstats) + "\n" + totals_report(trows, tstats)
