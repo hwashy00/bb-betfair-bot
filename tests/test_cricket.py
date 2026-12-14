@@ -264,4 +264,4 @@ def test_run_lines_synthetic(tmp_path):
     db.executemany("INSERT INTO cbl VALUES (" + ",".join("?" * 13) + ")", lines)
     db.commit()
     out = cmod.run_lines(db)
-    assert "200 markets" in out and "1_INNING_6_OVR_LINE" in out and "under 100.0%" in out  # 48 < 50.5
+    assert "200 markets" in out and "1_INNING_6_OVR_LINE" in out and "under 100.0%" in out and "one per match" in out  # 48 < 50.5

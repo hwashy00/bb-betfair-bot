@@ -481,12 +481,15 @@ def run_lines(db) -> str:
         mo[(day, ev)] = (mid, ip)
     cm = {m: (mt, meth, b1, d) for m, mt, meth, b1, d in
           db.execute("SELECT match_id, mtype, method, b1, day FROM cm")}
+    comp = {m: c + (" (W)" if g == "female" else "") for m, c, g in db.execute("SELECT match_id, comp, gender FROM cm")}
     co = defaultdict(dict)
     for mid, inn, ovr, runs in db.execute("SELECT match_id, inn, ovr, runs FROM co"):
         co[(mid, inn)][ovr] = runs
     res = []  # (fmt, mtype, year, line, actual, early)
     skipped = defaultdict(int)
-    for day, ev, mt, inn, ovr, pre, ip in db.execute("SELECT day, event, mtype, inn, ovr, line_pre, ip FROM cbl"):
+    extra = []  # (mid, inn, ovr, ticks, comp) alongside res
+    for day, ev, mt, inn, ovr, pre, ip, ticks in db.execute(
+            "SELECT day, event, mtype, inn, ovr, line_pre, ip, ticks FROM cbl"):
         got = mo.get((day, ev))
         if not got:
             skipped["no match odds link"] += 1
@@ -520,6 +523,7 @@ def run_lines(db) -> str:
             skipped["push / missing"] += 1
             continue
         res.append(("T20" if fmt in ("T20", "IT20") else "50-over", mt, d[:4], line, actual, early))
+        extra.append((mid, inn, ovr, ticks or 0, comp.get(mid, "")))
     out = [f"ALWAYS BACK UNDER on overs-runs lines (evens, 2% commission) · {len(res)} markets · skipped: "
            + ", ".join(f"{k} {v}" for k, v in skipped.items()),
            "  market: n · under won % · ROI backing under · z · avg line / avg actual · (n that ended early)"]
@@ -547,6 +551,38 @@ def run_lines(db) -> str:
                 sub = [r for r in allf if r[2] == y]
                 if len(sub) >= 20:
                     out.append(f"    {y} " + row(sub))
+    # focused: T20 1st innings, pre-off line, innings not ended early, 3+ pre-off trades (a real market)
+    foc = [(r, e) for r, e in zip(res, extra) if r[0] == "T20" and e[1] == 1 and not r[5] and e[3] >= 3]
+    out += ["", "FOCUS: T20 1st-innings lines, pre-off, 3+ trades, innings not ended early"]
+    if foc:
+        out.append(f"  {'all markets':22} " + row([r for r, _ in foc]))
+        for y in sorted({r[2] for r, _ in foc}):
+            sub = [r for r, _ in foc if r[2] == y]
+            if len(sub) >= 20:
+                out.append(f"    {y} " + row(sub))
+        # one bet per match (the shortest line market traded) - markets in the same innings move together
+        best = {}
+        for r, e in foc:
+            k = e[0]
+            if k not in best or (e[2] or 99) < (best[k][1][2] or 99):
+                best[k] = (r, e)
+        one = [r for r, _ in best.values()]
+        out.append(f"  {'one per match':22} " + row(one))
+        for y in sorted({r[2] for r in one}):
+            sub = [r for r in one if r[2] == y]
+            if len(sub) >= 20:
+                out.append(f"    {y} " + row(sub))
+        for lab, lo, hi in (("3-5 trades", 3, 5), ("6-20 trades", 6, 20), ("21+ trades", 21, 10 ** 9)):
+            sub = [r for r, e in foc if lo <= e[3] <= hi]
+            if len(sub) >= 20:
+                out.append(f"  {lab:22} " + row(sub))
+        cc = defaultdict(list)
+        for r, e in foc:
+            cc[e[4]].append(r)
+        out.append("  by competition (40+):")
+        for c, sub in sorted(cc.items(), key=lambda x: -len(x[1])):
+            if len(sub) >= 40:
+                out.append(f"    {c[:30]:30} " + row(sub))
     return "\n".join(out)
 
 
