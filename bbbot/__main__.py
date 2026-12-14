@@ -2304,6 +2304,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
+    ap.add_argument("--first", default=None, help="dartsstat --download: first season year")
+    ap.add_argument("--last", default=None, help="dartsstat --download: last season year")
     ap.add_argument("--extra", action="store_true", help="dartsbfdl: handicap/totals/180s markets for known darts events")
     ap.add_argument("--summary", action="store_true", help="dartsbfdl: report what is stored")
     ap.add_argument("--sweep", action="store_true", help="dartself: robustness sweep of the blend-vs-opening rule")

@@ -142,3 +142,17 @@ def test_download_year_range(monkeypatch):
         return {"match": FULL}
     st = S.download(sqlite3.connect(":memory:"), getter=g, sleep=lambda s: None, first_year=2012, last_year=2018)
     assert st["seasons"] == 2 and 3 not in lists and set(lists) == {1, 2}
+
+
+def test_cli_accepts_year_range():
+    import sys
+    from unittest import mock
+    import bbbot.__main__ as m
+    got = {}
+    with mock.patch.object(m, "Config"), mock.patch("bbbot.darts.connect"), mock.patch("bbbot.darts.db_file"), \
+            mock.patch("bbbot.dartsstat.download", lambda db, **kw: got.update(kw) or
+                       {"seasons": 0, "matches": 0, "skipped_known": 0, "errors": []}), \
+            mock.patch("bbbot.dartsstat.summary", lambda db: ""), \
+            mock.patch.object(sys, "argv", ["x", "dartsstat", "--download", "--first=2012", "--last=2018"]):
+        m.main(["dartsstat", "--download", "--first=2012", "--last=2018"])
+    assert got == {"first_year": 2012, "last_year": 2018}
