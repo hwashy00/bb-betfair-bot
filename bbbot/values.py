@@ -495,3 +495,66 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
         out.append(f"Betfair BSP – Irish core picks ({len(bsp)})")
         out += bsp
     return "\n".join(out)
+
+
+def past_day(hist, api, model: dict, day: str) -> str:
+    """What the CURRENT model + rules would have listed on a past `day`, with the results. Racecards are
+    re-fetched (Racing API Pro). Price: the night-before price we logged where the horse was on the list,
+    otherwise the card's bookie price now (nearer the off, so shorteners can drop out). For checking snags."""
+    from .bspbot import left_out
+    cards, skip = [], 0
+    while True:
+        data = api._get("/v1/racecards/pro", date=day, limit=100, skip=skip)
+        got = data.get("racecards") or []
+        cards += got
+        if len(got) < 100:
+            break
+        skip += 100
+    norm = lambda x: "".join(ch for ch in str(x or "").lower().split("(")[0] if ch.isalnum())  # noqa: E731
+    logged = {norm(h): (p, bk) for h, p, bk in hist.db.execute(
+        "SELECT horse, price, bookie FROM valuepicks WHERE day=?", (day,))}
+    res = {}
+    for d, rc in hist.races():
+        if d == day:
+            for rn in rc.get("runners") or []:
+                res[norm(rn.get("horse"))] = (str(rn.get("position") or "").strip(), _f(rn.get("sp_dec")))
+    plan = day_plan(cards)
+    a, b, cc = model["blend"]
+    out, bets = [], []
+    for rc in cards:
+        if str(rc.get("region", "")).upper() not in ("GB", "IRE") or code(str(rc.get("type") or "")) not in "HCB":
+            continue
+        name = str(rc.get("race_name") or "").lower()
+        if not ("handicap" in name or "h'cap" in name):
+            continue
+        for r in price_race(hist, model, rc, day, plan):
+            lg = logged.get(norm(r["horse"]))
+            src = "logged"
+            if lg and lg[0]:
+                r["price"], r["bookie"] = lg
+                z = a + b * _logit(1 / r["price"]) + cc * _logit(r["form"])
+                r["ours"] = 1 / (1 + math.exp(-z))
+            else:
+                src = "card"
+            if not (r["ours"] and r["price"] and LO <= r["price"] <= HI and r["ours"] * r["price"] >= GAP):
+                continue
+            edge = r["ours"] * r["price"] - 1
+            fl = flags(r)
+            lo = left_out({"cls": _cls_short(rc), "edge": edge, "flag": "|".join(fl)})
+            pos, sp = res.get(norm(r["horse"]), ("?", None))
+            won = pos == "1"
+            if pos.upper() in ("NR", "RR"):
+                mark = "🚫"
+            else:
+                mark = "🏆" if won else "🥈" if pos in ("2", "3") else "❌"
+                if not lo and pos not in ("", "?"):
+                    bets.append((r["price"] - 1) if won else -1.0)
+            out.append((t24(rc.get("off_time")), str(rc.get("course")), f"  {mark} {'✅' if not lo else '⏭️'} {rc.get('course')} {t24(rc.get('off_time'))} {r['horse']}"
+                       f" {r['price']:.2f} ({src}) +{edge:.0%} · {_cls_short(rc)} → {pos or '?'}"
+                       f"{f' SP {sp:.1f}' if sp else ''}{' · ' + ' '.join(fl) if fl else ''}{' – ' + lo if lo else ''}"))
+    out = [x[2] for x in sorted(out)]
+    head = (f"🔎 {day} with the CURRENT model (fitted {model.get('fitted')}) and today's rules · ✅ = would bet, "
+            "⏭️ = left out · price 'logged' = last night's list, 'card' = card price now (nearer the off)")
+    tail = (f"Would-bet: {len(bets)} · {sum(1 for x in bets if x > 0)} won · {sum(bets):+.1f}pt at the price shown"
+            if bets else "Would-bet: none settled")
+    return "\n".join([head] + (out or ["  no value picks"]) + [tail])

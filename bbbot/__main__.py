@@ -961,6 +961,15 @@ def cmd_picks(cfg: Config) -> None:
         if "--send" in sys.argv:
             Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(fmsg[:3900])
         return
+    past = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")]
+    if not past and "--day" in sys.argv:
+        past = [sys.argv[sys.argv.index("--day") + 1]]
+    if past:  # a PAST day re-priced with the current model + rules, with results (nothing logged)
+        from . import values
+        model = values.load(base)
+        for d in past[0].split(","):
+            print(values.past_day(h, api, model, d.strip()) + "\n")
+        return
     if "--preview" in sys.argv:  # price the day with the CURRENT model + flags, compare with the logged list, log nothing
         from . import values
         from .bspbot import left_out
@@ -2204,7 +2213,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--core", action="store_true", help="replay: live results split by Harry's core angle")
     ap.add_argument("--preview", action="store_true", help="picks: price the day with the current model, log nothing")
     ap.add_argument("--plan", action="store_true", help="bspbot: print + send today's plan only (no Betfair, no bets)")
-    ap.add_argument("--day", default=None, help="results: YYYY-MM-DD (default today)")
+    ap.add_argument("--day", default=None, help="results/picks: YYYY-MM-DD (picks: a past day, or several comma-separated)")
     ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco", "darts180"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
