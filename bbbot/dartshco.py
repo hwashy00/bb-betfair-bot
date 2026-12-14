@@ -440,9 +440,13 @@ def fit_hc(rows, before=None):
     return {"w": _fit(X, y), "w_mo": _fit([[x[0]] for x in X], y), "tie": ties / n, "n": len(X)}
 
 
-def hc_prob(model, fa, fb, pm):
-    """(P(A higher), P(tie), P(B higher))."""
-    z = sum(a * b for a, b in zip(model["w"], hc_x(fa, fb, pm)))
+def hc_prob(model, fa, fb, pm, mo_only=True):
+    """(P(A higher), P(tie), P(B higher)). mo_only (default): match odds alone - in the 2024+ test the form gaps
+    added nothing (log loss 0.6863 with them v 0.6818 without), so the card uses the simpler fit."""
+    if mo_only:
+        z = model["w_mo"][0] * _logit(pm)
+    else:
+        z = sum(a * b for a, b in zip(model["w"], hc_x(fa, fb, pm)))
     p = 1 / (1 + math.exp(-max(-30, min(30, z))))
     t = model["tie"]
     return p * (1 - t), t, (1 - p) * (1 - t)

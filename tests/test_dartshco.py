@@ -99,5 +99,7 @@ def test_statorium_hc_test_and_card_line():
     stats = {H.norm(a): {"n": 20, "avg": 95, "s180_leg": .3, "co": 40},
              H.norm(b): {"n": 20, "avg": 92, "s180_leg": .2, "co": 42}}
     txt = dartslive.stats_card(mk, stats, {}, "world championship", (model, form), books)
-    assert "highest checkout (model): Player A" in txt and "fair" in txt
-    assert "highest checkout (model)" not in dartslive.stats_card(mk, stats, {}, "world championship")
+    assert "highest checkout fair (from match odds, tested): Player A" in txt
+    assert "highest checkout fair" not in dartslive.stats_card(mk, stats, {}, "world championship")
+    pa, pt, pb = H.hc_prob(model, None, None, 0.8)
+    assert pa > pb and abs(pa + pt + pb - 1) < 1e-9

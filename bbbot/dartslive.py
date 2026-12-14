@@ -455,20 +455,19 @@ def most_180s(lam_a: float, lam_b: float, cap: int = 40) -> tuple[float, float, 
 
 def _hc_line(hc, books, m, k0, k1, n0, n1) -> str | None:
     """Fair highest-checkout prices from dartshco's model, needs live match odds and both players' form."""
-    from .dartshco import _ok, hc_prob
+    from .dartshco import hc_prob
     if not hc or not hc[0] or not books:
         return None
     model, form = hc
     bk = books.get(m["market_id"], {}).get("runners", {})
     (s0, _), (s1, _) = m["runners"]
     b0, b1 = (bk.get(s0) or {}).get("back"), (bk.get(s1) or {}).get("back")
-    f0, f1 = form.get(k0), form.get(k1)
-    if not b0 or not b1 or not (_ok(f0) and _ok(f1)):
+    if not b0 or not b1:
         return None
     pm = (1 / b0) / (1 / b0 + 1 / b1)
-    pa, pt, pb = hc_prob(model, f0, f1, pm)
-    return (f"  highest checkout (model): {n0} {pa:.0%} (fair {1 / pa:.2f}) · tie {pt:.0%} · "
-            f"{n1} {pb:.0%} (fair {1 / pb:.2f}) · checkout% {f0['co']:.0f} v {f1['co']:.0f}")
+    pa, pt, pb = hc_prob(model, None, None, pm)
+    return (f"  highest checkout fair (from match odds, tested): {n0} {pa:.0%} (fair {1 / pa:.2f}) · tie {pt:.0%} · "
+            f"{n1} {pb:.0%} (fair {1 / pb:.2f}) - back only above fair")
 
 
 def stats_card(markets, stats, m180, competition="world championship", hc=None, books=None) -> str:
@@ -496,8 +495,8 @@ def stats_card(markets, stats, m180, competition="world championship", hc=None, 
         lines.append("\n".join(txt))
     head = ("📊 DARTS STATS CARD - last 20 matches on record (Statorium)\n"
             "180s/leg x legs played = expected 180s. Checkout = checkout accuracy.\n"
-            "Highest checkout fair prices: model from ~30k matches (match odds + average + checkout%) - compare "
-            "with the bookies by hand.")
+            "Highest checkout: a big finish is close to a coin flip, so underdogs get the higher checkout far more "
+            "often than they win the match - compare the fair price with the bookies by hand.")
     return head + "\n\n" + ("\n\n".join(lines) if lines else "No upcoming matches found.")
 
 
