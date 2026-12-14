@@ -107,3 +107,4 @@ def test_usual_style_matches_pstyle_rule():
     assert usual_style([{"style": "F"}]) is None
     assert usual_style([{"style": "F"}, {"style": "F"}, {"style": "P"}]) == "F"
     assert usual_style([{"style": "H"}, {"style": None}, {"style": "M"}, {"style": "H"}]) == "H"
+

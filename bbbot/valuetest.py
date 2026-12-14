@@ -407,7 +407,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
     rpr = [(math.exp(w[j]), d.names[keep[j]]) for j in range(T)
            if any(k in d.names[keep[j]] for k in ("FRESH", "COMEBACK", "WIN MARK", "CLAIMER ×", "STABLE JOCKEY", "SERIAL PLACER",
-                                                     "FANCIED FLOP"))]
+                                                     "FANCIED FLOP", "TRIP MOVE"))]
     if rpr:
         out.append("\nHARRY'S NEW FACTORS - fresh record, comeback flop, win-mark race hot (×odds of winning, others equal):")
         for x, nm in sorted(rpr, key=lambda z: z[1]):
@@ -665,7 +665,7 @@ def _harry_section(d, flat, offs, ii, y, bsp, fs, pb, exam, samp) -> list[str]:
     """Harry's ideas straight from the data: every 2025-26 priced runner with each token - does it win more or less
     than its BSP says (A/E vs BSP) and the ROI at BSP; plus our live-rule picks with it at the night-before price."""
     want = [j for j, nm in enumerate(d.names) if any(k in nm for k in ("FRESH", "COMEBACK", "WIN MARK", "CLAIMER ×", "STABLE JOCKEY", "SERIAL PLACER",
-                                                     "FANCIED FLOP"))]
+                                                     "FANCIED FLOP", "TRIP MOVE"))]
     if not want:
         return []
     n = len(ii)

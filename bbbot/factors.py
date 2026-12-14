@@ -414,6 +414,16 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     f["going record"] = record(lambda p: _going(p["going"]) == g_now)
     if t["dist"]:
         f["trip record"] = record(lambda p: p["dist"] and abs(p["dist"] - t["dist"]) <= 2.5)
+        # Harry: a big drop (or rise) in trip with no form at today's trip IN THIS CODE is a guess
+        # (a bumper placing at 2m2f says little about a 2m4f chase)
+        if nh and nh[-1]["dist"]:
+            mv = t["dist"] - nh[-1]["dist"]
+            move = ("drop 4f+" if mv <= -4 else "drop 2-4f" if mv <= -2 else "up 4f+" if mv >= 4
+                    else "up 2-4f" if mv >= 2 else "same trip")
+            at = [p for p in nh if code(p["type"]) == c and p["dist"] and abs(p["dist"] - t["dist"]) <= 2]
+            ev = ("good run at trip" if any(_good(p) for p in at) else "ran at trip, no good run" if at
+                  else "never run at trip")
+            f["TRIP MOVE × evidence (same code)"] = f"{move}, {ev}"
     if grp != "?":
         f["track-type record"] = record(lambda p: track_group(p["course"], p["type"]) == grp)
     gate = [f.get("going record"), f.get("trip record"), f.get("track-type record")]
