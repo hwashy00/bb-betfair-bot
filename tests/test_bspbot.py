@@ -29,7 +29,7 @@ def test_match_decide_and_step(tmp_path):
     assert {p["sel"] for p in picks} == {11, 21}
     assert bspbot.decide(10.0, 8.5) == "bet" and bspbot.decide(10.0, 9.5) == "bet" and bspbot.decide(None, 9) == "bet"
     assert bspbot.decide(10.0, None) == "missed"
-    assert bspbot.decide(10.0, 9.0, 0.35, "C4") == "edge30" and bspbot.decide(10.0, 9.0, 0.15, "C2") == "c12"
+    assert bspbot.decide(10.0, 9.0, 0.35, "C4") == "bet" and bspbot.decide(10.0, 9.0, 0.15, "C2") == "c12"
     assert bspbot.decide(10.0, 9.0, 0.15, "IRE") == "bet" and bspbot.decide(10.0, 9.0, 0.29, "C3") == "bet"
     assert bspbot.decide(10.0, 9.0, 0.15, "C4", "⚠️ flopped on comeback, has won fresh") == "flop"
     assert bspbot.decide(10.0, 9.0, 0.15, "C4", "✅ needs a run - 2nd run back") == "bet"
@@ -167,12 +167,14 @@ def test_plan_text(tmp_path):
                    {"race_id": "r2", "horse_id": "b", "horse": "Big Edge", "race": "Plumpton 14:30", "ours": 0.11,
                     "price": 13.0, "bookie": "B365", "cls": "C5"}], "2026-12-14")
     txt = bspbot.plan_text(h.db, "2026-12-14")
-    assert "1 paper bets" in txt and "✅ Naas 15:20 Good One +21%" in txt and "Big Edge – edge 30%+" in txt
+    assert "2 paper bets" in txt and "✅ Naas 15:20 Good One +21%" in txt and "✅ Plumpton 14:30 Big Edge +43%" in txt
 
 
-def test_decide_skips_big_drifter_from_night_price():
-    from bbbot.bspbot import decide
-    assert decide(14.0, 15.0, 0.15, "C4", "", night=10.0) == "drift"
+def test_drifters_and_big_edges_are_bet_but_tagged():
+    from bbbot.bspbot import decide, tags
+    assert decide(14.0, 15.0, 0.15, "C4", "", night=10.0) == "bet"
+    assert decide(14.0, 15.0, 0.45, "C4", "", night=10.0) == "bet"
+    assert tags({"edge": 0.45, "cls": "IRE", "night": 10.0, "p1": 15.0}) == ["⚡ edge 30%+", "🇮🇪 Ireland", "📉 drifted 1.5x+"]
     assert decide(14.0, 14.0, 0.15, "C4", "", night=10.0) == "bet"
     assert decide(14.0, 14.0, 0.15, "C4", "") == "bet"
 
@@ -188,3 +190,12 @@ def test_decide_skips_harrys_dec14_flags():
     assert decide(9.0, 9.0, 0.15, "C5", fl) == "notrav"
     fl = "|".join(flags({"toks": ["TRIP MOVE × evidence (same code) = drop 2-4f, never run at trip"]}))
     assert decide(9.0, 9.0, 0.15, "C5", fl) == "bet"
+
+
+def test_one_per_race_keeps_biggest_edge_after_skips():
+    from bbbot.bspbot import left_out, one_per_race
+    ps = one_per_race([{"race": "A", "edge": 0.40, "flag": "⚠️ big trip change (4f+)"},
+                       {"race": "A", "edge": 0.25, "flag": ""}, {"race": "A", "edge": 0.12, "flag": ""},
+                       {"race": "B", "edge": 0.11, "flag": ""}])
+    assert left_out(ps[0]) == "big trip change (4f+)"
+    assert not left_out(ps[1]) and left_out(ps[2]).startswith("2nd pick") and not left_out(ps[3])

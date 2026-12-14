@@ -492,6 +492,11 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
            "⚠️ flopped on its comeback but has won fresh = think twice (our picks -37% at BSP) · ✅ needs-a-run type "
            "second time back · 🔥 on its winning mark after a hot win · 🚩 inexperienced 7lb/10lb claimer (1-4 wins in 12m) · ✅ good jockey booked from outside the yard · "
            "✅ fancied flop last time, dropping in class"]
+    from .bspbot import left_out, one_per_race
+    vals = [{"race": race, "edge": r.get("edge"), "cls": r.get("cls"), "flag": "|".join(r.get("flags") or []),
+             "_k": (race, horse)} for (race, horse), r in rows.items() if r.get("min")]
+    for v in one_per_race(vals):
+        rows[v["_k"]]["out"] = left_out(v)
     by_bk: dict = {}
     for (race, horse), r in rows.items():
         by_bk.setdefault(r["bookie"], []).append((race, horse, r))
@@ -502,7 +507,8 @@ def slip(value_picks: list[dict], core_picks: list[dict] | None = None, title: s
             extra = (f" · +{r['edge']:.0%}" if r.get("edge") is not None else "") + (f" · {r['cls']}" if r.get("cls") else "")
             star = (" ⭐ " + ", ".join(r["marks"])) if r.get("marks") else ""
             star += "".join(f" · {fl}" for fl in r.get("flags") or [])
-            out.append(f"  {r['tag']} {race} {horse} {r['price']:.2f}{mn} {r['how']}{extra}{star}")
+            skip = f" · ⏭️ bot skips: {r['out']}" if r.get("out") else ""
+            out.append(f"  {r['tag']} {race} {horse} {r['price']:.2f}{mn} {r['how']}{extra}{star}{skip}")
     if bsp:
         out.append(f"Betfair BSP – Irish core picks ({len(bsp)})")
         out += bsp

@@ -92,9 +92,9 @@ def picks_for(db, day: str) -> list[dict]:
     _ensure(db)
     rows = db.execute("SELECT race_id, horse_id, horse, race, ours, price, cls, flag FROM valuepicks"
                       " WHERE day=? AND COALESCE(watch, 0)=0", (day,)).fetchall()
-    return [{"race_id": r, "horse_id": h, "horse": n, "race": rc,
-             "edge": (px * o - 1) if (px and o) else None, "cls": c, "flag": fl or "", "night": px}
-            for r, h, n, rc, o, px, c, fl in rows]
+    return one_per_race([{"race_id": r, "horse_id": h, "horse": n, "race": rc,
+                          "edge": (px * o - 1) if (px and o) else None, "cls": c, "flag": fl or "", "night": px}
+                         for r, h, n, rc, o, px, c, fl in rows])
 
 
 def match(picks: list[dict], markets: list[dict]) -> list[dict]:
@@ -129,8 +129,7 @@ def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: 
         return "missed"
     if cls in TOP_CLASS:
         return "c12"
-    if edge is not None and edge >= MAX_EDGE:
-        return "edge30"
+    # edge 30%+ is BET since 14 Dec evening (exam +45% at BSP both years; tagged ⚡ and tracked in the report)
     if "flopped on comeback" in (flag or ""):  # Harry: goes well fresh but flopped on its return - our picks -37%
         return "flop"
     if "inexperienced claimer" in (flag or ""):  # 7lb/10lb claimer, 1-4 wins in 12m - our picks -16% to -67% at BSP
@@ -142,8 +141,8 @@ def decide(p10: float | None, p1: float | None, edge: float | None = None, cls: 
     if "never travelled on comeback" in (flag or ""):  # 2nd run back, comeback never travelled: -29% at BSP
         return "notrav"
     # the late-money skip was dropped 13 Dec 2026: on the random sample the skipped horses still made ~+30% at BSP
-    if night and p1 >= night * DRIFT:
-        return "drift"
+    # drifters 1.5x+ are BET since 14 Dec evening (exam +39% at BSP, live bot -13% -> -4% without the skip;
+    # tagged 📉 and tracked)
     if p1 > MAX_PRICE:
         return "long"
     return "bet"
@@ -153,8 +152,6 @@ def left_out(p: dict) -> str | None:
     """Why a value pick is left out before racing (the 30/1 cap is only known at 1 min)."""
     if p.get("cls") in TOP_CLASS:
         return "Class 1-2"
-    if (p.get("edge") or 0) >= MAX_EDGE:
-        return "edge 30%+"
     fl = p.get("flag") or ""
     if "flopped on comeback" in fl:
         return "flopped on comeback, has won fresh"
@@ -166,7 +163,36 @@ def left_out(p: dict) -> str | None:
         return "flopped when fit, after a poor run"
     if "never travelled on comeback" in fl:
         return "2nd run back, never travelled on comeback"
+    if p.get("max1"):
+        return "2nd pick in the race (max 1 per race, biggest edge)"
     return None
+
+
+def one_per_race(picks: list[dict]) -> list[dict]:
+    """Max 1 bet per race: of the picks NOT already left out, the biggest edge plays; the rest get max1=True
+    (exam: +20.7% vs +15.7% backing all; live list +3% -> +10%, bot -5% -> +2%)."""
+    by: dict = {}
+    for p in picks:
+        p.pop("max1", None)
+        if not left_out(p):
+            by.setdefault(p.get("race"), []).append(p)
+    for group in by.values():
+        group.sort(key=lambda q: -(q.get("edge") or 0))
+        for q in group[1:]:
+            q["max1"] = True
+    return picks
+
+
+def tags(p: dict) -> list[str]:
+    """Things the bot BETS but tracks separately (14 Dec evening: tested in the backtest, not proven live)."""
+    out = []
+    if (p.get("edge") or 0) >= MAX_EDGE:
+        out.append("⚡ edge 30%+")
+    if p.get("cls") == "IRE":
+        out.append("🇮🇪 Ireland")
+    if p.get("night") and p.get("p1") and p["p1"] >= p["night"] * DRIFT:
+        out.append("📉 drifted 1.5x+")
+    return out
 
 
 def plan_text(db, day: str) -> str:
@@ -209,11 +235,13 @@ def message(p: dict) -> str:
             "c12": "⏭️ SKIP (Class 1-2)", "edge30": "⏭️ SKIP (edge 30%+)",
             "flop": "⏭️ SKIP (flopped on comeback, has won fresh)", "claimer": "⏭️ SKIP (inexperienced claimer)",
             "missed": "⚠️ missed (no price)"}
+    tg = " · " + " ".join(tags(p)) if p.get("decision") == "bet" and tags(p) else ""
     mv = ""
     if p.get("p10") and p.get("p1"):
         mv = f" ({p['p1'] / p['p10'] - 1:+.0%})"
     late = " · 💰 backed late" if p.get("p10") and p.get("p1") and p["p1"] * SHORTEN <= p["p10"] else ""
-    return f"{head[p['decision']]} · {p['race']} {p['horse']} · 10m {p10} → 1m {p1}{mv}{late}"
+    return (f"{head.get(p['decision'], '⏭️ SKIP (' + str(p['decision']) + ')')} · {p['race']} {p['horse']}"
+            f" · 10m {p10} → 1m {p1}{mv}{late}{tg}")
 
 
 class Bot:
@@ -316,9 +344,10 @@ class Bot:
             p["p1"] = px[0] if px else None
             hold = p.get("kind") == "holdup"
             p["decision"] = (decide_holdup(p["p10"], p["p1"]) if hold
+                             else "max1" if p.get("max1") and p["p1"]
                              else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls"), p.get("flag", ""), p.get("night")))
             self.save(p)
-            if (not hold and p["decision"] not in ("c12", "edge30", "flop", "claimer", "trip", "fitflop", "notrav")) or p["decision"] == "bet":
+            if (not hold and p["decision"] not in ("c12", "edge30", "flop", "claimer", "trip", "fitflop", "notrav", "max1")) or p["decision"] == "bet":
                 self.note.send(message(p))
         want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
                     and now < p["start"] + GIVE_UP_BSP]
@@ -367,10 +396,21 @@ class Bot:
                        f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
 
 
-NEW_RULES = "2026-12-14"  # no late-money skip, 30/1 cap, no Class 1-2 / edge 30%+ / comeback flop, 🐢 cap + leaves value picks alone
+NEW_RULES = "2026-12-15"  # LOCKED 14 Dec evening: skips Class 1-2, comeback flop, claimer, big trip change, fit flop, never travelled, max 1 per race, over 30/1; edge 30%+ / Ireland / drifters bet but tagged
 
 
 def _settle(hist, table: str, decisions: tuple, since: str = "") -> dict:
+    agg = {d: [0, 0, 0.0] for d in decisions}
+    for _day, _hid, dec, w, pl, _p1 in _settled_rows(hist, table, decisions, since):
+        a = agg[dec]
+        a[0] += 1
+        a[1] += w
+        a[2] += pl
+    return agg
+
+
+def _settled_rows(hist, table: str, decisions: tuple, since: str = "") -> list:
+    """(day, horse_id, decision, won, P/L at BSP, p1) for every settled row."""
     rows = hist.db.execute(f"SELECT day, race_id, horse_id, horse, decision, bsp, p1 FROM {table}"
                            f" WHERE decision IN ({','.join('?' * len(decisions))}) AND day >= ?",
                            (*decisions, since)).fetchall()
@@ -391,18 +431,32 @@ def _settle(hist, table: str, decisions: tuple, since: str = "") -> dict:
                         rb = 0.0
                     if rb > 1:
                         res_bsp[(d, norm(rn.get("horse")))] = rb
-    agg = {d: [0, 0, 0.0] for d in decisions}
+    out = []
     for day, rid, hid, horse, dec, bsp, p1 in rows:
         w = won.get((rid, hid), by_name.get((day, norm(horse))))
         # BSP the bot missed: the results feed's BSP, else the 1-min price it saw (close to BSP in the late test)
         bsp = bsp or res_bsp.get((day, norm(horse))) or p1
         if w is None or not bsp:
             continue
-        a = agg[dec]
-        a[0] += 1
-        a[1] += w
-        a[2] += (bsp - 1) * 0.98 if w else -1.0
-    return agg
+        out.append((day, hid, dec, int(w), (bsp - 1) * 0.98 if w else -1.0, p1))
+    return out
+
+
+def _tag_lines(hist, since: str) -> list[str]:
+    """The bets with a ⚡/🇮🇪/📉 tag, tracked on their own (bet since 14 Dec evening, still on trial)."""
+    from .values import _ensure
+    _ensure(hist.db)
+    vp = {(d, h): (px, o, c) for d, h, px, o, c in hist.db.execute(
+        "SELECT day, horse_id, price, ours, cls FROM valuepicks")}
+    agg: dict = {}
+    for day, hid, _dec, w, pl, p1 in _settled_rows(hist, "bsppaper", ("bet",), since):
+        px, o, c = vp.get((day, hid), (None, None, None))
+        for t in tags({"edge": (px * o - 1) if (px and o) else None, "cls": c, "night": px, "p1": p1}):
+            a = agg.setdefault(t, [0, 0, 0.0])
+            a[0] += 1
+            a[1] += w
+            a[2] += pl
+    return [f"of which {t}: {n} · {w} won · {pl:+.1f}pt (ROI {pl / n:+.0%})" for t, (n, w, pl) in agg.items()]
 
 
 def report(hist) -> str:
@@ -420,7 +474,8 @@ def _report(hist, since: str, title: str) -> str:
                                          ("claimer", "skipped inexperienced claimer"),
                                          ("drift", "skipped drifter (1.5x+ last night's price)"),
                                          ("trip", "skipped big trip change"), ("fitflop", "skipped fit flop"),
-                                         ("notrav", "skipped 2nd run back, never travelled"))),
+                                         ("notrav", "skipped 2nd run back, never travelled"),
+                                         ("max1", "skipped 2nd pick in race"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
                                          ("long", "held-up backed late, over 30/1")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels), since)
@@ -428,4 +483,6 @@ def _report(hist, since: str, title: str) -> str:
             n, w, pl = agg[dec]
             if n:
                 parts.append(f"{lab}: {n} · {w} won · {pl:+.1f}pt (ROI {pl / n:+.0%})")
+            if table == "bsppaper" and dec == "bet" and n:
+                parts += _tag_lines(hist, since)
     return f"{title} (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "nothing settled yet")
