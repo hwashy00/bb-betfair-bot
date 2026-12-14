@@ -175,3 +175,16 @@ def test_decide_skips_big_drifter_from_night_price():
     assert decide(14.0, 15.0, 0.15, "C4", "", night=10.0) == "drift"
     assert decide(14.0, 14.0, 0.15, "C4", "", night=10.0) == "bet"
     assert decide(14.0, 14.0, 0.15, "C4", "") == "bet"
+
+
+def test_decide_skips_harrys_dec14_flags():
+    from bbbot.bspbot import decide, left_out
+    from bbbot.values import flags
+    fl = "|".join(flags({"toks": ["TRIP MOVE × evidence (same code) = drop 4f+, never run at trip"]}))
+    assert decide(9.0, 9.0, 0.15, "C5", fl) == "trip" and left_out({"flag": fl}) == "big trip change (4f+)"
+    fl = "|".join(flags({"toks": ["FANCIED FLOP LTO × fitness = flop when fit, after a poor run"]}))
+    assert decide(9.0, 9.0, 0.15, "C5", fl) == "fitflop"
+    fl = "|".join(flags({"toks": ["2ND RUN BACK × comeback run = poor, never travelled"]}))
+    assert decide(9.0, 9.0, 0.15, "C5", fl) == "notrav"
+    fl = "|".join(flags({"toks": ["TRIP MOVE × evidence (same code) = drop 2-4f, never run at trip"]}))
+    assert decide(9.0, 9.0, 0.15, "C5", fl) == "bet"

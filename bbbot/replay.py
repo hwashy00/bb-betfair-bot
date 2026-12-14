@@ -282,11 +282,12 @@ def rules_replay(hist) -> str:
             bot.setdefault(dec, []).append((px - 1) * 0.98 if won else -1.0)
     names = {"keep": "KEPT under new rules", "bet": "KEPT under new rules", "c12": "cut: Class 1-2",
              "edge30": "cut: edge 30%+", "flop": "cut: comeback flop", "claimer": "cut: inexperienced claimer",
-             "long": "cut: over 30/1 at 1 min", "drift": "cut: drifted 1.5x+ (bot)"}
+             "long": "cut: over 30/1 at 1 min", "drift": "cut: drifted 1.5x+ (bot)",
+             "trip": "cut: big trip change", "fitflop": "cut: fit flop, poor run before", "notrav": "cut: never travelled"}
 
     def table(g):
         out = []
-        for k in ("keep", "bet", "c12", "edge30", "flop", "claimer", "drift", "long"):
+        for k in ("keep", "bet", "c12", "edge30", "flop", "claimer", "trip", "fitflop", "notrav", "drift", "long"):
             v = g.get(k)
             if v:
                 out.append(f"  {names[k]:28} {len(v):>4} bets · {sum(1 for x in v if x > 0):>3} won · {sum(v):+7.1f}pt"

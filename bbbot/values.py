@@ -145,6 +145,11 @@ FLAGS = ((FLAG_FLOP, "COMEBACK FLOP LTO × fresh record = has WON fresh"),
 
 
 FLAG_CLAIMER = "🚩 inexperienced claimer"
+# Harry's 14 Dec ideas (17:30 exam, our picks): big trip change -40% to -83% at BSP (~175), a fancied flop that was
+# already fit after a poor run -62% (50), 2nd run back after a comeback where it never travelled -29% (166)
+FLAG_TRIP = "⚠️ big trip change (4f+)"
+FLAG_FITFLOP = "⚠️ flopped when fit, after a poor run"
+FLAG_NOTRAV = "⚠️ 2nd run back, never travelled on comeback"
 
 
 def _claimer_flag(toks: set) -> str | None:
@@ -159,6 +164,13 @@ def _claimer_flag(toks: set) -> str | None:
 def flags(r: dict) -> list[str]:
     toks = set(r.get("toks") or [])
     out = [lab for lab, tok in FLAGS if tok in toks]
+    if any(x.startswith(("TRIP MOVE × evidence (same code) = drop 4f+", "TRIP MOVE × evidence (same code) = up 4f+"))
+           for x in toks):
+        out.append(FLAG_TRIP)
+    if "FANCIED FLOP LTO × fitness = flop when fit, after a poor run" in toks:
+        out.append(FLAG_FITFLOP)
+    if "2ND RUN BACK × comeback run = poor, never travelled" in toks:
+        out.append(FLAG_NOTRAV)
     cf = _claimer_flag(toks)
     if cf:
         out.append(cf)
