@@ -56,8 +56,10 @@ def test_finds_closers():
 
 def test_helpers_and_cli():
     assert P.is_floor("Players Championships") and not P.is_floor("Players Championship Finals")
-    assert P.is_worlds("World Championship") and not P.is_worlds("Women's World Championship")
-    assert P.is_sets("Grand Prix") and not P.is_sets("European Tour")
+    assert P.is_worlds("PDC World Darts Championship") and not P.is_worlds("Women's World Championship")
+    assert P.is_sets("PDC World Grand Prix") and P.is_sets("PDC World Masters")
+    assert not P.is_sets("German Darts Grand Prix") and not P.is_sets("European Darts Grand Prix")
+    assert not P.is_floor("PDC Players Championship Finals") and P.is_floor("Players Championships")
     f = {"worlds_before": {"2025"}}
     assert P._debut(f, {"season": "2025"}) and not P._debut(f, {"season": "2026"})
     import bbbot.__main__ as m

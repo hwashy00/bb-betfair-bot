@@ -37,13 +37,17 @@ def is_floor(league: str) -> bool:
 
 
 def is_worlds(league: str) -> bool:
+    """Statorium: 'PDC World Darts Championship'."""
     lg = (league or "").lower()
-    return "world championship" in lg and not any(w in lg for w in ("women", "youth", "junior", "cup"))
+    return (("world darts championship" in lg or "world championship" in lg)
+            and not any(w in lg for w in ("women", "youth", "junior", "cup")))
 
 
 def is_sets(league: str) -> bool:
+    """Sets formats: the Worlds, the World Grand Prix and the World Masters (sets since 2025). NOT the Euro Tour's
+    'German Darts Grand Prix' / 'European Darts Grand Prix' (legs)."""
     lg = (league or "").lower()
-    return is_worlds(league) or "grand prix" in lg
+    return is_worlds(league) or "world grand prix" in lg or "world masters" in lg
 
 
 # ---------------------------------------------------------------- data
