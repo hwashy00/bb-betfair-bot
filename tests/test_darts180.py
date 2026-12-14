@@ -1,0 +1,68 @@
+import random
+import sqlite3
+from unittest import mock
+
+from bbbot import dartsbf, darts180 as X, dartsstat
+
+
+def test_maths():
+    q = X.leg_prob(0.5, 6)
+    assert abs(q - 0.5) < 1e-6
+    assert 9.0 < X.expected_legs(0.5, 6) < 10.0 and X.expected_legs(0.9, 6) < X.expected_legs(0.5, 6)
+    a, t, b = X.most(4.0, 4.0)
+    assert abs(a - b) < 1e-9 and abs(a + t + b - 1) < 1e-9
+    assert abs(X.p_over(5.0, 4.5) - (1 - sum(X._pmf(5.0)[:5]))) < 1e-12
+
+
+def _db(n=600, seed=2):
+    rnd = random.Random(seed)
+    rates = {f"Player {chr(65 + i)}": rnd.uniform(0.1, 0.45) for i in range(20)}
+    names = list(rates)
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    dartsstat.ensure(db)
+    for i in range(n):
+        a, b = rnd.sample(names, 2)
+        day = f"{2019 + i * 7 // n}-{1 + i % 12:02d}-{1 + i % 28:02d}"
+        legs = 10
+        ca = sum(rnd.random() < rates[a] for _ in range(legs))
+        cb = sum(rnd.random() < rates[b] for _ in range(legs))
+        db.execute("INSERT INTO st_match (match_id, day, home, away, s180_h, s180_a, score_h, score_a, legs) "
+                   "VALUES (?,?,?,?,?,?,6,4,10)", (i, day, a, b, ca, cb))
+        ev = f"E{i}"
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (f"1.{i}", ev, "MATCH_ODDS", day, "", "", f"{a} v {b}",
+                                                                      "Match Odds", "GB"))
+        db.executemany("INSERT INTO dbf_run VALUES (?,?,?,0,?,?,'',NULL,?,'',5)",
+                       [(f"1.{i}", 1, a, 1, 2.0, 2.0), (f"1.{i}", 2, b, 0, 2.0, 2.0)])
+        # market prices 'most 180s' as if both players were equal: the model should find value
+        win = "a" if ca > cb else "b" if cb > ca else "t"
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (f"2.{i}", ev, "MOST_180S", day, "", "",
+                                                                      f"{a} v {b}", "Most 180s", "GB"))
+        db.executemany("INSERT INTO dbf_run VALUES (?,?,?,0,?,?,'',NULL,?,'',5)",
+                       [(f"2.{i}", 1, a, int(win == "a"), 2.4, 2.4), (f"2.{i}", 2, b, int(win == "b"), 2.4, 2.4),
+                        (f"2.{i}", 3, "Tie", int(win == "t"), 6.0, 6.0)])
+        db.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,0)", (f"3.{i}", ev, "TOTAL_180S", day, "", "",
+                                                                      f"{a} v {b}", "Total 180s", "GB"))
+        tot = ca + cb
+        db.executemany("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,'',NULL,?,'',5)",
+                       [(f"3.{i}", 1, "Over 5.5", 5.5, int(tot > 5.5), 1.9, 1.9),
+                        (f"3.{i}", 2, "Under 5.5", 5.5, int(tot < 5.5), 1.9, 1.9)])
+    return db
+
+
+def test_report():
+    out = X.run(_db())
+    assert "most-180s market: 600" in out and "PLAIN MARKET CHECKS" in out and "total 180s: every UNDER" in out
+    line = next(ln for ln in out.splitlines() if "most 180s  edge 1.10" in ln)
+    assert float(line.split("A/E")[1].split()[0]) > 1.05  # finds value the 'equal players' market misses
+
+
+def test_empty_and_cli():
+    db = sqlite3.connect(":memory:")
+    dartsbf.ensure(db)
+    assert "No 180s markets" in X.run(db)
+    import bbbot.__main__ as m
+    called = []
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_darts180", lambda c: called.append(c)):
+        m.main(["darts180"])
+    assert called
