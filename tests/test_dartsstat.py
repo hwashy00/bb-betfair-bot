@@ -69,3 +69,52 @@ def test_plain_id_naming(monkeypatch):
     out = S.probe(getter=g, sleep=lambda s: None)
     assert "leagues available: 1" in out and "Players Championship" in out and "1 seasons, 2025 .. 2025" in out
     assert "Luke Littler 6-3 Ryan Searle" in out
+
+
+FULL = {"matchID": "104326", "matchDate": "2025-11-27",
+        "homeParticipant": {"participantName": "Tom Bissell", "score": "5"},
+        "awayParticipant": {"participantName": "Rob Owen", "score": "6"},
+        "statistic": [{"fieldName": "Average 3 darts", "homeValue": "90.29", "awayValue": "90.50"},
+                      {"fieldName": "Thrown 180", "homeValue": "4", "awayValue": "0"},
+                      {"fieldName": "Checkouts accuracy", "homeValue": "71.00", "awayValue": "50.00"}],
+        "score": {"sets": [{"set": 1, "legs": [
+            {"leg": 1, "throws": [{"score": 100, "attempts": 3, "isHome": 0}, {"score": 140, "attempts": 3, "isHome": 1},
+                                  {"score": 60, "attempts": 3, "isHome": 0}, {"score": 100, "attempts": 3, "isHome": 1},
+                                  {"score": 81, "attempts": 3, "isHome": 0}, {"score": 180, "attempts": 3, "isHome": 1},
+                                  {"score": 81, "attempts": 2, "isHome": 1}]}]}]}}
+
+
+def test_parse_match():
+    row, legs = S.parse_match(FULL)
+    assert row["avg_h"] == 90.29 and row["s180_h"] == 4 and row["coacc_a"] == 50.0 and row["score_a"] == 6
+    assert row["legs"] == 1 and row["visits"] == 7
+    (mid, st, lg, starter, winner, dh, da, f9h, f9a, sh, sa), = legs
+    assert starter == 0 and winner == 1 and dh == 11 and da == 9 and f9h == 420 and f9a == 241 and sh == 501
+
+
+def test_download_resumable(monkeypatch):
+    import sqlite3
+    monkeypatch.setenv("STATORIUM_KEY", "K")
+    calls = []
+
+    def g(url, params):
+        calls.append(url)
+        if url.endswith("leagues/"):
+            return {"leagues": [{"id": 35, "name": "Players Championships"}, {"id": 99, "name": "PDC Women's Series"}]}
+        if "/leagues/" in url:
+            return {"seasons": [{"id": 1, "name": "2018 PC 01"}, {"id": 2, "name": "2025 PC 30 Wigan"}]}
+        if url.endswith("matches/"):
+            return {"matches": [dict(FULL, statistic=None, score=None),
+                                {"matchID": "9", "matchDate": "2099-01-01", "homeParticipant": {"participantName": "A"},
+                                 "awayParticipant": {"participantName": "B"}}]}
+        return {"match": FULL}
+    db = sqlite3.connect(":memory:")
+    st = S.download(db, getter=g, sleep=lambda s: None)
+    assert st["matches"] == 1 and st["seasons"] == 1 and not st["errors"]
+    assert not any("leagues/99/" in c for c in calls)          # women's series skipped
+    assert db.execute("SELECT avg_h, legs FROM st_match").fetchone() == (90.29, 1)
+    assert db.execute("SELECT COUNT(*) FROM st_leg").fetchone()[0] == 1
+    calls.clear()
+    st = S.download(db, getter=g, sleep=lambda s: None)
+    assert st["matches"] == 0 and st["skipped_known"] == 1 and not any(c.endswith("104326/") for c in calls)
+    assert "Players Championships" in S.summary(db)

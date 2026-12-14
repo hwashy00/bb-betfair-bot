@@ -2038,8 +2038,23 @@ def cmd_dartsover(cfg: Config) -> None:
 def cmd_dartsstat(cfg: Config) -> None:
     """Statorium darts API probe (needs STATORIUM_KEY in .env): leagues, seasons, one sample season's matches and
     what a match record holds (stats, legs, visits). Read-only; the key is never printed."""
-    from . import dartsstat
+    from . import darts, dartsstat
 
+    if "--download" in sys.argv:  # full download -> darts.sqlite (resumable, ~1 request a second)
+        db = darts.connect(darts.db_file(cfg))
+        t = time.time()
+        st = dartsstat.download(db)
+        print(f"seasons read {st['seasons']} · matches saved {st['matches']} · already had {st['skipped_known']} · "
+              f"{(time.time() - t) / 60:.0f} min")
+        if st["errors"]:
+            print(f"ERRORS ({len(st['errors'])}):")
+            for e in st["errors"][:10]:
+                print("  " + e)
+        print(dartsstat.summary(db))
+        return
+    if "--summary" in sys.argv:
+        print(dartsstat.summary(darts.connect(darts.db_file(cfg))))
+        return
     print(dartsstat.probe())
 
 
@@ -2091,6 +2106,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
     ap.add_argument("--lag", default=None, help="dartsavg --combo / dartsover: leak check, days")
+    ap.add_argument("--download", action="store_true", help="dartsstat: full Statorium download into darts.sqlite")
     ap.add_argument("--url", default=None, help="dartsprobe --mc: page to probe")
     ap.add_argument("--events", action="store_true", help="dartsmcdl: pass 2, every tournament's results page")
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")

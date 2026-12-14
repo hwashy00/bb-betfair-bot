@@ -168,3 +168,169 @@ def probe(getter=None, sleep=time.sleep) -> str:
                 except RuntimeError as e:
                     out.append(f"    match detail ERROR {e}")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- downloader -> darts.sqlite
+
+import json as _json
+import logging as _logging
+import zlib as _zlib
+from datetime import date as _date
+
+_log = _logging.getLogger(__name__)
+FIRST_YEAR = 2019
+SKIP_LEAGUES = ("women",)
+STAT_FIELDS = {"average 3 darts": "avg", "thrown 180": "s180", "thrown over 140": "s140", "thrown over 100": "s100",
+               "highest checkout": "hco", "checkouts over 100": "co100", "checkouts accuracy": "coacc"}
+
+
+def ensure(db) -> None:
+    cols = ", ".join(f"{c}_h REAL, {c}_a REAL" for c in STAT_FIELDS.values())
+    db.execute(f"""CREATE TABLE IF NOT EXISTS st_match (match_id INTEGER PRIMARY KEY, league_id INTEGER, league TEXT,
+                   season_id INTEGER, season TEXT, day TEXT, home TEXT, away TEXT, score_h INTEGER, score_a INTEGER,
+                   {cols}, legs INTEGER, visits INTEGER, raw BLOB)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS st_leg (match_id INTEGER, set_no INTEGER, leg_no INTEGER,
+                  starter INTEGER, winner INTEGER, darts_h INTEGER, darts_a INTEGER, first9_h REAL, first9_a REAL,
+                  scored_h REAL, scored_a REAL, PRIMARY KEY (match_id, set_no, leg_no))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS st_season (season_id INTEGER PRIMARY KEY, league_id INTEGER,
+                  league TEXT, name TEXT, matches INTEGER, listed TEXT)""")
+    db.execute("CREATE INDEX IF NOT EXISTS st_match_day ON st_match (day)")
+    db.commit()
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _home(t) -> int:
+    return 1 if t.get("isHome") in (1, "1", True, "true") else 0
+
+
+def parse_match(m: dict) -> tuple[dict, list[tuple]]:
+    """Full match record -> (match row dict, leg rows). Leg: starter / winner 1 = home, 0 = away; first9 = points
+    from that player's first 3 visits of the leg."""
+    h, a = m.get("homeParticipant") or {}, m.get("awayParticipant") or {}
+    row = {"match_id": _id(m, "matchID"), "day": str(m.get("matchDate") or "")[:10],
+           "home": _name(h, "participantName"), "away": _name(a, "participantName"),
+           "score_h": _num(h.get("score")), "score_a": _num(a.get("score"))}
+    for s in m.get("statistic") or []:
+        key = STAT_FIELDS.get(str(s.get("fieldName", "")).strip().lower())
+        if key:
+            row[f"{key}_h"], row[f"{key}_a"] = _num(s.get("homeValue")), _num(s.get("awayValue"))
+    legs, nvis = [], 0
+    for st in ((m.get("score") or {}).get("sets") or []):
+        for lg in st.get("legs") or []:
+            th = lg.get("throws") or []
+            if not th:
+                continue
+            nvis += len(th)
+            side = {1: [t for t in th if _home(t) == 1], 0: [t for t in th if _home(t) == 0]}
+            legs.append((row["match_id"], int(_num(st.get("set")) or 1), int(_num(lg.get("leg")) or len(legs) + 1),
+                         _home(th[0]), _home(th[-1]),
+                         int(sum(_num(t.get("attempts")) or 3 for t in side[1])),
+                         int(sum(_num(t.get("attempts")) or 3 for t in side[0])),
+                         sum(_num(t.get("score")) or 0 for t in side[1][:3]),
+                         sum(_num(t.get("score")) or 0 for t in side[0][:3]),
+                         sum(_num(t.get("score")) or 0 for t in side[1]),
+                         sum(_num(t.get("score")) or 0 for t in side[0])))
+    row["legs"], row["visits"] = len(legs), nvis
+    return row, legs
+
+
+def _played(m: dict) -> bool:
+    h, a = m.get("homeParticipant") or {}, m.get("awayParticipant") or {}
+    sh, sa = _num(h.get("score")), _num(a.get("score"))
+    day = str(m.get("matchDate") or "")[:10]
+    return sh is not None and sa is not None and (sh + sa) > 0 and bool(day) and day < _date.today().isoformat()
+
+
+def download(db, getter=None, sleep=time.sleep, pause: float = PAUSE, first_year: int = FIRST_YEAR,
+             log_every: int = 200) -> dict:
+    """Leagues -> seasons (from first_year) -> match lists -> each played match's full record. Resumable:
+    matches already stored are skipped; season match lists are re-read only for seasons of the last 60 days."""
+    ensure(db)
+    have = {r[0] for r in db.execute("SELECT match_id FROM st_match")}
+    stats = {"seasons": 0, "matches": 0, "errors": [], "skipped_known": 0}
+    streak = 0
+
+    def call(path, **params):
+        nonlocal streak
+        for attempt in range(3):
+            try:
+                res = get(path, getter, **params)
+                streak = 0
+                return res
+            except RuntimeError as e:
+                msg = str(e)
+                if "429" in msg or "Too Many" in msg:
+                    sleep(60 * (attempt + 1))
+                    continue
+                streak += 1
+                stats["errors"].append(f"{path}: {msg[:120]}")
+                return None
+        streak += 1
+        stats["errors"].append(f"{path}: still rate-limited")
+        return None
+
+    leagues = _items(call("leagues/") or {}, "leagueID")
+    t0 = time.time()
+    for lg in leagues:
+        lname = _name(lg, "leagueName")
+        if any(x in lname.lower() for x in SKIP_LEAGUES):
+            continue
+        sleep(pause)
+        seasons = _items(call(f"leagues/{_id(lg, 'leagueID')}/") or {}, "seasonID")
+        for s in seasons:
+            sname = _name(s, "seasonName")
+            if not sname[:4].isdigit() or int(sname[:4]) < first_year:
+                continue
+            sid = _id(s, "seasonID")
+            sleep(pause)
+            ms = _items(call("matches/", season_id=sid) or {}, "matchID") or []
+            played = [m for m in ms if _played(m)]
+            db.execute("INSERT OR REPLACE INTO st_season VALUES (?,?,?,?,?,datetime('now'))",
+                       (sid, _id(lg, "leagueID"), lname, sname, len(played)))
+            db.commit()
+            stats["seasons"] += 1
+            for m in played:
+                mid = _id(m, "matchID")
+                if mid in have or (str(mid).isdigit() and int(mid) in have):
+                    stats["skipped_known"] += 1
+                    continue
+                sleep(pause)
+                full = _items(call(f"matches/{mid}/") or {}, "matchID")
+                if not full:
+                    if streak >= 20:
+                        stats["errors"].append("stopped: 20 errors in a row")
+                        return stats
+                    continue
+                row, legs = parse_match(full[0])
+                row.update(match_id=int(mid), league_id=_id(lg, "leagueID"), league=lname, season_id=sid,
+                           season=sname, raw=_zlib.compress(_json.dumps(full[0]).encode()))
+                cols = list(row)
+                db.execute(f"INSERT OR REPLACE INTO st_match ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                           [row[c] for c in cols])
+                db.executemany("INSERT OR REPLACE INTO st_leg VALUES (?,?,?,?,?,?,?,?,?,?,?)", legs)
+                db.commit()
+                have.add(int(mid))
+                stats["matches"] += 1
+                if stats["matches"] % log_every == 0:
+                    _log.info("statorium: %d matches, %d seasons, %.0f min (%s %s)", stats["matches"],
+                              stats["seasons"], (time.time() - t0) / 60, lname, sname)
+    return stats
+
+
+def summary(db) -> str:
+    ensure(db)
+    out = ["STATORIUM DARTS (darts.sqlite st_match / st_leg)"]
+    for lg, n, legs, first, last in db.execute(
+            """SELECT league, COUNT(*), SUM(legs), MIN(day), MAX(day) FROM st_match GROUP BY 1 ORDER BY 2 DESC"""):
+        out.append(f"  {lg[:34]:34} {n:6} matches · {legs or 0:7} legs · {first} .. {last}")
+    yrs = db.execute("""SELECT substr(day,1,4), COUNT(*), SUM(s180_h IS NOT NULL), SUM(coacc_h IS NOT NULL),
+                        SUM(legs > 0) FROM st_match GROUP BY 1 ORDER BY 1""").fetchall()
+    out.append("  per year: matches (with 180s, with checkout %, with legs): "
+               + " ".join(f"{y}:{n}({a},{b},{c})" for y, n, a, b, c in yrs))
+    return "\n".join(out)
