@@ -259,8 +259,9 @@ def rules_replay(hist) -> str:
               db.execute("SELECT day, horse_id, p10, p1, bsp FROM bsppaper")}
     lst, bot = {}, {}
     missing = 0
-    for day, hid, horse, price, ours, cls, bk in db.execute(
-            "SELECT day, horse_id, horse, price, ours, cls, bookie FROM valuepicks WHERE COALESCE(watch,0)=0"):
+    rows = []  # for the proposed-rules comparison
+    for day, hid, horse, price, ours, cls, bk, race in db.execute(
+            "SELECT day, horse_id, horse, price, ours, cls, bookie, race FROM valuepicks WHERE COALESCE(watch,0)=0"):
         if is_exchange(bk) or not price or not ours:
             continue
         hit = look(day, horse)
@@ -277,9 +278,13 @@ def rules_replay(hist) -> str:
         lst.setdefault(pre if pre != "bet" else "keep", []).append((price - 1) if won else -1.0)
         p10, p1, bsp = bot_px.get((day, hid), (None, None, None))
         px = bsp or r.get("bsp") or p1
+        bpl = None
         if p1 and px and px > 1:
             dec = decide(p10, p1, edge, cls, flag, price)
-            bot.setdefault(dec, []).append((px - 1) * 0.98 if won else -1.0)
+            bpl = (px - 1) * 0.98 if won else -1.0
+            bot.setdefault(dec, []).append(bpl)
+        rows.append({"race": (day, race), "edge": edge, "cls": cls, "flag": flag, "core": CORE_TOK in toks,
+                     "p10": p10, "p1": p1, "night": price, "lpl": (price - 1) if won else -1.0, "bpl": bpl})
     names = {"keep": "KEPT under new rules", "bet": "KEPT under new rules", "c12": "cut: Class 1-2",
              "edge30": "cut: edge 30%+", "flop": "cut: comeback flop", "claimer": "cut: inexperienced claimer",
              "long": "cut: over 30/1 at 1 min", "drift": "cut: drifted 1.5x+ (bot)",
@@ -302,4 +307,46 @@ def rules_replay(hist) -> str:
     if missing:
         out.append(f"  ({missing} picks not in the results index yet)")
     out += ["", "🤖 Bot: every live pick with a Betfair 1-min price, 1pt at BSP:"] + (table(bot) or ["  nothing settled"])
-    return "\n".join(out)
+    return "\n".join(out + _proposed(rows))
+
+
+def _proposed(rows: list[dict]) -> list[str]:
+    """The 14 Dec evening proposals (found in the backtest only, so live picks are a fair test): no drifter skip,
+    edge 30%+ skipped only when NOT core, skip Ireland, max 1 pick per race (biggest edge)."""
+    from .bspbot import decide
+
+    def keep(r, rule, which):
+        edge = r["edge"]
+        if "edge_core" in rule and r["core"]:
+            edge = min(edge, 0.29)  # core horses keep their big edges
+        if which == "lpl":  # the night-before list: pre-race skips only (no 1-min price yet)
+            d = decide(1.0, 2.0, edge, r["cls"], r["flag"])
+        else:
+            d = decide(r["p10"], r["p1"], edge, r["cls"], r["flag"], r["night"] if "drift" in rule else None)
+        if "ire" in rule and r["cls"] == "IRE":
+            return False
+        return d == "bet"
+
+    def run(rule, which):
+        kept = [r for r in rows if keep(r, rule, which) and (which == "lpl" or r["bpl"] is not None)]
+        if "max1" in rule:
+            best = {}
+            for r in kept:
+                if r["race"] not in best or r["edge"] > best[r["race"]]["edge"]:
+                    best[r["race"]] = r
+            kept = list(best.values())
+        v = [r[which] for r in kept]
+        if not v:
+            return "none"
+        return f"{len(v):>4} bets · {sum(1 for x in v if x > 0):>3} won · {sum(v):+7.1f}pt · ROI {sum(v) / len(v):+.0%}"
+    rules = (("NOW (all today's skips)", {"drift"}),
+             ("− drifter skip", set()),
+             ("− drifter, edge 30%+ only if not 🎯", {"edge_core"}),
+             ("  + skip Ireland", {"edge_core", "ire"}),
+             ("  + max 1 per race", {"edge_core", "ire", "max1"}),
+             ("ALL 4 PROPOSALS", {"edge_core", "ire", "max1"}))
+    out = ["", "PROPOSED RULES on the live picks (found in the backtest only - live is a fair test):",
+           "💷 Night-before list (logged price):"]
+    out += [f"  {lab:38} {run(rule, 'lpl')}" for lab, rule in rules[:-1]]
+    out += ["🤖 Bot (BSP):"] + [f"  {lab:38} {run(rule, 'bpl')}" for lab, rule in rules[:-1]]
+    return out
