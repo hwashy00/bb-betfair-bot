@@ -167,6 +167,8 @@ class SideWatch:
         legs = e_units * LEGS_PER_SET if sets else e_units
         nm = name_map({norm(n0), norm(n1)}, set(self.stats))
         rates = [(self.stats.get(nm.get(norm(x), "")) or {}).get("s180_leg") for x in (n0, n1)]
+        if suspect(self.stats, {"names": (norm(n0), norm(n1))}):
+            rates = [None, None]  # bad Statorium numbers for a player -> no 180s pricing for this match
         return {"p": p, "src": src, "dist": dist, "legs": legs, "rates": rates, "names": (norm(n0), norm(n1)),
                 "sets": sets, "n": n, "p_check": p_win(dist)}
 
@@ -325,6 +327,8 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
                 ours, akind, label = SideWatch.our_p(kind, names.get(sel, ""), hc, ctx)
                 if not ours or not back or not (1.01 < back <= 50):
                     continue
+                if akind == "t180_over":
+                    continue  # Overs lost in every test, and the model's wide spread flatters far-out Over lines
                 e = back * ours
                 if e < show_from:
                     continue
@@ -333,11 +337,28 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
                 lines.append((e, f"  {mark} {LABEL.get(kind, kind)}: {label} back {back:.2f} (£{r.get('size') or 0:.0f})"
                                  f" · fair {1 / ours:.2f} · EV {(e - 1) * 100:+.0f}%"))
         start = m["start"].strftime("%a %H:%M") if m["start"] else ""
+        warn = suspect(sw.stats, ctx)
         src = "our model" if ctx["src"] == "model" else "market price"
         out.append(f"\n{m['event']} · {start} · first to {ctx['n']} {'sets' if ctx['sets'] else 'legs'} · "
                    f"match chance from {src}, ~{ctx['legs']:.0f} legs expected")
+        if warn:
+            out.append(f"  ⚠️ data looks wrong for {warn} - ignore its 180s picks")
         out += [ln for _, ln in sorted(lines, reverse=True)[:10]] or ["  nothing near fair or better"]
     return "\n".join(out)
+
+
+def suspect(stats, ctx) -> str | None:
+    """A player whose Statorium numbers can't be real: checkout under 15%, or 180s per leg far above what his
+    average allows (an 87 average doesn't hit 0.24 a leg)."""
+    from .dartself import name_map
+    nm = name_map(set(ctx["names"]), set(stats))
+    bad = []
+    for n in ctx["names"]:
+        st = stats.get(nm.get(n, "")) or {}
+        co, r, av = st.get("co"), st.get("s180_leg"), st.get("avg")
+        if (co is not None and co < 15) or (r is not None and av and r > 0.10 + max(0.0, av - 80) * 0.02):
+            bad.append(n.title())
+    return ", ".join(bad) or None
 
 
 class _Quiet:

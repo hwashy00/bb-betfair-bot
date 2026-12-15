@@ -112,3 +112,12 @@ def test_snapshot():
         txt = D.snapshot(None, db)
     assert "Al Ace v Bo Bull" in txt and "most 180s: Al Ace back 2.50" in txt and "✅" in txt
     assert db.execute("SELECT COUNT(*) FROM ds_pick").fetchone()[0] == 0  # logs nothing
+
+
+def test_suspect_players():
+    st = {"daniel larsson": {"co": 3, "s180_leg": 0.24, "avg": 87.4}, "justin hood": {"co": 42, "s180_leg": 0.26,
+                                                                                         "avg": 94.8},
+          "tom sykes": {"co": 40, "s180_leg": 0.33, "avg": 96}, "x y": {"co": 40, "s180_leg": 0.5, "avg": 85}}
+    assert D.suspect(st, {"names": ("justin hood", "daniel larsson")}) == "Daniel Larsson"
+    assert D.suspect(st, {"names": ("tom sykes", "justin hood")}) is None
+    assert D.suspect(st, {"names": ("x y", "tom sykes")}) == "X Y"
