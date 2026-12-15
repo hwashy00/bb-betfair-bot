@@ -121,3 +121,21 @@ def test_suspect_players():
     assert D.suspect(st, {"names": ("justin hood", "daniel larsson")}) == "Daniel Larsson"
     assert D.suspect(st, {"names": ("tom sykes", "justin hood")}) is None
     assert D.suspect(st, {"names": ("x y", "tom sykes")}) == "X Y"
+
+
+def test_sets_never_counted_as_legs_and_market_check():
+    from bbbot import dartslive, dartsstat
+    db = sqlite3.connect(":memory:")
+    dartsstat.ensure(db)
+    db.executemany("INSERT INTO st_match (match_id, league, day, home, away, s180_h, s180_a, score_h, score_a, legs)"
+                   " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   [(1, "PDC World Darts Championship", "2025-12-20", "Al Ace", "Bo Bull", 6, 2, 3, 1, None),
+                    (2, "Players Championships", "2026-03-01", "Al Ace", "Bo Bull", 3, 1, 6, 4, None)])
+    st = dartslive.player_stats(db)
+    assert abs(st["al ace"]["s180_leg"] - 0.3) < 1e-9  # 3 in 10 legs; the Worlds 3-1 in SETS is not '4 legs'
+    ctx = {"rates": [0.3, 0.3], "legs": 16}
+    bk = {"runners": {(21, 9.5): {"back": 1.9}, (22, 9.5): {"back": 1.95}}}
+    rn = [(21, "Over"), (22, "Under")]
+    assert D.market_total(bk, rn) == 9.5
+    assert abs(D.disagree(ctx, bk, rn) - (D.K180 * 0.6 * 16 / 9.5 - 1)) < 1e-9
+    assert D.disagree({"rates": [0.05, 0.05], "legs": 16}, bk, rn) < -D.DISAGREE

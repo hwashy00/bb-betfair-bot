@@ -75,8 +75,13 @@ def p_over(lam: float, line: float) -> float:
 def _st(db):
     from .dartsstat import ensure
     ensure(db)
+    # a sets match (Worlds, World Grand Prix, World Masters) with no leg count: its score is in SETS, so it can't
+    # give 180s per leg - left out (it used to count sets as legs and blow players' rates up)
     return db.execute("""SELECT day, home, away, s180_h, s180_a, score_h, score_a, legs FROM st_match
-                         WHERE day != '' AND s180_h IS NOT NULL AND s180_a IS NOT NULL ORDER BY day""").fetchall()
+                         WHERE day != '' AND s180_h IS NOT NULL AND s180_a IS NOT NULL
+                         AND NOT (legs IS NULL AND (lower(league) LIKE '%world darts championship%'
+                                  OR lower(league) LIKE '%world grand prix%' OR lower(league) LIKE '%world masters%'))
+                         ORDER BY day""").fetchall()
 
 
 def matches_with_markets(db):

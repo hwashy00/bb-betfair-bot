@@ -400,11 +400,13 @@ def player_stats(db, recent: int = STATS_RECENT) -> dict:
     """norm(name) -> recent Statorium form: average, 180s per leg, checkout %, matches used."""
     from .dartsstat import ensure as st_ensure
     st_ensure(db)
+    from .dartspress import is_sets
     rows = db.execute("""SELECT day, home, away, avg_h, avg_a, s180_h, s180_a, coacc_h, coacc_a, score_h, score_a,
-                                legs FROM st_match WHERE day != '' ORDER BY day""").fetchall()
+                                legs, league FROM st_match WHERE day != '' ORDER BY day""").fetchall()
     per = {}
-    for day, h, a, ah, aa, sh, sa, ch, ca, gh, ga, legs in rows:
-        n_legs = legs or ((gh or 0) + (ga or 0))
+    for day, h, a, ah, aa, sh, sa, ch, ca, gh, ga, legs, league in rows:
+        # sets formats: the score is in SETS - never count sets as legs (it blew 180s-per-leg rates up)
+        n_legs = legs or (((gh or 0) + (ga or 0)) if not is_sets(league) else 0)
         for name, avg, s180, co in ((h, ah, sh, ch), (a, aa, sa, ca)):
             per.setdefault(norm(name), []).append((avg, s180, co, n_legs))
     out = {}

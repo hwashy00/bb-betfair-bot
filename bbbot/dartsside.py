@@ -34,6 +34,39 @@ LO, HI, CS_HI = 1.3, 10.0, 30.0
 _CS = re.compile(r"^(.*\S)\s+(\d+)\s*-\s*(\d+)$")
 _NUM = re.compile(r"(\d+(?:\.\d+)?)")
 LABEL = {"cs": "correct score", "tsets": "total sets", "m180": "most 180s", "t180": "total 180s"}
+DISAGREE = 0.30   # our expected match 180s this far from the market's main line -> distrust our 180s numbers
+
+
+def market_total(book, runners) -> float | None:
+    """The Total 180s line the market prices nearest evens (its central expectation), or None."""
+    import math
+    names = dict(runners)
+    lines = {}
+    for key, r in book["runners"].items():
+        if not isinstance(key, tuple) or not r.get("back"):
+            continue
+        side, line = _side_line(names.get(key[0], ""), key[1])
+        if side and line is not None:
+            lines.setdefault(line, {})[side] = r["back"]
+    best = None
+    for line, d in lines.items():
+        if "over" in d and "under" in d and 1.3 <= d["over"] <= 3.5 and 1.3 <= d["under"] <= 3.5:
+            gap = abs(math.log(d["over"]) - math.log(d["under"]))
+            if best is None or gap < best[0]:
+                best = (gap, line)
+    return best[1] if best else None
+
+
+def disagree(ctx, t180_book, t180_runners) -> float | None:
+    """How far our expected total 180s is from the market's main line (+0.4 = we expect 40% more), or None."""
+    ra, rb = ctx["rates"]
+    if not ra or not rb or not t180_book:
+        return None
+    mline = market_total(t180_book, t180_runners)
+    if not mline:
+        return None
+    ours = K180 * (ra + rb) * ctx["legs"]
+    return ours / mline - 1
 
 
 def ensure(db) -> None:
@@ -126,6 +159,11 @@ class SideWatch:
         picks = []
         for m, s in todo:
             ctx = self._context(m, mo_books[m["market_id"]], s, model)
+            if ctx:
+                t = next(((mid, rn) for mid, (k, rn) in s["markets"].items() if k == "t180"), None)
+                dg = disagree(ctx, books.get(t[0]), t[1]) if t else None
+                if dg is not None and abs(dg) > DISAGREE:
+                    ctx["rates"] = [None, None]  # our 180s numbers are miles from the market's - don't trust them
             for mid, (kind, runners) in s["markets"].items():
                 b = books.get(mid)
                 if not b or mid in self.done:
@@ -313,6 +351,11 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
         if not ctx:
             continue
         sb = fetch_books(bf, list(s["markets"]))
+        t = next(((mid, rn) for mid, (k, rn) in s["markets"].items() if k == "t180"), None)
+        dg = disagree(ctx, sb.get(t[0]), t[1]) if t else None
+        off = dg is not None and abs(dg) > DISAGREE
+        if off:
+            ctx["rates"] = [None, None]
         lines = []
         for mid, (kind, runners) in s["markets"].items():
             bk = sb.get(mid)
@@ -343,6 +386,8 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
                    f"match chance from {src}, ~{ctx['legs']:.0f} legs expected")
         if warn:
             out.append(f"  ⚠️ data looks wrong for {warn} - ignore its 180s picks")
+        if off:
+            out.append(f"  ⚠️ our expected 180s are {dg:+.0%} v the market's main line - 180s not priced (check data)")
         out += [ln for _, ln in sorted(lines, reverse=True)[:10]] or ["  nothing near fair or better"]
     return "\n".join(out)
 
