@@ -92,7 +92,8 @@ def _norm(x: str) -> str:
 def _rows(db) -> list[dict]:
     """bfprices joined to our index: running style (usual, before the race), race pace setup, code, going, course."""
     styles: dict = {}
-    for rid, hid, st in db.execute("SELECT race_id, horse_id, style FROM pstyle"):
+    for rid, hid, st in db.execute("SELECT p.race_id, p.horse_id, p.style FROM pstyle p JOIN races2 ra USING(race_id)"
+                                   " WHERE ra.date >= (SELECT MIN(date) FROM bfsp)"):  # 1GB server: only the years we need
         styles.setdefault(rid, {})[hid] = st
     day_runs: dict = {}
     for rid, hid, horse, date_, course, typ, going, hcap, field in db.execute(
