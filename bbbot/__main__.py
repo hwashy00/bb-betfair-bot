@@ -2081,8 +2081,8 @@ def cmd_dartslive(cfg: Config) -> None:
     db = darts.connect(darts.db_file(cfg))
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     if "--report" in sys.argv:
-        from . import dartshcaplive
-        txt = dartslive.report(db) + "\n\n" + dartshcaplive.report(db)
+        from . import dartshcaplive, dartsside
+        txt = dartslive.report(db) + "\n\n" + dartshcaplive.report(db) + "\n\n" + dartsside.report(db)
         print(txt)
         note.send(txt)
         return
@@ -2101,8 +2101,9 @@ def cmd_dartslive(cfg: Config) -> None:
     print(f"model ready in {time.time() - t:.0f}s · weights a={model.weights[0]:.2f} g={model.weights[1]:.2f} "
           f"h={model.weights[2]:.3f}", flush=True)
     from .dartshcaplive import HcapWatch
+    from .dartsside import SideWatch
     bf = _bf(cfg)
-    dartslive.Live(bf, db, note, model, hcap=HcapWatch(bf, db, note)).run()
+    dartslive.Live(bf, db, note, model, hcap=HcapWatch(bf, db, note), side=SideWatch(bf, db, note)).run()
 
 
 def cmd_dartsover(cfg: Config) -> None:

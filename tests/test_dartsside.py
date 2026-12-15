@@ -1,0 +1,87 @@
+import sqlite3
+from datetime import datetime, timezone
+
+from bbbot import dartsside as D, dartssim
+
+
+class Note:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, t):
+        self.sent.append(t)
+
+
+def _setup(status="OPEN"):
+    db = sqlite3.connect(":memory:")
+    note = Note()
+    p = 0.6
+    side = {"E1": {"n": 3, "sets": True, "markets": {
+        "9.cs": ("cs", [(1, "Al Ace 3-0"), (2, "Al Ace 3-1"), (3, "Bo Bull 3-0")]),
+        "9.m": ("m180", [(11, "Al Ace"), (12, "Bo Bull"), (13, "Tie")]),
+        "9.t": ("t180", [(21, "Over"), (22, "Under")]),
+        "9.s": ("tsets", [(31, "Over"), (32, "Under")])}}}
+    hA, hB = dartssim.hold_for_match(p, 3, True)
+    dist = dartssim.match_dist(hA, hB, 3, True)
+    fair30 = 1 / dist[(3, 0)]
+    st = {"al ace": {"s180_leg": 0.40}, "bo bull": {"s180_leg": 0.15}}
+
+    def books(ids):
+        out = {}
+        for mid in ids:
+            if status == "CLOSED":
+                rs = {(1, 0.0): {"status": "WINNER"}, 1: {"status": "WINNER"}, (11, 0.0): {"status": "WINNER"},
+                      (22, 8.5): {"status": "WINNER"}, (21, 8.5): {"status": "LOSER"}}
+            elif mid == "9.cs":
+                rs = {(1, 0.0): {"status": "ACTIVE", "back": round(fair30 * 1.5, 2), "size": 10.0},  # value
+                      1: {"status": "ACTIVE", "back": round(fair30 * 1.5, 2)},
+                      (2, 0.0): {"status": "ACTIVE", "back": 3.0, "size": 10.0}, 2: {"status": "ACTIVE"}}
+            elif mid == "9.m":
+                rs = {(11, 0.0): {"status": "ACTIVE", "back": 2.5, "size": 20.0},  # Al hits far more: value
+                      (12, 0.0): {"status": "ACTIVE", "back": 1.6, "size": 20.0},
+                      (13, 0.0): {"status": "ACTIVE", "back": 9.0, "size": 5.0}}
+            elif mid == "9.t":
+                rs = {(21, 8.5): {"status": "ACTIVE", "back": 1.9, "size": 20.0},
+                      (22, 8.5): {"status": "ACTIVE", "back": 1.9, "size": 20.0}}
+            else:
+                rs = {(31, 3.5): {"status": "ACTIVE", "back": 1.9, "size": 20.0},
+                      (32, 3.5): {"status": "ACTIVE", "back": 1.9, "size": 20.0}}
+            out[mid] = {"status": status, "inplay": False, "runners": rs}
+        return out
+
+    w = D.SideWatch(None, db, note, side_fn=lambda ids: side, books_fn=books, stats=st)
+    watch = {"1.1": {"market_id": "1.1", "event": "Al Ace v Bo Bull", "event_id": "E1",
+                     "runners": [(1, "Al Ace"), (2, "Bo Bull")]}}
+    mo = {"1.1": {"status": "OPEN", "inplay": False, "runners": {1: {"ltp": 1 / p}, 2: {"ltp": 1 / (1 - p)}}}}
+    return db, note, w, watch, mo
+
+
+def test_prices_logs_and_alerts():
+    db, note, w, watch, mo = _setup()
+    now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    n = w.step(now, watch, mo)
+    kinds = dict(db.execute("SELECT kind, COUNT(*) FROM ds_pick GROUP BY kind").fetchall())
+    assert n >= 2 and kinds.get("cs") == 1 and kinds.get("m180", 0) >= 1
+    row = db.execute("SELECT runner, edge, telegram FROM ds_pick WHERE kind='cs'").fetchone()
+    assert row[0] == "Al Ace 3-0" and 1.45 < row[1] < 1.55 and row[2] == 1
+    assert note.sent and "test - no bet placed" in note.sent[0] and "Al Ace 3-0" in note.sent[0]
+    assert w.step(now, watch, mo) == 0  # logged once
+    assert db.execute("SELECT COUNT(*) FROM ds_pick WHERE kind='t180_over' AND telegram=1").fetchone()[0] == 0
+
+
+def test_settle_and_report():
+    db, note, w, watch, mo = _setup()
+    now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    w.step(now, watch, mo)
+    _, _, w2, _, _ = _setup("CLOSED")
+    w2.db = db
+    w2._settle()
+    assert db.execute("SELECT result FROM ds_pick WHERE kind='cs'").fetchone()[0] == 1
+    rep = D.report(db)
+    assert "SIDE-MARKET PAPER PICKS" in rep and "cs" in rep
+
+
+def test_kind_of():
+    assert D.kind_of("Most 180s") == "m180" and D.kind_of("Total 180s") == "t180"
+    assert D.kind_of("Most 180s, Highest Checkout and Win Match") is None and D.kind_of("Correct Score") == "cs"
+    assert D.kind_of("Total Sets") == "tsets" and D.kind_of("Match Odds") is None
