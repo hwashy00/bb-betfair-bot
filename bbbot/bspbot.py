@@ -38,7 +38,7 @@ def norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(name or "").lower()))
 
 
-TABLES = {"value": "bsppaper", "holdup": "holdpaper"}
+TABLES = {"value": "bsppaper", "holdup": "holdpaper", "flat": "flatpaper"}  # flat: GB Class 5-7 Flat list (15 Dec)
 JUMPS = re.compile(r"\b(hrd|hurdle|chs|chase|nhf|inhf|bumper)\b", re.I)
 
 
@@ -87,10 +87,10 @@ def holdup_candidates(db, markets: list[dict]) -> list[dict]:
     return out
 
 
-def picks_for(db, day: str) -> list[dict]:
+def picks_for(db, day: str, table: str = "valuepicks") -> list[dict]:
     from .values import _ensure
-    _ensure(db)
-    rows = db.execute("SELECT race_id, horse_id, horse, race, ours, price, cls, flag FROM valuepicks"
+    _ensure(db, table)
+    rows = db.execute(f"SELECT race_id, horse_id, horse, race, ours, price, cls, flag FROM {table}"
                       " WHERE day=? AND COALESCE(watch, 0)=0", (day,)).fetchall()
     return one_per_race([{"race_id": r, "horse_id": h, "horse": n, "race": rc,
                           "edge": (px * o - 1) if (px and o) else None, "cls": c, "flag": fl or "", "night": px}
@@ -198,7 +198,11 @@ def tags(p: dict) -> list[str]:
 def plan_text(db, day: str) -> str:
     """Today's value list as the bot will play it: bets (at BSP, unless over 30/1 at 1 min) and left-outs, by time."""
     picks = picks_for(db, day)
-    if not picks:
+    try:
+        flat = picks_for(db, day, "valuepicks_flat")
+    except Exception:  # noqa: BLE001
+        flat = []
+    if not picks and not flat:
         return f"🤖 Bot plan {day}: nothing on the value list"
 
     def when(p):
@@ -213,6 +217,13 @@ def plan_text(db, day: str) -> str:
         lines.append("Left out:")
         for p in sorted(outs, key=when):
             lines.append(f"  ⏭️ {p['race']} {p['horse']} – {left_out(p)}")
+    if flat:
+        fb = [p for p in flat if not p.get("max1")]
+        lines.append(f"🏇 FLAT (GB Class 5-7 handicaps) · {len(fb)} paper bets at BSP (skipped at the off if over 30/1)")
+        for p in sorted(flat, key=when):
+            e = f" +{p['edge']:.0%}" if p.get("edge") is not None else ""
+            lines.append(f"  {'⏭️' if p.get('max1') else '✅'} {p['race']} {p['horse']}{e}"
+                         + (" – 2nd pick in the race" if p.get("max1") else ""))
     return "\n".join(lines)
 
 
@@ -231,7 +242,7 @@ def message(p: dict) -> str:
                 f"1m {p['p1']:.2f} ({p['p1'] / p['p10'] - 1:+.0%})")
     p10 = f"{p['p10']:.2f}" if p.get("p10") else "-"
     p1 = f"{p['p1']:.2f}" if p.get("p1") else "-"
-    head = {"bet": "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "long": "⏭️ SKIP (over 30/1)",
+    head = {"bet": "🏇 FLAT PAPER BET at BSP" if p.get("kind") == "flat" else "🤖 PAPER BET at BSP", "skip": "⏭️ SKIP (money came late)", "long": "⏭️ SKIP (over 30/1)",
             "c12": "⏭️ SKIP (Class 1-2)", "edge30": "⏭️ SKIP (edge 30%+)",
             "flop": "⏭️ SKIP (flopped on comeback, has won fresh)", "claimer": "⏭️ SKIP (inexperienced claimer)",
             "missed": "⚠️ missed (no price)"}
@@ -291,6 +302,12 @@ class Bot:
         markets = self.markets()
         self._markets = markets
         picks = [{**p, "kind": "value"} for p in match(picks_for(self.db, self.day), markets)]
+        try:  # the Flat list (GB Class 5-7 handicaps) - same bot, own table and tally, from 15 Dec 2026
+            have = {norm(p["horse"]) for p in picks}
+            picks += [{**p, "kind": "flat"} for p in match(picks_for(self.db, self.day, "valuepicks_flat"), markets)
+                      if norm(p["horse"]) not in have]
+        except Exception:  # noqa: BLE001
+            log.exception("bspbot: flat picks")
         try:
             from .values import _ensure
             _ensure(self.db)
@@ -413,8 +430,9 @@ class Bot:
         bets = [p for p in picks if p["decision"] == "bet" and p["kind"] == "value"]
         skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30", "flop", "claimer")]
         hb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "holdup"]
+        fb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "flat"]
         self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
-                       f"🐢 held-up {len(hb)} paper bets. Results tomorrow at 17:30.")
+                       f"🐢 held-up {len(hb)} paper bets · 🏇 Flat {len(fb)} paper bets. Results tomorrow at 17:30.")
 
 
 NEW_RULES = "2026-12-15"  # LOCKED 14 Dec evening: skips Class 1-2, comeback flop, claimer, big trip change, fit flop, never travelled, max 1 per race, over 30/1; edge 30%+ / Ireland / drifters bet but tagged
@@ -498,7 +516,9 @@ def _report(hist, since: str, title: str) -> str:
                                          ("notrav", "skipped 2nd run back, never travelled"),
                                          ("max1", "skipped 2nd pick in race"))),
                           ("holdpaper", (("bet", "🐢 held-up backed late"), ("pass", "held-up not backed"),
-                                         ("long", "held-up backed late, over 30/1")))):
+                                         ("long", "held-up backed late, over 30/1"))),
+                          ("flatpaper", (("bet", "🏇 Flat paper bets"), ("long", "Flat skipped over 30/1"),
+                                         ("max1", "Flat skipped 2nd pick in race")))):
         agg = _settle(hist, table, tuple(k for k, _ in labels), since)
         for dec, lab in labels:
             n, w, pl = agg[dec]

@@ -199,3 +199,33 @@ def test_one_per_race_keeps_biggest_edge_after_skips():
                        {"race": "B", "edge": 0.11, "flag": ""}])
     assert left_out(ps[0]) == "big trip change (4f+)"
     assert not left_out(ps[1]) and left_out(ps[2]).startswith("2nd pick") and not left_out(ps[3])
+
+
+def test_flat_list_in_plan_and_load(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from bbbot import values
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    values.log(h, [{"race_id": "f1", "horse_id": "fa", "horse": "Flat One", "race": "Wolverhampton 17:30",
+                    "ours": 0.12, "price": 11.0, "bookie": "Sky", "cls": "C6"},
+                   {"race_id": "f1", "horse_id": "fb", "horse": "Flat Two", "race": "Wolverhampton 17:30",
+                    "ours": 0.11, "price": 11.0, "bookie": "Sky", "cls": "C6"}], "2026-12-16", "valuepicks_flat")
+    txt = bspbot.plan_text(h.db, "2026-12-16")
+    assert "🏇 FLAT" in txt and "1 paper bets" in txt and "✅ Wolverhampton 17:30 Flat One +32%" in txt
+    assert "⏭️ Wolverhampton 17:30 Flat Two +21% – 2nd pick in the race" in txt
+
+    st = datetime.now(timezone.utc) + timedelta(hours=2)
+
+    class B(bspbot.Bot):
+        def markets(self):
+            return [{"market_id": "1.9", "venue": "Wolverhampton", "start": st, "runners": {5: "Flat One", 6: "Flat Two"}}]
+    bot = B.__new__(B)
+    bot.db, bot.day = h.db, "2026-12-16"
+    bspbot.ensure(h.db)
+    ps = bot.load()
+    assert {p["horse"]: p["kind"] for p in ps if p["kind"] == "flat"} == {"Flat One": "flat", "Flat Two": "flat"}
+    p = next(p for p in ps if p["horse"] == "Flat One")
+    p.update(p10=10.0, p1=10.0, decision="bet")
+    assert bot.save(p) and h.db.execute("SELECT decision FROM flatpaper").fetchone() == ("bet",)
+    assert bspbot.message(p).startswith("🏇 FLAT PAPER BET")
