@@ -48,13 +48,15 @@ def _st(db):
 class P:
     """One player's running numbers (all from earlier days)."""
     __slots__ = ("n", "al", "alw", "as_", "asw", "co", "cow", "s", "sl", "st", "stw", "fl", "flw", "dn", "dw",
-                 "last", "recent", "fin", "finw")
+                 "last", "recent", "fin", "finw", "wed", "oth", "othw")
 
     def __init__(self):
         self.n = 0
         self.al = self.alw = self.as_ = self.asw = self.co = self.cow = self.s = self.sl = 0.0
         self.st = self.stw = self.fl = self.flw = self.dn = self.dw = 0.0
         self.fin = self.finw = 0.0
+        self.wed = {}            # Worlds edition -> [average sum, matches]
+        self.oth = self.othw = 0.0
         self.last = None
         self.recent = deque()
 
@@ -68,7 +70,21 @@ def _feat(p: P, day: str):
             "co": p.co / p.cow if p.cow >= 5 else None, "s180": p.s / p.sl if p.sl >= 30 else None,
             "stage": (p.st / p.stw - p.fl / p.flw) if p.stw >= 5 and p.flw >= 5 else None,
             "clutch": (p.dw + 4) / (p.dn + 8), "rest": min(60, (d0 - p.last).days) if p.last else None,
-            "busy": len(p.recent), "n": p.n, "fin": (p.fin / (p.finw + 5)) if p.finw else 0.0}
+            "busy": len(p.recent), "n": p.n, "fin": (p.fin / (p.finw + 5)) if p.finw else 0.0,
+            "worlds": _worlds_gap(p, day)}
+
+
+def _worlds_gap(p: P, day: str):
+    """His average at EARLIER Worlds (finished editions) minus his recent average elsewhere; None under 4 matches."""
+    from .dartsworlds import edition
+    ed = edition(day)
+    s_, n_ = 0.0, 0
+    for e, (a, k) in p.wed.items():
+        if e < ed:
+            s_, n_ = s_ + a, n_ + k
+    if n_ < 4 or not p.othw:
+        return None
+    return s_ / n_ - p.oth / p.othw
 
 
 def _upd(p: P, r, home: bool):
@@ -80,6 +96,13 @@ def _upd(p: P, r, home: bool):
     p.n += 1
     dl, ds, d20, d30 = 0.5 ** (1 / 40), 0.5 ** (1 / 3), 0.5 ** (1 / 20), 0.5 ** (1 / 30)
     if avg:
+        if is_worlds(league):
+            from .dartsworlds import edition
+            w = p.wed.setdefault(edition(day), [0.0, 0])
+            w[0] += avg
+            w[1] += 1
+        else:
+            p.oth, p.othw = p.oth * dl + avg, p.othw * dl + 1
         p.al, p.alw = p.al * dl + avg, p.alw * dl + 1
         p.as_, p.asw = p.as_ * ds + avg, p.asw * ds + 1
         if is_floor(league):
@@ -106,7 +129,7 @@ def _upd(p: P, r, home: bool):
 
 
 FEATURES = ["avg_gap", "form_gap", "my_form", "co_gap", "s180_gap", "stage_gap", "clutch_gap", "rest_gap", "my_rest",
-            "busy_gap", "h2h", "exp_gap", "fin_gap", "model_edge", "steam"]
+            "busy_gap", "h2h", "exp_gap", "fin_gap", "model_edge", "steam", "my_worlds", "worlds_gap"]
 
 
 def _bf_open(db, st_names):
@@ -193,7 +216,8 @@ def collect(db):
                     g("co"), g("s180"), g("stage") if tier != "floor" else math.nan, g("clutch"), g("rest"),
                     fm["rest"] if fm["rest"] is not None else math.nan, fm["busy"] - fo["busy"],
                     (mine_w / hh[0] - 0.5) if hh[0] >= 3 else math.nan, math.log(fm["n"] / fo["n"]),
-                    fm["fin"] - fo["fin"], edge, steam]))
+                    fm["fin"] - fo["fin"], edge, steam,
+                    fm["worlds"] if fm["worlds"] is not None else math.nan, g("worlds")]))
         for r in st[i:j]:
             day, league, h, a, sh, sa = r[:6]
             H, A = norm(h), norm(a)
@@ -210,7 +234,7 @@ def collect(db):
 
 # ---------------------------------------------------------------- mining
 
-def _arrays(rows):
+def _arrays(rows, worlds: bool = False):
     day = np.array([r[0] for r in rows])
     price = np.array([r[3] for r in rows], dtype=float)
     won = np.array([r[4] for r in rows], dtype=float)
@@ -225,18 +249,26 @@ def _arrays(rows):
     seg["1.5-2.5"] = (price >= 1.5) & (price < 2.5)
     seg["2.5-5"] = (price >= 2.5) & (price < 5)
     seg["5+"] = price >= 5
-    period = np.where(day < LEARN_END, 0, np.where(day < CHECK_END, 1, 2))
-    years = np.array([int(d[:4]) for d in day])
+    if worlds:  # periods by edition (a Worlds runs Dec-Jan): learn <= 2023, check 2024-25, locked 2026 on
+        from .dartsworlds import edition
+        eds = np.array([edition(d) for d in day])
+        period = np.where(eds <= 2023, 0, np.where(eds <= 2025, 1, 2))
+        years = eds
+        seg["early (to 26 Dec)"] = np.array([d[5:7] == "12" and int(d[8:10]) <= 26 for d in day])
+        seg["late (27 Dec on)"] = ~seg["early (to 26 Dec)"]
+    else:
+        period = np.where(day < LEARN_END, 0, np.where(day < CHECK_END, 1, 2))
+        years = np.array([int(d[:4]) for d in day])
     return day, price, won, X, seg, period, years
 
 
-def conditions(X, period):
+def conditions(X, period, min_rows: int = 300):
     out = []
     learn = period == 0
     for k, name in enumerate(FEATURES):
         col = X[:, k]
         ok = ~np.isnan(col) & learn
-        if ok.sum() < 300:
+        if ok.sum() < min_rows:
             continue
         for q in QS:
             hi, lo = np.quantile(col[ok], 1 - q), np.quantile(col[ok], q)
@@ -247,9 +279,9 @@ def conditions(X, period):
     return out
 
 
-def rules(conds, seg):
+def rules(conds, seg, pair_segs=("all", "fav", "dog", "floor", "euro", "tv")):
     single_segs = list(seg)
-    pair_segs = ["all", "fav", "dog", "floor", "euro", "tv"]
+    pair_segs = [x for x in pair_segs if x in seg]
     out = []
     for name, _, m in conds:
         for s in single_segs:
@@ -272,8 +304,9 @@ def _stats(m, won, inv, var, pnl):
     return n, w / e if e else 0.0, (w - e) / math.sqrt(v) if v else 0.0, float(pnl[m].sum()) / n
 
 
-def search(R, won, price, period, keep_top: int = 0):
+def search(R, won, price, period, keep_top: int = 0, learn=None, check=None, max_n=None):
     """-> (rules passing LEARN, rules passing LEARN + CHECK, best z over 2019-2025 [, top rules by that z])."""
+    learn, check, max_n = learn or LEARN, check or CHECK, max_n or MAX_N
     inv = 1 / price
     var = inv * (1 - inv)
     pnl = np.where(won > 0, (price - 1) * (1 - COMM), -1.0)
@@ -282,13 +315,13 @@ def search(R, won, price, period, keep_top: int = 0):
     best = -9.0
     for name, m in R:
         n, ae, z, _ = _stats(m & p0, won, inv, var, pnl)
-        if n >= LEARN["n"] and ae >= LEARN["ae"] and z >= LEARN["z"]:
+        if n >= learn["n"] and ae >= learn["ae"] and z >= learn["z"]:
             learn_pass.append(name)
             n1, ae1, z1, _ = _stats(m & p1, won, inv, var, pnl)
-            if n1 >= CHECK["n"] and ae1 >= CHECK["ae"] and z1 >= CHECK["z"]:
+            if n1 >= check["n"] and ae1 >= check["ae"] and z1 >= check["z"]:
                 both.append(name)
         nn, _, zz, _ = _stats(m & p01, won, inv, var, pnl)
-        if nn >= MAX_N:
+        if nn >= max_n:
             best = max(best, zz)
             if keep_top:
                 top.append((zz, name))
@@ -310,18 +343,30 @@ def shuffled(won, price, years, rng):
     return out
 
 
-def run(db, shuffles: int = 20, out_path: Path | None = None) -> str:
+WORLDS_LEARN = {"n": 40, "ae": 1.10, "z": 2.5}
+WORLDS_CHECK = {"n": 15, "ae": 1.05, "z": 1.0}
+WORLDS_MAX_N = 60
+
+
+def run(db, shuffles: int = 20, out_path: Path | None = None, worlds: bool = False) -> str:
     t0 = time.time()
     rows = collect(db)
-    if len(rows) < 2000:
+    if worlds:
+        rows = [r for r in rows if r[1] == "worlds"]
+    if len(rows) < (400 if worlds else 2000):
         return f"DARTS MINER: only {len(rows)} priced player-matches - not enough"
-    day, price, won, X, seg, period, years = _arrays(rows)
-    conds = conditions(X, period)
-    R = rules(conds, seg)
+    day, price, won, X, seg, period, years = _arrays(rows, worlds)
+    if worlds:
+        for k in ("floor", "euro", "tv", "worlds", "short", "long", "sets"):
+            seg.pop(k, None)
+    lim = dict(learn=WORLDS_LEARN, check=WORLDS_CHECK, max_n=WORLDS_MAX_N) if worlds else {}
+    conds = conditions(X, period, min_rows=80 if worlds else 300)
+    R = rules(conds, seg, ("all", "fav", "dog", "early (to 26 Dec)", "late (27 Dec on)") if worlds else
+              ("all", "fav", "dog", "floor", "euro", "tv"))
     t1 = time.time()
-    learn_pass, both, best, top = search(R, won, price, period, keep_top=15)
+    learn_pass, both, best, top = search(R, won, price, period, keep_top=15, **lim)
     rng = np.random.default_rng(7)
-    luck = [search(R, shuffled(won, price, years, rng), price, period) for _ in range(shuffles)]
+    luck = [search(R, shuffled(won, price, years, rng), price, period, **lim) for _ in range(shuffles)]
     lp_avg = sum(len(a) for a, _, _ in luck) / max(1, shuffles)
     b_avg = sum(len(b) for _, b, _ in luck) / max(1, shuffles)
     b_max = max((len(b) for _, b, _ in luck), default=0)
@@ -331,10 +376,13 @@ def run(db, shuffles: int = 20, out_path: Path | None = None) -> str:
     inv = 1 / price
     var = inv * (1 - inv)
     pnl = np.where(won > 0, (price - 1) * (1 - COMM), -1.0)
-    out = ["⛏ DARTS ANGLE MINER (match odds, last pre-play prices)",
+    lp = lim.get("learn", LEARN)
+    out = ["⛏ DARTS ANGLE MINER (match odds, last pre-play prices)" + (
+               " - WORLD CHAMPIONSHIP ONLY (learn = Worlds up to 2023, check = 2024-25, locked = 2026 on)"
+               if worlds else ""),
            f"player-matches: {len(rows)} (learn {int((period == 0).sum())} · check {int((period == 1).sum())} · "
            f"locked 2026 {int((period == 2).sum())}) · {len(conds)} conditions · {len(R)} rules tested",
-           f"LEARN pass (n>={LEARN['n']}, A/E>={LEARN['ae']}, z>={LEARN['z']:g}): {len(learn_pass)} rules · "
+           f"LEARN pass (n>={lp['n']}, A/E>={lp['ae']}, z>={lp['z']:g}): {len(learn_pass)} rules · "
            f"by luck on shuffled results: {lp_avg:.1f} on average",
            f"pass LEARN + CHECK: {len(both)} rules · by luck: {b_avg:.1f} on average (worst shuffle {b_max})",
            ("  -> survivors are mostly LUCK (no more than shuffled results give)" if len(both) <= max(b_avg * 2, b_max)
@@ -350,7 +398,7 @@ def run(db, shuffles: int = 20, out_path: Path | None = None) -> str:
         s1 = _stats(m & (period == 1), won, inv, var, pnl)
         s2 = _stats(m & (period == 2), won, inv, var, pnl)
         s0 = _stats(m & (period == 0), won, inv, var, pnl)
-        yrs = " ".join(f"{y % 100}:{_stats(m & (years == y), won, inv, var, pnl)[1]:.2f}" for y in range(2019, 2027)
+        yrs = " ".join(f"{y % 100}:{_stats(m & (years == y), won, inv, var, pnl)[1]:.2f}" for y in range(2019, 2028)
                        if (m & (years == y)).sum() >= 10)
         ranked.append((s1[2], nm, s0, s1, s2, yrs))
     ranked.sort(reverse=True)

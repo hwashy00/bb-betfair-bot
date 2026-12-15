@@ -2242,8 +2242,10 @@ def cmd_dartsmine(cfg: Config) -> None:
     path = darts.db_file(cfg)
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
-        text = dartsmine.run(darts.connect(path), shuffles=shuffles,
-                             out_path=Path(path).parent / "darts_mine_report.txt")
+        worlds = "--worlds" in sys.argv
+        text = dartsmine.run(darts.connect(path), shuffles=shuffles, worlds=worlds,
+                             out_path=Path(path).parent / ("darts_mine_worlds.txt" if worlds else
+                                                           "darts_mine_report.txt"))
         print(text)
         note.send(text[:3900] + ("\n… (full list in darts_mine_report.txt)" if len(text) > 3900 else ""))
     except Exception as e:  # noqa: BLE001
@@ -2300,6 +2302,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--report", action="store_true", help="dartslive: paper test summary")
     ap.add_argument("--alltypes", action="store_true", help="dartsbfdl --extra: every market type of known darts events")
     ap.add_argument("--sheet", action="store_true", help="dartslive: Worlds cheat sheet to Telegram")
+    ap.add_argument("--worlds", action="store_true", help="dartsmine: World Championship matches only")
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
     ap.add_argument("--lag", default=None, help="dartsavg --combo / dartsover: leak check, days")

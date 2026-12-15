@@ -67,3 +67,25 @@ def test_cli_writes_report(tmp_path):
             mock.patch("bbbot.notify.Notifier.send", lambda self, t: sent.append(t)):
         m.main(["dartsmine", "--shuffles=2"])
     assert run.call_args.kwargs["shuffles"] == 2 and sent == ["⛏ report"]
+
+
+def test_worlds_mode():
+    import sys as _s
+    _s.path.insert(0, "tests")
+    from test_dartsworlds import _db as wdb
+    out = M.run(wdb(), shuffles=2, worlds=True)
+    assert "WORLD CHAMPIONSHIP ONLY" in out and "rules tested" in out
+    assert "my_worlds" in out or "worlds_gap" in out or "No rule passed" in out
+
+
+def test_cli_worlds_flag():
+    import sys
+    import bbbot.__main__ as m
+    cfg = mock.Mock(telegram_token="", telegram_chat_id="")
+    with mock.patch.object(m, "Config", return_value=cfg), mock.patch.object(sys, "argv", ["x", "dartsmine",
+                                                                                          "--worlds"]), \
+            mock.patch("bbbot.darts.db_file", return_value="/tmp/x/darts.sqlite"), mock.patch("bbbot.darts.connect"), \
+            mock.patch("bbbot.dartsmine.run", return_value="⛏") as run, mock.patch("bbbot.notify.Notifier.send"):
+        m.main(["dartsmine", "--worlds"])
+    assert run.call_args.kwargs["worlds"] is True
+    assert str(run.call_args.kwargs["out_path"]).endswith("darts_mine_worlds.txt")
