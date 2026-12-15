@@ -1315,6 +1315,32 @@ def cmd_bspbot(cfg: Config) -> None:
     Bot(_bf(cfg), hist.db, Notifier(cfg.telegram_token, cfg.telegram_chat_id), _d.today().isoformat()).run()
 
 
+def cmd_bfsp(cfg: Config) -> None:
+    """Betfair's free daily price files (BSP, morning price, in-play min/max) + the front-runner trade test.
+    --probe = fetch one day and show the columns · --download [--from=YYYY-MM-DD] (resumable) · default: the report."""
+    from datetime import date as _d, timedelta as _td
+
+    from . import bfsp
+    from .history import History
+    base = Path(cfg.db_path).resolve().parent
+    h = History(str(base / "history.sqlite"))
+    if "--probe" in sys.argv:
+        import requests
+        d = _d.today() - _td(days=2)
+        r = requests.get(bfsp.URL.format(region="uk", d=d.strftime("%d%m%Y")), timeout=30)
+        print(r.status_code, r.headers.get("content-type"), len(r.text), "bytes")
+        print("\n".join(r.text.splitlines()[:4]))
+        rows = bfsp.parse(r.text, "uk", d.isoformat())
+        print(f"parsed {len(rows)} runners · with IPMIN: {sum(1 for x in rows if x[15])}")
+        return
+    if "--download" in sys.argv:
+        start = _d.fromisoformat(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), "2023-01-01"))
+        n = bfsp.download(h.db, start, _d.today() - _td(days=1))
+        print(f"done: {n} runners")
+        return
+    print(bfsp.report(h.db))
+
+
 def cmd_weatherdl(cfg: Config) -> None:
     """Rain at every GB/IRE course from Open-Meteo (free): actual 2016 -> and the day-before forecast 2024 ->."""
     from datetime import date as _d, timedelta as _td
@@ -2370,7 +2396,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--preview", action="store_true", help="picks: price the day with the current model, log nothing")
     ap.add_argument("--plan", action="store_true", help="bspbot: print + send today's plan only (no Betfair, no bets)")
     ap.add_argument("--day", default=None, help="results/picks: YYYY-MM-DD (picks: a past day, or several comma-separated)")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco", "darts180", "dartshco", "dartshcap", "dartspress", "dartsmom", "dartsodd", "dartsleg", "dartsop", "dartsworlds", "dartsmine"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco", "darts180", "dartshco", "dartshcap", "dartspress", "dartsmom", "dartsodd", "dartsleg", "dartsop", "dartsworlds", "dartsmine", "bfsp"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -2379,7 +2405,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "replay": cmd_replay, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "cricket": cmd_cricket, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself, "dartsluck": cmd_dartsluck, "dartsmcdl": cmd_dartsmcdl, "dartsavg": cmd_dartsavg, "dartsform": cmd_dartsform, "dartslive": cmd_dartslive, "dartsover": cmd_dartsover, "dartsstat": cmd_dartsstat, "dartsco": cmd_dartsco, "darts180": cmd_darts180, "dartshco": cmd_dartshco, "dartshcap": cmd_dartshcap, "dartspress": cmd_dartspress, "dartsmom": cmd_dartsmom, "dartsodd": cmd_dartsodd, "dartsleg": cmd_dartsleg, "dartsop": cmd_dartsop, "dartsworlds": cmd_dartsworlds, "dartsmine": cmd_dartsmine}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "replay": cmd_replay, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "cricket": cmd_cricket, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself, "dartsluck": cmd_dartsluck, "dartsmcdl": cmd_dartsmcdl, "dartsavg": cmd_dartsavg, "dartsform": cmd_dartsform, "dartslive": cmd_dartslive, "dartsover": cmd_dartsover, "dartsstat": cmd_dartsstat, "dartsco": cmd_dartsco, "darts180": cmd_darts180, "dartshco": cmd_dartshco, "dartshcap": cmd_dartshcap, "dartspress": cmd_dartspress, "dartsmom": cmd_dartsmom, "dartsodd": cmd_dartsodd, "dartsleg": cmd_dartsleg, "dartsop": cmd_dartsop, "dartsworlds": cmd_dartsworlds, "dartsmine": cmd_dartsmine, "bfsp": cmd_bfsp}[
         args.command
     ](cfg)
 
