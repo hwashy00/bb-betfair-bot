@@ -865,6 +865,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             "pace duel/collapse (3+ F)" if fronts >= 3 else "normal")
         f["pace setup × my style"] = f"{setup}, me {mine}"
 
+    # Harry (15 Dec): TRACK BIAS - does this track (on this going) favour front-runners or hold-up horses?
+    # The model learns a weight per combination from the training years; sparse ones shrink to nothing.
+    if mine:
+        f["TRACK BIAS course × my style"] = f"{t.get('course')} {code(t.get('type') or '')}, me {mine}"
+        f["TRACK BIAS course × going × my style"] = f"{t.get('course')} {code(t.get('type') or '')} {g_now}, me {mine}"
+        f["TRACK BIAS shape × going × my style"] = f"{grp} {g_now}, me {mine}"
+
     # Flat: the draw (third of the field), by course, and with the horse's usual running style
     dr, fld = t.get("draw"), t.get("field") or 0
     if code(t.get("type") or "") == "F" and dr and fld >= 6:

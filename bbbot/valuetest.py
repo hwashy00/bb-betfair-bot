@@ -400,6 +400,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
         pick = exam & m & (pb * fs >= 1.10) & (fs <= 50)
         if pick.sum() >= 10:
             out.append(f"    {lab:20} " + ew_line(pick))
+    out += _track_bias_section(d, flat, offs, ii, keep, w, y, fs, pb, price[ii], exam, samp)
     out.append("")
     out.append("Biggest factor weights in the form odds (×odds of winning):")
     top = np.argsort(-np.abs(w))[:12]
@@ -888,6 +889,36 @@ def _per_race_section(d, ii, y, bs, gap, days, bot, samp) -> list[str]:
     out.append(stat(bot & (count == 1), "race with 1 pick"))
     out.append(stat(bot & (count == 2), "race with 2 picks"))
     out.append(stat(bot & (count >= 3), "race with 3+ picks"))
+    return out
+
+
+def _track_bias_section(d, flat, offs, ii, keep, w, y, fs, pb, bsp, exam, samp) -> list[str]:
+    """Harry 15 Dec: TRACK BIAS (course x going x running style). Strongest learned biases, and our value picks on
+    the exam split by whether the track bias was FOR or AGAINST them (sum of their TRACK BIAS weights)."""
+    pos = {int(t): j for j, t in enumerate(keep)}
+    tb = [j for j, t in enumerate(keep) if d.names[int(t)].startswith("TRACK BIAS")]
+    if not tb:
+        return ["", "TRACK BIAS: no tokens (needs running styles in the index)"]
+    out = ["", f"TRACK BIAS (Harry) - {len(tb)} track/going/style combinations learned. Strongest:"]
+    for j in sorted(tb, key=lambda j: -abs(w[j]))[:12]:
+        out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[int(keep[j])]}")
+    score = np.zeros(len(ii))
+    for k, i in enumerate(ii):
+        for t in flat[offs[i]:offs[i + 1]]:
+            j = pos.get(int(t))
+            if j is not None and d.names[int(t)].startswith("TRACK BIAS"):
+                score[k] += w[j]
+    pick = exam & (pb * fs >= 1.10) & (fs >= 5) & (fs <= 20)
+    out.append("  our value picks on the exam (gap 10%+, 4/1-19/1) by the track bias on them (night-before / BSP):")
+    for lab, m in (("bias FOR us (×1.10+)", score >= math.log(1.10)), ("neutral", np.abs(score) < math.log(1.10)),
+                   ("bias AGAINST us (×0.91-)", score <= -math.log(1.10))):
+        for slab, mm in (("all", pick & m), ("random", pick & m & samp)):
+            k = int(mm.sum())
+            if k < 15:
+                continue
+            rn = np.where(y[mm] > 0, fs[mm] - 1, -1.0).mean()
+            rb = np.where(y[mm] > 0, (bsp[mm] - 1) * 0.98, -1.0).mean()
+            out.append(f"    {lab:26} {slab:6} n{k:<4} won {int(y[mm].sum()):<3} night-before {rn:+.0%} · BSP {rb:+.0%}")
     return out
 
 
