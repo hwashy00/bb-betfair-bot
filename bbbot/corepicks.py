@@ -129,14 +129,23 @@ def text(picks, when: str = "today") -> str:
 
 def report(hist) -> str:
     _ensure(hist.db)
-    res = {}
+    import re as _re
+
+    def nm(x):
+        return _re.sub(r"[^a-z0-9]", "", _re.sub(r"\(.*?\)", "", str(x or "").lower()))
+    # the feed's BSP is often blank: settle on the result, at BSP if there is one, else at SP
+    res, by_name = {}, {}
     for day, rc in hist.races():
         for rn in rc.get("runners") or []:
-            res[(rc.get("race_id"), rn.get("horse_id"))] = (_f(rn.get("bsp")),
-                                                           str(rn.get("position") or "").strip() == "1")
+            pos = str(rn.get("position") or "").strip()
+            if not pos or pos.upper() in ("NR", "RR"):
+                continue
+            v = (_f(rn.get("bsp")) or _f(rn.get("sp_dec")), pos == "1")
+            res[(rc.get("race_id"), rn.get("horse_id"))] = v
+            by_name[(day, nm(rn.get("horse")))] = v
     rows = []
-    for day, rid, hid, band in hist.db.execute("SELECT day, race_id, horse_id, band FROM corepicks"):
-        bsp, won = res.get((rid, hid), (None, False))
+    for day, rid, hid, horse, band in hist.db.execute("SELECT day, race_id, horse_id, horse, band FROM corepicks"):
+        bsp, won = res.get((rid, hid)) or by_name.get((day, nm(horse))) or (None, False)
         if bsp:
             rows.append({"bsp": bsp, "won": won, "band": band, "day": day, "hid": hid})
     if not rows:
@@ -145,7 +154,8 @@ def report(hist) -> str:
     for d, h, at, bk, bfp in hist.db.execute("SELECT day, horse_id, at, bookie, betfair FROM corepx"):
         px_all.setdefault(at, {})[(d, h)] = (bk, bfp)
     s = stats(rows)
-    out = [f"🎯 Core forward test: {s['n']} settled · {s['w']} won · A/E {s['ae']:.2f} · BSP ROI {s['roi']:+.1%}"]
+    out = [f"🎯 Core forward test: {s['n']} settled · {s['w']} won · A/E {s['ae']:.2f} · ROI {s['roi']:+.1%}"
+           " at BSP (SP where the feed has no BSP)"]
     for at, label in (("first show", "first-show"), ("morning", "10am")):
         px = px_all.get(at, {})
         mrows = []
