@@ -110,7 +110,7 @@ def block(m, b, model, stats, ws, nm, m180, side, hc_line) -> str | None:
             bits.append(f"avg {st['avg']:.1f}" if st.get("avg") else "avg -")
             if st.get("s180_leg") is not None:
                 bits.append(f"180s/leg {st['s180_leg']:.2f}")
-            if st.get("co") is not None:
+            if st.get("co") is not None and st["co"] >= 15:  # under 15% is bad Statorium data
                 bits.append(f"checkout {st['co']:.0f}%")
         lines.append(f"  {bn}: " + " · ".join(bits))
         if shrink is not None and shrink <= -SHRINK:
@@ -121,15 +121,44 @@ def block(m, b, model, stats, ws, nm, m180, side, hc_line) -> str | None:
     if None not in sg and abs(sg[0] - sg[1]) >= STAGE_GAP:
         better = n0 if sg[0] > sg[1] else n1
         notes.append(f"🎭 {better} better on stage by {abs(sg[0] - sg[1]):.1f} [lean since 2024]")
-    # 180s
+    # 180s - combos left out (punters overpay, A/E 0.88), empty prices left out, Total 180s: main line only
     for mname, rs in m180.get(m.get("event_id", ""), []):
+        ml = mname.lower()
+        if "checkout" in ml or "win" in ml:
+            continue
+        rs = [x for x in rs if x[1] and x[1] > 1.01]
+        if not rs:
+            continue
+        if ml.startswith("total 180"):
+            main = main_line(rs)
+            if main:
+                line, over, under = main
+                lines.append(f"  Total 180s main line {line:g}: Under {under:.2f} · Over {over:.2f}")
+                notes.append(f"🎯 Total 180s: lean UNDER {line:g} @ {under:.2f} (exchange), never Overs [TESTED lean]")
+            continue
         lines.append(f"  {mname}: " + " · ".join(f"{r} {bk:.2f}" for r, bk, _ in rs[:6]))
-        if mname.lower().startswith("total 180"):
-            notes.append("🎯 Total 180s: lean UNDER on the main line, never Overs [TESTED lean]")
     if hc_line:
         lines.append(hc_line.replace("  highest checkout fair", "  Hi-checkout fair"))
     lines += ["  " + n for n in notes] if notes else ["  (no flags)"]
     return "\n".join(lines)
+
+
+def main_line(rs):
+    """(line, over price, under price) for the Total 180s line priced nearest evens on both sides, or None.
+    rs = [(label like 'Over 8.5', best back, size)]."""
+    import re
+    lines = defaultdict(dict)
+    for label, bk, _ in rs:
+        mt = re.search(r"(over|under)\D*(\d+(?:\.\d+)?)", (label or "").lower())
+        if mt:
+            lines[float(mt.group(2))][mt.group(1)] = bk
+    best = None
+    for line, d in lines.items():
+        if "over" in d and "under" in d and 1.4 <= d["over"] <= 3.2 and 1.4 <= d["under"] <= 3.2:
+            gap = abs(math.log(d["over"]) - math.log(d["under"]))
+            if best is None or gap < best[0]:
+                best = (gap, line, d["over"], d["under"])
+    return best[1:] if best else None
 
 
 def sheet(markets, books, model, stats, ws, m180, sides, hc=None, now=None) -> list[str]:

@@ -49,13 +49,17 @@ def test_state_and_sheet():
     books = {"1.1": {"status": "OPEN", "inplay": False, "runners": {
                  1: {"back": 2.5, "size": 40.0, "ltp": 2.5}, 2: {"back": 1.66, "size": 90.0, "ltp": 1.66}}},
              "1.2": {"status": "OPEN", "inplay": True, "runners": {}}}
-    m180 = {"E1": [("Total 180s", [("Over 6.5", 1.9, 10), ("Under 6.5", 1.95, 12)])]}
+    m180 = {"E1": [("Total 180s", [("Under 5.5", 3.5, 5), ("Over 5.5", 1.02, 9), ("Over 6.5", 1.9, 10),
+                                   ("Under 6.5", 1.95, 12), ("Under 8.5", 2.6, 4), ("Over 8.5", 1.5, 4)]),
+                    ("Most 180s, Highest Checkout and Win Match", [("Sam Shrinker", 1.01, 2)])]}
     parts = S.sheet(mk, books, Model(), {}, ws, m180, {"E1": {"n": 3, "sets": True}},
                     now=datetime(2026, 12, 14, 21, tzinfo=timezone.utc))
     txt = "\n".join(parts)
     assert "1 matches not yet started" in txt and "In Play v Already" not in txt
     assert "first to 3 sets" in txt and "Sam Shrinker shrinks at the Worlds" in txt
-    assert "model value: Sam Shrinker @ 2.50" in txt and "lean UNDER" in txt and "Total 180s: Over 6.5 1.90" in txt
+    assert "model value: Sam Shrinker @ 2.50" in txt
+    assert "Total 180s main line 6.5: Under 1.95 · Over 1.90" in txt and "lean UNDER 6.5 @ 1.95" in txt
+    assert "Under 5.5" not in txt and "Highest Checkout and Win Match" not in txt
 
 
 def test_cli_sheet():
@@ -66,3 +70,8 @@ def test_cli_sheet():
             mock.patch.object(sys, "argv", ["x", "dartslive", "--sheet"]):
         m.main(["dartslive", "--sheet"])
     assert ss.called
+
+
+def test_norm_drops_country_tag():
+    from bbbot.dartself import norm
+    assert norm("Michael Smith-ENG") == "michael smith" and norm("Adam Smith-Neale") == "adam smith neale"

@@ -36,7 +36,9 @@ def norm(name: str) -> str:
     """'Sebastian Białecki' -> 'sebastian bialecki', 'Kai-Fan Leung' -> 'kai fan leung', 'Trina Gulliver MBE' ->
     'trina gulliver', "O'Connor" -> 'oconnor'. Accents folded, not dropped."""
     import unicodedata
-    s = unicodedata.normalize("NFKD", (name or "").translate(_FOLD))
+    # Statorium tags same-name players with a country: 'Michael Smith-ENG', 'Jeff Smith-HAM' -> drop the tag
+    name = re.sub(r"\s*-\s*[A-Z]{3}\s*$", "", (name or "").strip())
+    s = unicodedata.normalize("NFKD", name.translate(_FOLD))
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     s = re.sub(r"[-_./]", " ", s).replace("'", "").replace("’", "")
     s = _SUFFIX.sub(" ", re.sub(r"[^a-z ]", "", s))
