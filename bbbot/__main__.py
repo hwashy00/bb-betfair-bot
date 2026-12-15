@@ -2089,6 +2089,13 @@ def cmd_dartslive(cfg: Config) -> None:
     if "--stats" in sys.argv:  # stats card: avg, 180s per leg, checkout % + Betfair 180s markets
         print(dartslive.send_stats_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
         return
+    if "--sides" in sys.argv:  # side markets of every upcoming match: our fair price v best back, now
+        from . import dartsside
+        txt = dartsside.snapshot(_bf(cfg), db, dartslive.Model.build(db, refit=False))
+        print(txt)
+        for i in range(0, len(txt), 3800):
+            note.send(txt[i:i + 3800])
+        return
     if "--sheet" in sys.argv:  # Worlds cheat sheet: every upcoming Worlds match, all our numbers, tested v info
         from . import dartssheet
         print(dartssheet.send_sheet(_bf(cfg), db, note))

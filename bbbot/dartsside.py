@@ -170,10 +170,44 @@ class SideWatch:
         return {"p": p, "src": src, "dist": dist, "legs": legs, "rates": rates, "names": (norm(n0), norm(n1)),
                 "sets": sets, "n": n, "p_check": p_win(dist)}
 
+    @staticmethod
+    def our_p(kind, name, hc, ctx):
+        """-> (our chance or None, kind label for alerts, runner label)."""
+        ra, rb = ctx["rates"]
+        ours, akind, label = None, kind, name
+        if kind == "cs":
+            mt = _CS.match(name or "")
+            if mt:
+                who, a, bb = norm(mt.group(1)), int(mt.group(2)), int(mt.group(3))
+                if who == ctx["names"][0]:
+                    ours = ctx["dist"].get((a, bb), 0.0)
+                elif who == ctx["names"][1]:
+                    ours = ctx["dist"].get((bb, a), 0.0)
+        elif kind == "tsets":
+            side, line = _side_line(name, hc)
+            if side and line is not None and line % 1:
+                po = p_over(ctx["dist"], line)
+                ours = po if side == "over" else 1 - po
+                label = f"{side.title()} {line:g} sets"
+        elif kind in ("m180", "t180") and ra and rb:
+            la, lb = ra * ctx["legs"], rb * ctx["legs"]
+            if kind == "m180":
+                pa, pt, pb = most_d(la, lb, None)
+                nn = norm(name)
+                ours = (pt if nn in ("tie", "draw", "the draw") else pa if nn == ctx["names"][0] else
+                        pb if nn == ctx["names"][1] else None)
+            else:
+                side, line = _side_line(name, hc)
+                if side and line is not None and line % 1:
+                    po = p_over_d(K180 * (la + lb), line, R180)
+                    ours = po if side == "over" else 1 - po
+                    akind = f"t180_{side}"
+                    label = f"{side.title()} {line:g} 180s"
+        return ours, akind, label
+
     def _price(self, now, m, mid, kind, runners, b, ctx) -> list[str]:
         names = dict(runners)
         out = []
-        ra, rb = ctx["rates"]
         for key, r in b["runners"].items():
             sel, hc = key if isinstance(key, tuple) else (key, 0.0)
             if not isinstance(key, tuple) and any(isinstance(k, tuple) and k[0] == key for k in b["runners"]):
@@ -184,35 +218,7 @@ class SideWatch:
             back = r.get("back")
             self.db.execute("UPDATE ds_pick SET pre_back = ?, pre_at = ? WHERE market_id = ? AND sel = ? AND hc = ?",
                             (back, now.isoformat(timespec="seconds"), mid, sel, hc))
-            ours, akind, label = None, kind, name
-            if kind == "cs":
-                mt = _CS.match(name or "")
-                if mt:
-                    who, a, bb = norm(mt.group(1)), int(mt.group(2)), int(mt.group(3))
-                    if who == ctx["names"][0]:
-                        ours = ctx["dist"].get((a, bb), 0.0)
-                    elif who == ctx["names"][1]:
-                        ours = ctx["dist"].get((bb, a), 0.0)
-            elif kind == "tsets":
-                side, line = _side_line(name, hc)
-                if side and line is not None and line % 1:
-                    po = p_over(ctx["dist"], line)
-                    ours = po if side == "over" else 1 - po
-                    label = f"{side.title()} {line:g} sets"
-            elif kind in ("m180", "t180") and ra and rb:
-                la, lb = ra * ctx["legs"], rb * ctx["legs"]
-                if kind == "m180":
-                    pa, pt, pb = most_d(la, lb, None)
-                    nn = norm(name)
-                    ours = (pt if nn in ("tie", "draw", "the draw") else pa if nn == ctx["names"][0] else
-                            pb if nn == ctx["names"][1] else None)
-                else:
-                    side, line = _side_line(name, hc)
-                    if side and line is not None and line % 1:
-                        po = p_over_d(K180 * (la + lb), line, R180)
-                        ours = po if side == "over" else 1 - po
-                        akind = f"t180_{side}"
-                        label = f"{side.title()} {line:g} 180s"
+            ours, akind, label = self.our_p(kind, name, hc, ctx)
             hi = CS_HI if kind == "cs" else HI
             if not ours or not back or not (LO <= back <= hi):
                 continue
@@ -279,3 +285,61 @@ def report(db, since: str | None = None) -> str:
     if not rows:
         out.append("  nothing settled yet")
     return "\n".join(out)
+
+
+def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> str:
+    """On demand, any time before the start: every side market of every upcoming match, our fair price v the best
+    back price now. Shows runners with EV >= show_from - 1 (default -5%), value ones marked. Logs nothing."""
+    from datetime import timedelta, timezone
+    from .dartslive import _comp_match, fetch_books, fetch_markets
+    now = datetime.now(timezone.utc)
+    mk = [m for m in fetch_markets(bf, now, ahead=timedelta(hours=hours))
+          if len(m["runners"]) == 2 and "- test" not in m["event"].lower()]
+    if not mk:
+        return "No upcoming darts matches."
+    books = fetch_books(bf, [m["market_id"] for m in mk])
+    sw = SideWatch(bf, db, _Quiet())
+    side = fetch_side(bf, sorted({m["event_id"] for m in mk if m.get("event_id")}))
+    out = [f"🧮 SIDE MARKETS NOW · {now:%a %H:%M} UTC · our fair price v best back · ✅ = value by our numbers "
+           f"(tested: Most 180s at 20%+, Total 180s Unders) · ⚪ = other markets, lean only"]
+    for m in sorted(mk, key=lambda x: x["start"] or now):
+        b = books.get(m["market_id"])
+        s = side.get(m.get("event_id", ""))
+        if not b or b["inplay"] or not s or not s.get("markets"):
+            continue
+        ctx = sw._context(m, b, s, model)
+        if not ctx:
+            continue
+        sb = fetch_books(bf, list(s["markets"]))
+        lines = []
+        for mid, (kind, runners) in s["markets"].items():
+            bk = sb.get(mid)
+            if not bk or bk["status"] != "OPEN":
+                continue
+            names = dict(runners)
+            for key, r in bk["runners"].items():
+                if not isinstance(key, tuple):
+                    continue
+                sel, hc = key
+                back = r.get("back")
+                ours, akind, label = SideWatch.our_p(kind, names.get(sel, ""), hc, ctx)
+                if not ours or not back or not (1.01 < back <= 50):
+                    continue
+                e = back * ours
+                if e < show_from:
+                    continue
+                tested = akind in ("m180", "t180_under")
+                mark = ("✅" if e >= ALERT.get(akind, 1.10) and tested else "⚪" if e >= 1.05 else "  ")
+                lines.append((e, f"  {mark} {LABEL.get(kind, kind)}: {label} back {back:.2f} (£{r.get('size') or 0:.0f})"
+                                 f" · fair {1 / ours:.2f} · EV {(e - 1) * 100:+.0f}%"))
+        start = m["start"].strftime("%a %H:%M") if m["start"] else ""
+        src = "our model" if ctx["src"] == "model" else "market price"
+        out.append(f"\n{m['event']} · {start} · first to {ctx['n']} {'sets' if ctx['sets'] else 'legs'} · "
+                   f"match chance from {src}, ~{ctx['legs']:.0f} legs expected")
+        out += [ln for _, ln in sorted(lines, reverse=True)[:10]] or ["  nothing near fair or better"]
+    return "\n".join(out)
+
+
+class _Quiet:
+    def send(self, t):
+        pass

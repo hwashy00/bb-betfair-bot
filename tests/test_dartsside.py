@@ -85,3 +85,30 @@ def test_kind_of():
     assert D.kind_of("Most 180s") == "m180" and D.kind_of("Total 180s") == "t180"
     assert D.kind_of("Most 180s, Highest Checkout and Win Match") is None and D.kind_of("Correct Score") == "cs"
     assert D.kind_of("Total Sets") == "tsets" and D.kind_of("Match Odds") is None
+
+
+def test_snapshot():
+    from unittest import mock
+    db, note, w, watch, mo = _setup()
+    m = dict(watch["1.1"], start=datetime(2026, 12, 15, 12, 45, tzinfo=timezone.utc))
+    side = {"E1": {"n": 3, "sets": True, "markets": {"9.m": ("m180", [(11, "Al Ace"), (12, "Bo Bull"), (13, "Tie")])}}}
+
+    def books(bf, ids):
+        out = {}
+        for i in ids:
+            if i == "1.1":
+                out[i] = mo["1.1"] | {"status": "OPEN", "inplay": False}
+            else:
+                out[i] = {"status": "OPEN", "inplay": False, "runners": {
+                    (11, 0.0): {"status": "ACTIVE", "back": 2.5, "size": 20.0},
+                    (12, 0.0): {"status": "ACTIVE", "back": 1.6, "size": 20.0},
+                    (13, 0.0): {"status": "ACTIVE", "back": 9.0, "size": 5.0}}}
+        return out
+    with mock.patch("bbbot.dartslive.fetch_markets", return_value=[m]), \
+            mock.patch("bbbot.dartslive.fetch_books", side_effect=books), \
+            mock.patch("bbbot.dartsside.fetch_side", return_value=side), \
+            mock.patch("bbbot.dartslive.player_stats", return_value={"al ace": {"s180_leg": 0.4},
+                                                                     "bo bull": {"s180_leg": 0.15}}):
+        txt = D.snapshot(None, db)
+    assert "Al Ace v Bo Bull" in txt and "most 180s: Al Ace back 2.50" in txt and "✅" in txt
+    assert db.execute("SELECT COUNT(*) FROM ds_pick").fetchone()[0] == 0  # logs nothing
