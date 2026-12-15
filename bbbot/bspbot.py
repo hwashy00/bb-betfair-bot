@@ -289,6 +289,7 @@ class Bot:
 
     def load(self) -> list[dict]:
         markets = self.markets()
+        self._markets = markets
         picks = [{**p, "kind": "value"} for p in match(picks_for(self.db, self.day), markets)]
         try:
             from .values import _ensure
@@ -358,8 +359,28 @@ class Bot:
                 if sp:
                     p["bsp"] = sp
                     self.save(p)
-        return any(p["decision"] is None or p.get("_dirty") or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP)
-                   for p in picks)
+        more_bsp = self.capture_all_bsp(now)
+        return more_bsp or any(p["decision"] is None or p.get("_dirty")
+                               or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP) for p in picks)
+
+    def capture_all_bsp(self, now: datetime) -> bool:
+        """Every runner's BSP in every GB/IRE win market (pricelog.bspall). True while markets are still to come."""
+        from . import pricelog
+        ms = getattr(self, "_markets", None) or []
+        done = self.__dict__.setdefault("_bsp_done", set())
+        due = [m for m in ms if m["market_id"] not in done and now >= m["start"] + timedelta(minutes=2)
+               and now < m["start"] + GIVE_UP_BSP]
+        if due:
+            try:
+                sps = self.bsps([m["market_id"] for m in due])
+                pricelog.save_bsp(self.db, self.day, due, sps)
+                done.update({mid for mid, _ in sps})
+            except Exception:  # noqa: BLE001
+                log.exception("bspbot: every-runner BSP")
+        for m in ms:  # give up on a market after GIVE_UP_BSP
+            if now >= m["start"] + GIVE_UP_BSP:
+                done.add(m["market_id"])
+        return any(m["market_id"] not in done for m in ms)
 
     def run(self, poll: float = 20.0, stop_hour_utc: int = 22) -> None:
         try:  # the day's plan first, so the bets can be followed (and copied) before racing
@@ -367,7 +388,7 @@ class Bot:
         except Exception:  # noqa: BLE001
             log.exception("bspbot plan")
         picks = self.load()
-        if not picks:
+        if not picks and not getattr(self, "_markets", None):
             log.info("bspbot: nothing on the value list for %s", self.day)
             return
         nv = sum(p["kind"] == "value" for p in picks)

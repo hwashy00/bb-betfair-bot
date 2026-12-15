@@ -102,6 +102,8 @@ def todays(hist, api, model: dict | None, day: str) -> list[dict]:
     if not model:
         return []
     cards = api.racecards("tomorrow") if day > date.today().isoformat() else api.racecards()
+    from . import pricelog  # every runner's price, the night before (first write wins)
+    pricelog.snapshot(hist.db, cards, day, "night" if day > date.today().isoformat() else "morning")
     picks = []
     plan = day_plan(cards)
     for rc in cards:

@@ -1300,8 +1300,19 @@ def cmd_bspbot(cfg: Config) -> None:
         print(txt)
         Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(txt)
         return
-    Bot(_bf(cfg), History(str(base / "history.sqlite")).db, Notifier(cfg.telegram_token, cfg.telegram_chat_id),
-        _d.today().isoformat()).run()
+    if "--prices" in sys.argv:  # how much of the every-runner price log we have
+        from . import pricelog
+        print(pricelog.status(History(str(base / "history.sqlite")).db))
+        return
+    hist = History(str(base / "history.sqlite"))
+    try:  # every runner's bookie price on the morning of racing (the night one is taken by the 17:30 job)
+        from . import pricelog
+        from .pace import RacingApi
+        pricelog.snapshot(hist.db, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp").racecards(),
+                          _d.today().isoformat(), "morning")
+    except Exception:  # noqa: BLE001
+        log.exception("morning price snapshot")
+    Bot(_bf(cfg), hist.db, Notifier(cfg.telegram_token, cfg.telegram_chat_id), _d.today().isoformat()).run()
 
 
 def cmd_weatherdl(cfg: Config) -> None:
@@ -2353,6 +2364,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
+    ap.add_argument("--prices", action="store_true", help="bspbot: status of the every-runner price log")
     ap.add_argument("--rules", action="store_true", help="replay: live picks re-judged under today's rules")
     ap.add_argument("--core", action="store_true", help="replay: live results split by Harry's core angle")
     ap.add_argument("--preview", action="store_true", help="picks: price the day with the current model, log nothing")
