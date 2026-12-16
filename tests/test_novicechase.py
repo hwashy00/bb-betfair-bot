@@ -31,3 +31,12 @@ def test_flags():
     assert "unlucky last time (2nd/3rd chase)" in f2 and "stepping up / bred to stay" in f2
     assert "hot AND close last time (2nd/3rd chase)" in f2  # A and B ran well before 10 Feb; C ran after
     assert by["2021-02-10"]["won"] and by["2021-02-10"]["stage"] == 2
+
+
+def test_debut_runner_with_no_history():
+    db = _db()
+    db.execute("INSERT INTO races2 VALUES ('c3', '2021-03-01', '12:00', 'Ayr', 'Chase', 0, 'maiden', 24.0)")
+    db.execute("INSERT INTO runs VALUES ('c3', 'NEW', 1, 0, 0, 0, 7.0, 8.0, 'T')")
+    rows, _ = novicechase.collect(db)
+    new = [r for r in rows if r["date"] == "2021-03-01"]
+    assert len(new) == 1 and new[0]["stage"] == 1

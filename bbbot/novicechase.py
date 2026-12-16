@@ -72,7 +72,7 @@ def collect(db) -> tuple[list[dict], dict]:
                     fl.add(LIKES[3])
             good_h = [p for p in hrd if _good(p) and p[4]]
             long_form = any(p[4] >= 20 for p in good_h)
-            if t[4] and (long_form or kind == "chase sire") and t[4] >= max((p[4] or 0) for p in prev[-1:]) + 2:
+            if prev and t[4] and prev[-1][4] and (long_form or kind == "chase sire") and t[4] >= prev[-1][4] + 2:
                 fl.add(LIKES[4])
             if stage >= 2 and chs and has_hot:
                 # Harry: hot form - of the first four in its last chase, did half of those that have run since
