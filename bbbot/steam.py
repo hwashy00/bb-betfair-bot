@@ -1,0 +1,127 @@
+"""Follow the steam (16 Dec 2026): back horses whose Betfair price is ALREADY shortening, 30-60 min before the off.
+
+Found first on Class 4/5 handicap hurdles (flr section 5): shortened 20%+ from 60 to 30 min -> +11.8% at the 30-min
+price over 11 years. This checks it on EVERY GB/IRE win market in Betfair's 1-minute history (2016-26), by race
+type, by year, held-out 2025-26, and with a one-tick-worse price (what you'd more likely get on a steamer).
+Prices are the last trade at that time, no more than 15 min stale. Commission 2% on winnings.
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from .bftest import _norm
+from .factors import code
+
+COMM = 0.02
+LADDER = ((2, .01), (3, .02), (4, .05), (6, .1), (10, .2), (20, .5), (30, 1), (50, 2), (100, 5), (1001, 10))
+
+
+def tick_down(p: np.ndarray) -> np.ndarray:
+    """One Betfair tick shorter (worse for a backer)."""
+    out = p.copy()
+    for hi, step in reversed(LADDER):
+        out = np.where(p <= hi, p - step, out)
+    return np.maximum(out, 1.01)
+
+
+def load(db, horse_names: dict) -> dict:
+    kind = {}
+    try:
+        q = ("SELECT ra.date, ra.type, ra.hcap, ra.cls, ru.horse_id, ru.horse FROM runs ru JOIN races2 ra USING(race_id)"
+             " WHERE ra.date >= '2016-01-01'")
+        for d, typ, hcap, cls, hid, horse in db.execute(q):
+            nm = horse_names.get(hid) or _norm(horse)
+            if nm:
+                c = code(str(typ or ""))
+                k = {"F": "Flat", "H": "Hurdle", "C": "Chase", "B": "Bumper"}[c]
+                if c in "FHC":
+                    k += " handicap" if hcap else " non-handicap"
+                kind[(d[:10], nm)] = k
+    except Exception:  # noqa: BLE001 - factor index not built: no race types
+        pass
+    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind")}
+    for mid, d, nm, bsp, won, p10, a10, p60, a60, p30, a30 in db.execute(
+            "SELECT market_id, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30 FROM bfhist"
+            " WHERE day >= '2016-01-01' AND won >= 0 ORDER BY market_id"):
+        cols["mkt"].append(mid)
+        cols["day"].append(int(d.replace("-", "")))
+        cols["won"].append(int(won or 0))
+        cols["bsp"].append(bsp or 0.0)
+        cols["p10"].append(p10 if p10 and a10 is not None and a10 <= 60 else 0.0)
+        cols["p60"].append(p60 if p60 and a60 is not None and a60 <= 15 else 0.0)
+        cols["p30"].append(p30 if p30 and a30 is not None and a30 <= 15 else 0.0)
+        cols["kind"].append(kind.get((d, _norm(nm)), "unknown"))
+    o = {k: np.array(v) for k, v in cols.items()}
+    return o
+
+
+def run(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = load(hist.db, horse_names)
+    n = len(o["won"])
+    if not n:
+        return "STEAM: no Betfair 1-minute history (run bfhistdl)"
+    y, p10, p60, p30 = o["won"].astype(float), o["p10"], o["p60"], o["p30"]
+    yr, mon = o["day"] // 10000, o["day"] // 100
+    s60 = np.where((p60 > 1) & (p30 > 1), p60 / np.where(p30 > 1, p30, 1), 0.0)
+    s10 = np.where((p10 > 1) & (p60 > 1), p10 / np.where(p60 > 1, p60, 1), 0.0)
+    # market chance at 30 min, margin removed, only where every runner in the market has a 30-min price
+    mk = o["mkt"]
+    st = np.flatnonzero(np.r_[True, mk[1:] != mk[:-1]])
+    sz = np.diff(np.append(st, n))
+    allp = np.minimum.reduceat((p30 > 1).astype(int), st).astype(bool)
+    inv = np.where(p30 > 1, 1 / np.where(p30 > 1, p30, 1), 0)
+    tot = np.add.reduceat(inv, st)
+    q30 = np.where(np.repeat(allp, sz), inv / np.repeat(np.where(tot > 0, tot, 1), sz), np.nan)
+
+    def pl(m, price):
+        return np.where(y[m] > 0, (price[m] - 1) * (1 - COMM), -1.0)
+
+    def ln(m, lab, price=p30, years=False):
+        k = int(m.sum())
+        if k < 100:
+            return f"    {lab:42} n{k} (too few)"
+        r = pl(m, price)
+        r1 = pl(m, tick_down(price))
+        ok = m & ~np.isnan(q30)
+        ae = f"A/E {y[ok].sum() / q30[ok].sum():.2f} · " if ok.sum() >= 100 and price is p30 else ""
+        yrs = sorted(set(yr[m]))
+        up = sum(1 for yy in yrs if r[yr[m] == yy].sum() > 0)
+        mons = sorted(set(mon[m]))
+        upm = sum(1 for mm in mons if r[mon[m] == mm].sum() > 0)
+        hold = m & (yr >= 2025)
+        h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 else ""
+        s = (f"    {lab:42} n{k:<7} {ae}ROI {r.mean():+.1%} · 1 tick worse {r1.mean():+.1%} · winning years "
+             f"{up}/{len(yrs)} · months {upm}/{len(mons)}{h}")
+        if years:
+            s += "\n      by year: " + " | ".join(f"{yy} {r[yr[m] == yy].mean():+.0%}" for yy in yrs)
+        return s
+    b30 = (p30 >= 4) & (p30 <= 21)
+    b60 = (p60 >= 4) & (p60 <= 21)
+    out = [f"FOLLOW THE STEAM · every GB/IRE win market on Betfair 2016-26 · {n:,} runners in {len(st):,} markets · "
+           f"race type known for {np.mean(o['kind'] != 'unknown'):.0%}",
+           "  BET AT 30 MIN (3/1-20/1 at 30 min), move = 60 -> 30 min:",
+           ln(b30 & (s60 > 0), "every runner (baseline)"),
+           ln(b30 & (s60 >= 1.10), "shortened 10%+"),
+           ln(b30 & (s60 >= 1.20), "shortened 20%+", years=True),
+           ln(b30 & (s60 >= 1.30), "shortened 30%+"),
+           ln(b30 & (s60 > 0) & (s60 <= 1 / 1.2), "drifted 20%+"),
+           ln(b30 & (s60 >= 1.10) & (s10 >= 1.15), "steady steamer (10am->60 15%+ AND 60->30 10%+)", years=True),
+           "  BET AT 60 MIN (3/1-20/1 at 60 min), move = 10am -> 60 min:",
+           ln(b60 & (s10 > 0), "every runner (baseline)", p60),
+           ln(b60 & (s10 >= 1.15), "shortened 15%+ since 10am", p60),
+           ln(b60 & (s10 >= 1.30), "shortened 30%+ since 10am", p60, years=True),
+           ln(b60 & (s10 > 0) & (s10 <= 1 / 1.3), "drifted 30%+ since 10am", p60),
+           "  SHORTENED 20%+ (60 -> 30), BY RACE TYPE (bet at 30 min):"]
+    for k in sorted(set(o["kind"])):
+        m = o["kind"] == k
+        out.append(ln(b30 & (s60 > 0) & m, f"{k} - baseline"))
+        out.append(ln(b30 & (s60 >= 1.20) & m, f"{k} - shortened 20%+"))
+    out.append("  SHORTENED 20%+ (60 -> 30), BY PRICE AT 30 MIN:")
+    for lo, hi, lab in ((1.5, 4, "evens-3/1"), (4, 8, "3/1-7/1"), (8, 13, "7/1-12/1"), (13, 21, "12/1-20/1"),
+                        (21, 51, "20/1-50/1")):
+        out.append(ln((p30 >= lo) & (p30 < hi) & (s60 >= 1.20), lab))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
