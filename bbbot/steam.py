@@ -64,7 +64,7 @@ def load(db, horse_names: dict) -> dict:
                 form[(d[:10], nm)] = (int(n_), gap)
     except Exception:  # noqa: BLE001
         pass
-    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10", "sp", "p1", "p2")}
+    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10", "sp", "p1", "p2", "name")}
     late = {}
     try:  # last traded 1 / 2 min before the race ACTUALLY went in-play (bfhistdl --late)
         for mid, sel, p1, a1, p2, a2 in db.execute("SELECT market_id, sel, p1, a1, p2, a2 FROM bflate"):
@@ -84,6 +84,7 @@ def load(db, horse_names: dict) -> dict:
         cols["p30"].append(p30 if p30 and a30 is not None and a30 <= 15 else 0.0)
         cols["pm10"].append(pm10 if pm10 and am10 is not None and am10 <= 5 else 0.0)  # 10 min before the off
         cols["kind"].append(kind.get((d, _norm(nm)), "unknown"))
+        cols["name"].append(_norm(nm))
         cols["sp"].append(sps.get((d, _norm(nm)), 0.0))
         lp = late.get((mid, sel), (0.0, 0.0))
         cols["p1"].append(lp[0])
@@ -96,12 +97,104 @@ def load(db, horse_names: dict) -> dict:
             return float(x)
         except (TypeError, ValueError):
             return 0.0
-    o = {k: (np.array(v) if k in ("mkt", "kind") else np.array([num(x) for x in v], dtype=float))
+    o = {k: (np.array(v) if k in ("mkt", "kind", "name") else np.array([num(x) for x in v], dtype=float))
          for k, v in cols.items()}
     o["day"] = o["day"].astype(np.int64)
     o["nrun"] = o["nrun"].astype(np.int64)
     o["gap"] = o["gap"].astype(np.int64)
     return o
+
+
+def _median_at(odds: list, when) -> float | None:
+    from datetime import datetime
+
+    from .history import is_exchange
+    from .oddshist import _dec
+    ps = []
+    for b in odds:
+        if is_exchange(b.get("bookmaker")):
+            continue
+        cands = []
+        for h in b.get("history") or []:
+            p = _dec(h.get("decimal"))
+            try:
+                t = datetime.fromisoformat(h.get("changed_at"))
+            except (TypeError, ValueError):
+                continue
+            if p and t <= when:
+                cands.append((t, p))
+        if cands:
+            ps.append(max(cands)[1])
+    return float(np.median(ps)) if len(ps) >= 3 else None
+
+
+def bookies_same_time(db, horse_names: dict, o: dict, ln) -> list[str]:
+    """Harry's idea done HONESTLY: the bookies' price and Betfair's price at the SAME moment (60 / 30 / 10 min before
+    the off), from the Racing API bookmaker price history (core-angle horses + a 1-in-15 sample of NH runners, from
+    Mar 2025). Bet at Betfair's price at that moment."""
+    import json
+    import zlib
+    from datetime import datetime, timedelta
+
+    from .oddshist import price_at
+    try:
+        raws = db.execute("SELECT race_id, horse_id, raw FROM odds_raw").fetchall()
+    except Exception:  # noqa: BLE001
+        return ["   (no bookmaker price history - odds_raw empty)"]
+    offs = {}
+    for rid, d, off in db.execute("SELECT race_id, date, off FROM races2 WHERE date >= '2025-03-01'"):
+        try:
+            offs[rid] = (d[:10], datetime.fromisoformat(off))
+        except (TypeError, ValueError):
+            pass
+    names = {}
+    for rid, hid, horse in db.execute("SELECT r.race_id, r.horse_id, r.horse FROM runs r JOIN races2 ra"
+                                      " USING(race_id) WHERE ra.date >= '2025-03-01'"):
+        names[(rid, hid)] = horse_names.get(hid) or _norm(horse)
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    T = {60: o["p60"], 30: o["p30"], 10: o["pm10"]}
+    rows = []
+    for rid, hid, raw in raws:
+        if rid not in offs:
+            continue
+        d, off = offs[rid]
+        i = idx.get((int(d.replace("-", "")), names.get((rid, hid)) or ""))
+        if i is None:
+            continue
+        try:
+            odds = json.loads(zlib.decompress(raw))
+        except Exception:  # noqa: BLE001
+            continue
+        for t, arr in T.items():
+            at = off - timedelta(minutes=t)
+            rows.append((i, t, price_at(odds, at) or 0.0, _median_at(odds, at) or 0.0, arr[i]))
+    if not rows:
+        return ["   (bookmaker price history didn't match any Betfair runners)"]
+    R = np.array(rows, dtype=float)
+    n = len(o["won"])
+    out = [f"  BOOKIES vs BETFAIR AT THE SAME MOMENT (honest - nothing from the future) · {len(raws):,} runners with "
+           f"bookie price history (from Mar 2025), {len(set(R[:, 0].astype(int))):,} matched to Betfair · bet at "
+           "Betfair's price then, 3/1-20/1:"]
+    for t in (60, 30, 10):
+        sel = R[R[:, 1] == t]
+        bf = sel[:, 4]
+        for col, cname in ((2, "BEST bookie"), (3, "MEDIAN bookie")):
+            bk = sel[:, col]
+            ok = (bk > 1) & (bf >= 4) & (bf <= 21)
+            r = np.where(ok, bf / np.where(bk > 1, bk, 1), 0)
+            out.append(f"   {t} min before, Betfair vs {cname} price:")
+            price = np.zeros(n)
+            for lab, m in (("every runner", ok), ("Betfair 50%+ bigger", ok & (r >= 1.5)),
+                           ("Betfair 25-50% bigger", ok & (r >= 1.25) & (r < 1.5)),
+                           ("Betfair 10-25% bigger", ok & (r >= 1.1) & (r < 1.25)),
+                           ("about the SAME (within 10%)", ok & (r >= 0.9) & (r < 1.1)),
+                           ("Betfair SHORTER than bookies", ok & (r < 0.9))):
+                mask = np.zeros(n, bool)
+                ii = sel[m, 0].astype(int)
+                mask[ii] = True
+                price[ii] = sel[m, 4]
+                out.append(ln(mask, lab, price.copy()))
+    return out
 
 
 def run(hist, horse_names: dict) -> str:
@@ -233,6 +326,7 @@ def run(hist, horse_names: dict) -> str:
             out.append(ln(ok & (r_ >= 1.5), f"Betfair {nm_} 50%+ bigger than SP", px_))
             out.append(ln(ok & (r_ >= 1.3) & (r_ < 1.5), f"Betfair {nm_} 30-50% bigger than SP", px_))
             out.append(ln(ok & (r_ < 1.05), f"Betfair {nm_} same/shorter than SP", px_))
+    out += bookies_same_time(hist.db, horse_names, o, ln)
     st20 = hh & b30 & (s60 >= 1.20)
     gap50 = hh & b30 & (sp > 1) & (p30 / np.where(sp > 1, sp, 1) >= 1.5)
     out.append("   HURDLE HANDICAPS - the two signals together (bet at 30 min):")
