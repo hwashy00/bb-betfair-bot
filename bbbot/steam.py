@@ -277,7 +277,8 @@ def run(hist, horse_names: dict) -> str:
                       ("HURDLE NON-HANDICAPS", o["kind"] == "Hurdle non-handicap")):
         out.append(f"   {lab}:")
         for th in (1.15, 1.20, 1.25):
-            out.append(ln(b30 & mask & (s60 >= th), f"60->30 shortened {th - 1:.0%}+, bet at 30"))
+            out.append(ln(b30 & mask & (s60 >= th), f"60->30 shortened {th - 1:.0%}+, bet at 30",
+                          years=th == 1.20 and lab == "HURDLE HANDICAPS"))
         out.append(ln((p30 >= 2) & (p30 < 4) & mask & (s60 >= 1.20), "60->30 20%+, evens-3/1, bet at 30"))
         out.append(ln((p30 > 21) & (p30 <= 34) & mask & (s60 >= 1.20), "60->30 20%+, 20/1-33/1, bet at 30"))
         out.append(ln(b30 & mask & (s1030 >= 1.25), "10am->30 shortened 25%+, bet at 30"))
