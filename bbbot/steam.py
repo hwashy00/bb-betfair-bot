@@ -197,6 +197,24 @@ def run(hist, horse_names: dict) -> str:
         out.append(ln(bb & mask, "every runner", bsp))
         for lo, hi, bl in bands:
             out.append(ln(bb & mask & (ratio >= lo) & (ratio < hi), bl, bsp))
+    # the FAIR version: pick on Betfair's price 10 / 30 min before the off vs the bookies' SP, and bet at THAT
+    # Betfair price (BSP isn't known when you bet). Live you'd use the bookies' price at that moment.
+    out.append("   FAIR VERSION - Betfair 10 / 30 min out vs bookies' SP, bet at that Betfair price (3/1-20/1):")
+    for lab, mask in (("HURDLE HANDICAPS", hh), ("CHASE HANDICAPS", o["kind"] == "Chase handicap"),
+                      ("FLAT HANDICAPS", o["kind"] == "Flat handicap"), ("ALL RACES", np.ones(n, bool))):
+        out.append(f"   {lab}:")
+        for px_, nm_ in ((pm10, "10 min"), (p30, "30 min")):
+            ok = (sp > 1) & (px_ >= 4) & (px_ <= 21) & mask
+            r_ = np.where(ok, px_ / np.where(sp > 1, sp, 1), 0)
+            out.append(ln(ok & (r_ >= 1.5), f"Betfair {nm_} 50%+ bigger than SP", px_))
+            out.append(ln(ok & (r_ >= 1.3) & (r_ < 1.5), f"Betfair {nm_} 30-50% bigger than SP", px_))
+            out.append(ln(ok & (r_ < 1.05), f"Betfair {nm_} same/shorter than SP", px_))
+    st20 = hh & b30 & (s60 >= 1.20)
+    gap50 = hh & b30 & (sp > 1) & (p30 / np.where(sp > 1, sp, 1) >= 1.5)
+    out.append("   HURDLE HANDICAPS - the two signals together (bet at 30 min):")
+    out.append(ln(st20 & ~gap50, "steamer 20%+ only", p30))
+    out.append(ln(gap50 & ~st20, "Betfair 50%+ over SP only", p30))
+    out.append(ln(st20 & gap50, "BOTH", p30))
     out.append("   ALL RACES, Betfair about the same as / shorter than the bookies, by BSP price:")
     for lo, hi, lab in ((1.5, 4, "evens-3/1"), (4, 8, "3/1-7/1"), (8, 13, "7/1-12/1"), (13, 21, "12/1-20/1"),
                         (21, 51, "20/1-50/1")):
