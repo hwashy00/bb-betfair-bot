@@ -29,15 +29,20 @@ def tick_down(p: np.ndarray) -> np.ndarray:
 def load(db, horse_names: dict) -> dict:
     kind = {}
     try:
-        q = ("SELECT ra.date, ra.type, ra.hcap, ra.cls, ru.horse_id, ru.horse FROM runs ru JOIN races2 ra USING(race_id)"
-             " WHERE ra.date >= '2016-01-01'")
-        for d, typ, hcap, cls, hid, horse in db.execute(q):
+        q = ("SELECT ra.date, ra.type, ra.hcap, ra.cls, ru.horse_id, ru.horse, ra.region FROM runs ru"
+             " JOIN races2 ra USING(race_id) WHERE ra.date >= '2016-01-01'")
+        for d, typ, hcap, cls, hid, horse, region in db.execute(q):
             nm = horse_names.get(hid) or _norm(horse)
             if nm:
                 c = code(str(typ or ""))
                 k = {"F": "Flat", "H": "Hurdle", "C": "Chase", "B": "Bumper"}[c]
                 if c in "FHC":
                     k += " handicap" if hcap else " non-handicap"
+                if k == "Hurdle handicap":  # split it: where the first finding came from (GB Class 4/5) vs the rest
+                    cl = str(cls or "")
+                    k += (" IRE" if str(region or "").upper() == "IRE" else
+                          " GB Class 4/5" if cl.startswith(("Class 4", "Class 5")) else
+                          " GB Class 1-3" if cl.startswith(("Class 1", "Class 2", "Class 3")) else " GB other")
                 kind[(d[:10], nm)] = k
     except Exception:  # noqa: BLE001 - factor index not built: no race types
         pass
@@ -119,6 +124,12 @@ def run(hist, horse_names: dict) -> str:
         m = o["kind"] == k
         out.append(ln(b30 & (s60 > 0) & m, f"{k} - baseline"))
         out.append(ln(b30 & (s60 >= 1.20) & m, f"{k} - shortened 20%+"))
+    hh = np.char.startswith(o["kind"].astype(str), "Hurdle handicap")
+    fresh = hh & (o["kind"] != "Hurdle handicap GB Class 4/5")
+    out.append("  HURDLE HANDICAPS NOT IN THE FIRST TEST (GB Class 1-3, other GB, Ireland) - the independent check:")
+    out.append(ln(b30 & (s60 > 0) & fresh, "baseline"))
+    for th in (1.10, 1.15, 1.20, 1.30):
+        out.append(ln(b30 & (s60 >= th) & fresh, f"shortened {th - 1:.0%}+", years=th == 1.20))
     out.append("  SHORTENED 20%+ (60 -> 30), BY PRICE AT 30 MIN:")
     for lo, hi, lab in ((1.5, 4, "evens-3/1"), (4, 8, "3/1-7/1"), (8, 13, "7/1-12/1"), (13, 21, "12/1-20/1"),
                         (21, 51, "20/1-50/1")):
