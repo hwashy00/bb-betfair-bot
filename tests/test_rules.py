@@ -94,3 +94,31 @@ def test_rule3_back_to_track_type(tmp_path):
     out = rules.run3(h, {})
     line = [ln for ln in out.split("GOOD GROUND")[1].splitlines() if "last run at a SHARP track" in ln][0]
     assert "n150" in line and "ROI +" in line
+
+
+def test_rule4_runs(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    bf = []
+    for r in range(150):
+        y0 = 2017 + r // 30
+        d1, d2 = f"{y0}-01-{1 + r % 9:02d}", f"{y0}-03-{1 + r % 9:02d}"
+        field1 = [(f"X{r}", 7, 30)] + [(f"O{r}_{k}", k + 1, k * 2) for k in range(6)]
+        for rid, d, course, field in ((f"A{r}", d1, "Chepstow", field1),
+                                      (f"B{r}", d2, "Exeter", [(f"X{r}", 1, 0), (f"O{r}_0", 2, 3)])):
+            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going)"
+                         " VALUES (?,?,?,?,?,?,?,?,?)", (rid, d, d, "Hurdle", 1, "Class 4", "GB", course, "Good"))
+            for hid, pos, ovr in field:
+                h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,0,?)",
+                             (rid, hid, hid.lower(), pos, ovr))
+                bf.append((rid, hash(hid) % 10000, d, course, d, hid.lower(), 6.0, int(pos == 1), 6.0, 5, 6.0, 1,
+                           6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.run4(h, {})
+    sec = out.split("TODAY AT AN EXETER-TYPE TRACK · GOOD GROUND")[1]
+    line = [ln for ln in sec.splitlines() if "beaten 25+ lengths" in ln][0]
+    assert "n150" in line and "ROI +" in line

@@ -236,6 +236,72 @@ def run3(hist, horse_names: dict) -> str:
     return "\n".join(out)
 
 
+def beaten_last(races, seqs, o) -> dict:
+    """RULE 4 (Harry's 'why'): last run - where (Exeter-type / sharp / other), finished or not, how far beaten,
+    back third or not. For every jumps runner 2016-26 matched to a Betfair 30-min price."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    f = {"today_type": np.zeros(n, bool), "known": np.zeros(n, bool), "going": np.full(n, "?", dtype="<U5"),
+         "last_where": np.full(n, "", dtype="<U6"), "last_fin": np.zeros(n, bool), "last_won": np.zeros(n, bool),
+         "btn": np.full(n, np.nan), "back3": np.zeros(n, bool)}
+    for hid, sq in seqs.items():
+        for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
+            if dstr < "2016-01-01" or races[rid_j][2] == "F" or j == 0:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            last = sq[j - 1]
+            if last[0] >= dj:
+                continue
+            rl = races[last[1]]
+            f["known"][i] = True
+            f["today_type"][i] = races[rid_j][6] in EXETER_GROUP
+            f["going"][i] = races[rid_j][7]
+            f["last_where"][i] = "stiff" if rl[6] in EXETER_GROUP else ("sharp" if rl[5] == "sharp" else "other")
+            me = next((x for x in rl[4] if x[0] == hid), None)
+            if me and me[1] is not None:
+                f["last_fin"][i] = True
+                f["last_won"][i] = me[1] == 1
+                if me[2] is not None:
+                    f["btn"][i] = me[2]
+                fld = len(rl[4])
+                f["back3"][i] = fld >= 6 and me[1] > fld * 2 / 3
+    return f
+
+
+def run4(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    f = beaten_last(races, seqs, o)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    btn = f["btn"]
+    lost = f["last_fin"] & ~f["last_won"]
+    out = ["RULE 4 - WELL BEATEN LAST TIME: is it the STIFF TRACK, or do punters just overreact to a bad defeat? · "
+           "jumps · bet at the 30-min Betfair price, 3/1-20/1, 2016-26 · last run = finished but beaten"]
+    for today_lab, tmask in (("TODAY AT AN EXETER-TYPE TRACK", f["today_type"]),
+                             ("TODAY AT ANY OTHER TRACK (contrast)", ~f["today_type"])):
+        for g in ("all", "good", "soft", "heavy"):
+            band = (p30 >= 4) & (p30 <= 21) & f["known"] & tmask & ((f["going"] == g) if g != "all" else True)
+            if today_lab.startswith("TODAY AT ANY") and g != "all":
+                continue
+            out.append(f"  {today_lab} · {g.upper()} GROUND:")
+            out.append(ln(band, "(every runner - baseline)"))
+            for where, wl in (("stiff", "EXETER-TYPE"), ("sharp", "SHARP"), ("other", "OTHER (galloping/flat)")):
+                wm = band & (f["last_where"] == where)
+                out.append(f"   last run at a {wl} track:")
+                out.append(ln(wm & lost & (btn <= 10), "  beaten up to 10 lengths"))
+                out.append(ln(wm & lost & (btn > 10) & (btn <= 25), "  beaten 10-25 lengths"))
+                out.append(ln(wm & lost & (btn > 25), "  beaten 25+ lengths", years=g == "all" and where == "stiff"
+                              and today_lab.startswith("TODAY AT AN")))
+                out.append(ln(wm & lost & f["back3"], "  finished in the back third"))
+                out.append(ln(wm & ~f["last_fin"], "  pulled up / fell / unseated"))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)
