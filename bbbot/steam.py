@@ -29,10 +29,11 @@ def tick_down(p: np.ndarray) -> np.ndarray:
 
 def load(db, horse_names: dict) -> dict:
     kind = {}
+    sps = {}  # bookmakers' starting price (SP) - the bookie price at the off
     try:
-        q = ("SELECT ra.date, ra.type, ra.hcap, ra.cls, ru.horse_id, ru.horse, ra.region FROM runs ru"
+        q = ("SELECT ra.date, ra.type, ra.hcap, ra.cls, ru.horse_id, ru.horse, ra.region, ru.sp FROM runs ru"
              " JOIN races2 ra USING(race_id) WHERE ra.date >= '2016-01-01'")
-        for d, typ, hcap, cls, hid, horse, region in db.execute(q):
+        for d, typ, hcap, cls, hid, horse, region, sp in db.execute(q):
             nm = horse_names.get(hid) or _norm(horse)
             if nm:
                 c = code(str(typ or ""))
@@ -45,6 +46,8 @@ def load(db, horse_names: dict) -> dict:
                           " GB Class 4/5" if cl.startswith(("Class 4", "Class 5")) else
                           " GB Class 1-3" if cl.startswith(("Class 1", "Class 2", "Class 3")) else " GB other")
                 kind[(d[:10], nm)] = k
+                if sp and sp > 1:
+                    sps[(d[:10], nm)] = sp
     except Exception:  # noqa: BLE001 - factor index not built: no race types
         pass
     # Harry: money for a horse with NO FORM can't come from tipsters. Runs before this one (all codes) + days off.
@@ -61,7 +64,7 @@ def load(db, horse_names: dict) -> dict:
                 form[(d[:10], nm)] = (int(n_), gap)
     except Exception:  # noqa: BLE001
         pass
-    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10")}
+    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10", "sp")}
     for mid, d, nm, bsp, won, p10, a10, p60, a60, p30, a30, pm10, am10 in db.execute(
             "SELECT market_id, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30, p10, a10 FROM bfhist"
             " WHERE day >= '2016-01-01' AND won >= 0 ORDER BY market_id"):
@@ -74,6 +77,7 @@ def load(db, horse_names: dict) -> dict:
         cols["p30"].append(p30 if p30 and a30 is not None and a30 <= 15 else 0.0)
         cols["pm10"].append(pm10 if pm10 and am10 is not None and am10 <= 5 else 0.0)  # 10 min before the off
         cols["kind"].append(kind.get((d, _norm(nm)), "unknown"))
+        cols["sp"].append(sps.get((d, _norm(nm)), 0.0))
         f = form.get((d, _norm(nm)), (-1, -1))
         cols["nrun"].append(f[0])
         cols["gap"].append(f[1])
@@ -167,6 +171,27 @@ def run(hist, horse_names: dict) -> str:
         out.append(ln(b30 & mask & (s1030 >= 1.25), "10am->30 shortened 25%+, bet at 30"))
         out.append(ln(b10 & mask & (s3010 >= 1.15), "30->10 shortened 15%+, bet at 10 min", pm10))
         out.append(ln(b10 & mask & (s3010 >= 1.25), "30->10 shortened 25%+, bet at 10 min", pm10))
+    # ---- Harry: BOOKIES vs EXCHANGE AT THE OFF - what happens when Betfair's price is close to the bookies' SP?
+    sp, bsp = o["sp"], o["bsp"]
+    okb = (sp > 1) & (bsp > 1)
+    ratio = np.where(okb, bsp / np.where(okb, sp, 1), 0.0)
+    bb = okb & (bsp >= 4) & (bsp <= 21)
+    out.append(f"  BOOKIES (SP) vs BETFAIR (BSP) AT THE OFF - bet at BSP, 3/1-20/1 BSP (SP known for {np.mean(okb):.0%}):")
+    out.append("   (both are set at the off, so live you'd compare the bookies' price with Betfair 1-2 min before)")
+    bands = ((0, 0.9, "Betfair SHORTER than the bookies"), (0.9, 1.05, "about the SAME as the bookies"),
+             (1.05, 1.2, "Betfair 5-20% bigger"), (1.2, 1.5, "Betfair 20-50% bigger (normal-ish)"),
+             (1.5, 99, "Betfair 50%+ bigger"))
+    for lab, mask in (("ALL RACES", np.ones(n, bool)), ("HURDLE HANDICAPS", hh),
+                      ("CHASE HANDICAPS", o["kind"] == "Chase handicap"), ("FLAT HANDICAPS", o["kind"] == "Flat handicap"),
+                      ("NON-HANDICAPS (all codes)", np.char.find(o["kind"].astype(str), "non-handicap") >= 0)):
+        out.append(f"   {lab}:")
+        out.append(ln(bb & mask, "every runner", bsp))
+        for lo, hi, bl in bands:
+            out.append(ln(bb & mask & (ratio >= lo) & (ratio < hi), bl, bsp))
+    out.append("   ALL RACES, Betfair about the same as / shorter than the bookies, by BSP price:")
+    for lo, hi, lab in ((1.5, 4, "evens-3/1"), (4, 8, "3/1-7/1"), (8, 13, "7/1-12/1"), (13, 21, "12/1-20/1"),
+                        (21, 51, "20/1-50/1")):
+        out.append(ln(okb & (bsp >= lo) & (bsp < hi) & (ratio < 1.05), lab, bsp))
     nr, gap = o["nrun"], o["gap"]
     wide = (p30 >= 4) & (p30 <= 51)  # unraced horses are often big prices: 3/1-50/1 here
     out.append(f"  NO FORM - money a tipster can't explain (bet at 30 min, 3/1-50/1; runs known for "
