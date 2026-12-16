@@ -20,15 +20,18 @@ from .rules import EXETER_GROUP, going_group
 STYLE = {"F": "front runner", "P": "prominent", "M": "midfield", "H": "held up"}
 
 
-def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_names: dict | None = None) -> str:
+def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_names: dict | None = None,
+        winners: bool = False) -> str:
     t0 = time.time()
     db = hist.db
     want = _clean(course)
     races = {}
-    for rid, d, crs, typ, going, dist, field in db.execute(
-            "SELECT race_id, date, course, type, going, dist, field FROM races2 WHERE date >= '2016-01-01'"):
+    races_cls = {}
+    for rid, d, crs, typ, going, dist, field, cls in db.execute(
+            "SELECT race_id, date, course, type, going, dist, field, cls FROM races2 WHERE date >= '2016-01-01'"):
         if _clean(str(crs or "")) == want and code(str(typ or "")) != "F":
             races[rid] = (d[:10], code(str(typ or "")), going_group(going), dist or 0, field or 0)
+            races_cls[rid] = str(cls or "")
     if not races:
         return f"COURSE REPORT: no jumps races found at {course}"
     from .bftest import _norm
@@ -39,12 +42,14 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
             bf[(d, _norm(nm))] = p30
     hn = horse_names or {}
     rows = []
+    disp = []
     hids = set()
     for rid, hid, horse, pos, nf, sp, style, age, tid in db.execute(
             "SELECT race_id, horse_id, horse, pos, nf, sp, style, age, trainer_id FROM runs"):
         if rid in races:
             px = bf.get((races[rid][0], hn.get(hid) or _norm(horse)), 0.0)  # Betfair 30 min before the off
             rows.append((rid, hid, 1 if pos == 1 and not nf else 0, px, style, age or 0, tid))
+            disp.append(horse or hid)
             hids.add(hid)
     try:
         pst = {(r, h): s for r, h, s in db.execute("SELECT race_id, horse_id, style FROM pstyle") if r in races}
@@ -52,13 +57,14 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
         pst = {}
     # each horse's runs (any course) to know: course winner before? days since last run? last run at an Exeter-type track?
     hist_runs: dict = {}
-    for hid, d, crs, pos, nf, ovr, field in db.execute(
-            "SELECT ru.horse_id, ra.date, ra.course, ru.pos, ru.nf, ru.ovr, ra.field FROM runs ru JOIN races2 ra"
-            " USING(race_id) WHERE ra.date >= '2012-01-01' ORDER BY ra.date"):
+    for hid, d, crs, pos, nf, ovr, field, rg, rd, rt, rc in db.execute(
+            "SELECT ru.horse_id, ra.date, ra.course, ru.pos, ru.nf, ru.ovr, ra.field, ra.going, ra.dist, ra.type, ra.cls"
+            " FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2012-01-01' ORDER BY ra.date"):
         if hid in hids:
             hist_runs.setdefault(hid, []).append((d[:10], _clean(str(crs or "")), pos == 1 and not nf,
                                                   None if (nf or pos is None) else (0.0 if pos == 1 else ovr),
-                                                  pos if not nf else None, field or 0))
+                                                  pos if not nf else None, field or 0, rg or "", rd or 0, rt or "",
+                                                  rc or ""))
     # market chance from Betfair's 30-min price, margin removed race by race (whole races only)
     by_race: dict = {}
     for k, r in enumerate(rows):
@@ -113,6 +119,7 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
     gap = np.full(n, -1)
     last_group = np.zeros(n, bool)
     last_group_won = np.zeros(n, bool)
+    lastrun: dict = {}
     lbtn = np.full(n, np.nan)       # last run: lengths beaten (NaN = didn't finish / unknown)
     lnf = np.zeros(n, bool)         # last run: pulled up / fell / unseated / refused
     lback = np.zeros(n, bool)       # last run: finished in the back third of the field
@@ -126,6 +133,7 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
             last_group[k] = prev[-1][1] in EXETER_GROUP
             last_group_won[k] = last_group[k] and prev[-1][2]
             lp = prev[-1]
+            lastrun[k] = lp
             if lp[4] is None:
                 lnf[k] = True
             else:
@@ -155,6 +163,27 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
 
     px30 = np.array([r[3] for r in rows])
     pl = np.where(won > 0, (px30 - 1) * 0.98, -1.0)
+
+    if winners:  # Harry: pull the winners out and read them - why did they win?
+        sel = [k for k in range(n) if ok[k] and won[k] and last_group[k] and not last_group_won[k] and not lnf[k]]
+        sel.sort(key=lambda k: races[rows[k][0]][0])
+        names = trainer_names or {}
+        lines = [f"WINNERS AT {want.upper()} whose last run was at an Exeter-type track, finished but beaten "
+                 f"({len(sel)} winners, 2016-26) · price = Betfair 30 min before the off",
+                 "  date · horse · 30-min price · today: type trip going class · trainer",
+                 "     LAST RUN: date course · position/field · lengths beaten · going trip class · days since"]
+        for k in sel:
+            r = rows[k]
+            d, cd_, gg_, dist_, _f = races[r[0]]
+            lp = lastrun[k]
+            fur = f"{dist_:.0f}f" if dist_ else "?"
+            lfur = f"{lp[7]:.0f}f" if lp[7] else "?"
+            gap_ = (date.fromisoformat(d) - date.fromisoformat(lp[0])).days
+            lines.append(f"  {d} · {disp[k]} · {r[3]:.2f} · {cd_} {fur} {gg_} {races_cls.get(r[0], '')} · "
+                         f"{names.get(r[6], r[6] or '?')}")
+            lines.append(f"     LAST RUN: {lp[0]} {lp[1]} · {lp[4]}/{lp[5]} · "
+                         f"{'?' if lp[3] is None else f'{lp[3]:.1f}L'} · {lp[6]} {lfur} {lp[9]} · {gap_} days")
+        return "\n".join(lines)
 
     def cell(m):
         k = int((m & ok).sum())

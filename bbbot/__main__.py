@@ -1384,7 +1384,7 @@ def cmd_course(cfg: Config) -> None:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
     course = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "Exeter")
-    print(coursestats.run(h, course, names, horses))
+    print(coursestats.run(h, course, names, horses, winners="--winners" in sys.argv))
 
 
 def cmd_rules(cfg: Config) -> None:
@@ -2548,6 +2548,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--sheet", action="store_true", help="dartslive: Worlds cheat sheet to Telegram")
     ap.add_argument("--worlds", action="store_true", help="dartsmine: World Championship matches only")
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
+    ap.add_argument("--winners", action="store_true", help="course: list the winners behind the main finding")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
     ap.add_argument("--four", action="store_true", help="rules: rule 4 (well beaten last time - stiff track or not)")
     ap.add_argument("--three", action="store_true", help="rules: rule 3 (back to its track type)")

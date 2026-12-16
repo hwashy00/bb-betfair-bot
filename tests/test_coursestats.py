@@ -24,3 +24,6 @@ def test_course_report(tmp_path):
     assert "COURSE REPORT · EXETER" in out and "favourite" in out and "Paul Nicholls" in out
     fr = [ln for ln in out.splitlines() if "front runner" in ln][0]
     assert "100% won" in fr
+
+    w = coursestats.run(h, "Exeter", {"T1": "Paul Nicholls"}, winners=True)
+    assert w.startswith("WINNERS AT EXETER")
