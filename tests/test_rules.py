@@ -36,3 +36,33 @@ def test_hot_form_twist(tmp_path):
     assert "n300" in line
     sim = [ln for ln in out.splitlines() if "SIMILAR TRACK to today" in ln][0]
     assert "n300" in sim  # all at Ayr = same track group
+
+
+def test_rule2_just_beaten_by_hot_horse(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    bf = []
+    # A: X beats Y. B: W beats Y by a neck (Y 2nd). C: W wins again. D (Exeter, good): X runs -> qualifies
+    for r in range(200):
+        y0 = 2017 + r // 40
+        days = [f"{y0}-0{m}-{1 + r % 9:02d}" for m in (1, 2, 3, 6)]
+        X, Y, W, Z = f"X{r}", f"Y{r}", f"W{r}", f"Z{r}"
+        plan = [(f"A{r}", days[0], [(X, 1, 0), (Y, 2, 2)], "Ayr"), (f"B{r}", days[1], [(W, 1, 0), (Y, 2, 0.3)], "Ayr"),
+                (f"C{r}", days[2], [(W, 1, 0), (Z, 2, 4)], "Ayr"), (f"D{r}", days[3], [(X, 1, 0), (Z, 2, 1)], "Exeter")]
+        for rid, d, field, course in plan:
+            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going)"
+                         " VALUES (?,?,?,?,?,?,?,?,?)", (rid, d, d, "Hurdle", 1, "Class 4", "GB", course, "Good"))
+            for hid, pos, ovr in field:
+                h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,0,?)",
+                             (rid, hid, hid.lower(), pos, ovr))
+                bf.append((rid, hash(hid) % 10000, d, course, d, hid.lower(), 6.0, int(pos == 1), 6.0, 5, 6.0, 1,
+                           6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.run2(h, {})
+    good = out.split("GOOD GROUND")[1].split("SOFT GROUND")[0]
+    line = [ln for ln in good.splitlines() if "just beaten by a hot horse (didn't win)" in ln][0]
+    assert "n200" in line

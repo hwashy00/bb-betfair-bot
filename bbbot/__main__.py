@@ -1381,7 +1381,7 @@ def cmd_rules(cfg: Config) -> None:
         for rn in rc.get("runners") or []:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
-    print(rules.run(h, horses))
+    print(rules.run2(h, horses) if "--two" in sys.argv else rules.run(h, horses))
 
 
 def cmd_flr(cfg: Config) -> None:

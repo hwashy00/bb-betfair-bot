@@ -20,25 +20,44 @@ from .formlines import level
 from . import steam
 
 
+# Harry 16 Dec: tracks that ride like Exeter (stiff / uphill finish, stamina) - one group
+EXETER_GROUP = {"Exeter", "Chepstow", "Carlisle", "Sandown", "Cheltenham", "Hexham", "Towcester", "Ascot", "Warwick",
+                "Leicester"}
+
+
+def going_group(g) -> str:
+    """good (good to firm / good / good to soft) · soft · heavy - by the main description (before any comma)."""
+    m = str(g or "").lower().split(",")[0].strip()
+    if "heavy" in m:
+        return "heavy"
+    if m.startswith("soft") or m in ("yielding to soft", "soft to heavy"):
+        return "soft"
+    if "good" in m or "firm" in m or "yielding" in m:
+        return "good"
+    return "?"
+
+
 def _career(db, horse_names: dict):
     """Every run (all codes, GB/IRE) per horse in date order + every race's finishers."""
     races: dict = {}
     seqs: dict = {}
     from .courses import group
+    from .courses import _clean
     q = ("SELECT ra.race_id, ra.date, ra.cls, ra.grade, ra.region, ra.type, ra.hcap, ru.horse_id, ru.horse, ru.pos, ru.nf,"
-         " ra.course"
+         " ra.course, ra.going, ru.ovr"
          " FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2014-06-01' AND ru.horse_id IS NOT NULL"
          " ORDER BY ru.horse_id, ra.date, ra.off")
     ords: dict = {}
-    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course in db.execute(q):
+    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr in db.execute(q):
         d = d[:10]
         if d not in ords:
             ords[d] = date.fromisoformat(d).toordinal()
         if rid not in races:
             races[rid] = (ords[d], level(cls, grade, str(region or "").upper()), code(str(typ or "")), int(hcap or 0),
-                          [], group(str(course or ""), str(typ or "")))
+                          [], group(str(course or ""), str(typ or "")), _clean(str(course or "")),
+                          going_group(going))
         p = pos if pos is not None and not nf else None
-        races[rid][4].append((hid, p))
+        races[rid][4].append((hid, p, 0.0 if p == 1 else ovr))
         seqs.setdefault(hid, []).append((ords[d], rid, p, d, horse_names.get(hid) or _norm(horse)))
     return races, seqs
 
@@ -79,7 +98,7 @@ def hot_form_twist(races, seqs, o) -> dict:
                 k -= 1
                 if pk is None:
                     continue
-                for bh, bp in races[rid_k][4]:
+                for bh, bp, _bo in races[rid_k][4]:
                     if bh == hid or (bp is not None and bp <= pk):
                         continue  # only horses that finished BEHIND ours (or didn't finish)
                     nx = nxt.get((rid_k, bh))
@@ -95,6 +114,90 @@ def hot_form_twist(races, seqs, o) -> dict:
                     if any(wd < dj and wl is not None and wl <= L for wd, wl in wins3):
                         v3[i] = True
     return {"v1": v1, "v2": v2, "v3": v3, "v4": v4, "known": known}
+
+
+def hot_form_v2(races, seqs, o) -> dict:
+    """RULE 2 (Harry): today's race is at an Exeter-type track. In the last year our horse beat a horse (B) whose
+    NEXT run was hot: it WON, or it was JUST BEATEN (2nd, or within 3 lengths) by a horse that itself won ITS next
+    race. B's next run at today's grade or better. Everything dated before today."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    nxt = {}
+    for hid, sq in seqs.items():
+        for i, (dd, rid, p, _d, _nm) in enumerate(sq):
+            nxt[(rid, hid)] = sq[i + 1] if i + 1 < len(sq) else None
+    # did each race's WINNER win its next race too (and when)?
+    winner_next = {}
+    for rid, r in races.items():
+        w = next((h for h, p, _o in r[4] if p == 1), None)
+        if w:
+            nx = nxt.get((rid, w))
+            if nx and nx[2] == 1:
+                winner_next[rid] = nx[0]
+    f = {k: np.zeros(n, bool) for k in ("won", "justbeat_hot", "either", "justbeat_any", "known")}
+    gg = np.full(n, "?", dtype="<U5")
+    for hid, sq in seqs.items():
+        for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
+            if dstr < "2016-01-01" or races[rid_j][6] not in EXETER_GROUP or races[rid_j][2] == "F":
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            L = races[rid_j][1]
+            if L is None:
+                continue
+            f["known"][i] = True
+            gg[i] = races[rid_j][7]
+            k = j - 1
+            while k >= 0 and sq[k][0] >= dj - 365:
+                dk, rid_k, pk, _ds, _n = sq[k]
+                k -= 1
+                if pk is None:
+                    continue
+                for bh, bp, _bo in races[rid_k][4]:
+                    if bh == hid or (bp is not None and bp <= pk):
+                        continue
+                    nx = nxt.get((rid_k, bh))
+                    if not nx or nx[0] >= dj:
+                        continue
+                    r2 = races[nx[1]]
+                    if r2[1] is None or r2[1] > L:
+                        continue  # B's next run must be at today's grade or better
+                    bpos = nx[2]
+                    bovr = next((o_ for h_, p_, o_ in r2[4] if h_ == bh), None)
+                    if bpos == 1:
+                        f["won"][i] = True
+                    elif bpos is not None and (bpos == 2 or (bovr is not None and bovr <= 3)):
+                        f["justbeat_any"][i] = True
+                        wn = winner_next.get(nx[1])
+                        if wn is not None and wn < dj:
+                            f["justbeat_hot"][i] = True
+    f["either"] = f["won"] | f["justbeat_hot"]
+    f["going"] = gg
+    return f
+
+
+def run2(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    f = hot_form_v2(races, seqs, o)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    out = [f"RULE 2 - HOT FORM v2 at EXETER-TYPE TRACKS ({', '.join(sorted(EXETER_GROUP))}) · jumps · bet at the "
+           "30-min Betfair price, 3/1-20/1, 2016-26",
+           "  in the last year our horse beat a horse whose NEXT run (at today's grade or better) ..."]
+    for g in ("good", "soft", "heavy"):
+        band = (p30 >= 4) & (p30 <= 21) & f["known"] & (f["going"] == g)
+        out.append(f"  {g.upper()} GROUND{' (Harry: test this one)' if g == 'good' else ''}:")
+        out.append(ln(band, "(every runner - baseline)"))
+        out.append(ln(band & f["either"], "... WON, or was just beaten by a hot horse", years=g == "good"))
+        out.append(ln(band & f["won"], "... won"))
+        out.append(ln(band & f["justbeat_hot"] & ~f["won"], "... just beaten by a hot horse (didn't win)"))
+        out.append(ln(band & f["justbeat_any"] & ~f["justbeat_hot"] & ~f["won"], "... just beaten, winner NOT hot"))
+        out.append(ln(band & ~f["either"] & ~f["justbeat_any"], "... (no hot form at all)"))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
 
 
 def run(hist, horse_names: dict) -> str:
