@@ -1,0 +1,157 @@
+"""Course report (Harry, 16 Dec 2026): what wins at ONE track, split by ground (good / soft / heavy).
+
+Plain facts from every jumps race at the course since 2016: win % and A/E (winners / what the bookies' SP said,
+margin removed race by race - above 1.00 = the market underrated them). Running style only from 2024 (the
+comments in running start then): 'where it raced' = from that race's own comment (describes winners, can't be
+known beforehand); 'usual style' = from its previous runs (known before the race).
+"""
+from __future__ import annotations
+
+import time
+from datetime import date
+
+import numpy as np
+
+from .courses import _clean
+from .factors import code
+from .rules import EXETER_GROUP, going_group
+
+STYLE = {"F": "front runner", "P": "prominent", "M": "midfield", "H": "held up"}
+
+
+def run(hist, course: str = "Exeter", trainer_names: dict | None = None) -> str:
+    t0 = time.time()
+    db = hist.db
+    want = _clean(course)
+    races = {}
+    for rid, d, crs, typ, going, dist, field in db.execute(
+            "SELECT race_id, date, course, type, going, dist, field FROM races2 WHERE date >= '2016-01-01'"):
+        if _clean(str(crs or "")) == want and code(str(typ or "")) != "F":
+            races[rid] = (d[:10], code(str(typ or "")), going_group(going), dist or 0, field or 0)
+    if not races:
+        return f"COURSE REPORT: no jumps races found at {course}"
+    rows = []
+    hids = set()
+    for rid, hid, pos, nf, sp, style, age, tid in db.execute(
+            "SELECT race_id, horse_id, pos, nf, sp, style, age, trainer_id FROM runs"):
+        if rid in races:
+            rows.append((rid, hid, 1 if pos == 1 and not nf else 0, sp or 0, style, age or 0, tid))
+            hids.add(hid)
+    try:
+        pst = {(r, h): s for r, h, s in db.execute("SELECT race_id, horse_id, style FROM pstyle") if r in races}
+    except Exception:  # noqa: BLE001
+        pst = {}
+    # each horse's runs (any course) to know: course winner before? days since last run? last run at an Exeter-type track?
+    hist_runs: dict = {}
+    for hid, d, crs, pos, nf in db.execute(
+            "SELECT ru.horse_id, ra.date, ra.course, ru.pos, ru.nf FROM runs ru JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= '2012-01-01' ORDER BY ra.date"):
+        if hid in hids:
+            hist_runs.setdefault(hid, []).append((d[:10], _clean(str(crs or "")), pos == 1 and not nf))
+    # market chance from SP, margin removed race by race
+    by_race: dict = {}
+    for k, r in enumerate(rows):
+        by_race.setdefault(r[0], []).append(k)
+    q = np.zeros(len(rows))
+    fav_rank = np.zeros(len(rows), int)
+    for rid, ks in by_race.items():
+        sps = [rows[k][3] for k in ks]
+        if all(s > 1 for s in sps) and sum(rows[k][2] for k in ks) == 1:
+            inv = np.array([1 / s for s in sps])
+            q[ks] = inv / inv.sum()
+            order = np.argsort(-inv, kind="stable")
+            for rank, j in enumerate(order, 1):
+                fav_rank[ks[j]] = rank
+    ok = q > 0
+    won = np.array([r[2] for r in rows])
+    goingg = np.array([races[r[0]][2] for r in rows])
+    yr = np.array([int(races[r[0]][0][:4]) for r in rows])
+    cats: dict[str, dict[str, np.ndarray]] = {}
+
+    def add(section, label, mask):
+        cats.setdefault(section, {})[label] = mask
+
+    n = len(rows)
+    # code + trip
+    cd = np.array([races[r[0]][1] for r in rows])
+    for c_, lab in (("H", "hurdles"), ("C", "chases"), ("B", "bumpers")):
+        add("RACE TYPE", lab, cd == c_)
+    dist = np.array([races[r[0]][3] for r in rows])
+    add("TRIP", "up to 2m2f", dist <= 18.4)
+    add("TRIP", "2m3f - 2m7f", (dist > 18.4) & (dist < 23.5))
+    add("TRIP", "3m+", dist >= 23.5)
+    # market
+    for lo, hi, lab in ((1, 1, "favourite"), (2, 2, "2nd favourite"), (3, 3, "3rd favourite"),
+                        (4, 6, "4th-6th in the betting"), (7, 99, "7th+ in the betting")):
+        add("IN THE BETTING (SP)", lab, (fav_rank >= lo) & (fav_rank <= hi))
+    # style
+    sty = np.array([r[4] or "" for r in rows])
+    for s_, lab in STYLE.items():
+        add("WHERE IT RACED (from the race comment, 2024+: describes winners)", lab, sty == s_)
+    ust = np.array([pst.get((r[0], r[1]), "") for r in rows])
+    for s_, lab in STYLE.items():
+        add("USUAL STYLE before the race (2024+: known beforehand)", lab, ust == s_)
+    # age
+    age = np.array([r[5] for r in rows])
+    for lo, hi, lab in ((1, 4, "4yo or younger"), (5, 5, "5yo"), (6, 6, "6yo"), (7, 7, "7yo"), (8, 8, "8yo"),
+                        (9, 99, "9yo+")):
+        add("AGE", lab, (age >= lo) & (age <= hi))
+    # course form, days since run, last run at an Exeter-type track
+    cw = np.zeros(n, bool)
+    ran_here = np.zeros(n, bool)
+    gap = np.full(n, -1)
+    last_group = np.zeros(n, bool)
+    last_group_won = np.zeros(n, bool)
+    for k, r in enumerate(rows):
+        d = races[r[0]][0]
+        prev = [x for x in hist_runs.get(r[1], []) if x[0] < d]
+        if prev:
+            gap[k] = (date.fromisoformat(d) - date.fromisoformat(prev[-1][0])).days
+            ran_here[k] = any(x[1] == want for x in prev)
+            cw[k] = any(x[1] == want and x[2] for x in prev)
+            last_group[k] = prev[-1][1] in EXETER_GROUP
+            last_group_won[k] = last_group[k] and prev[-1][2]
+    add("COURSE FORM", "won here before", cw)
+    add("COURSE FORM", "ran here, never won", ran_here & ~cw)
+    add("COURSE FORM", "never run here", ~ran_here & (gap >= 0))
+    for lo, hi, lab in ((0, 14, "0-14 days"), (15, 30, "15-30 days"), (31, 60, "31-60 days"), (61, 120, "61-120 days"),
+                        (121, 365, "121-365 days"), (366, 99999, "over a year")):
+        add("DAYS SINCE LAST RUN", lab, (gap >= lo) & (gap <= hi))
+    add("DAYS SINCE LAST RUN", "debut", gap < 0)
+    add("LAST RUN", "at an Exeter-type track, WON", last_group_won)
+    add("LAST RUN", "at an Exeter-type track, didn't win", last_group & ~last_group_won)
+    add("LAST RUN", "somewhere else", ~last_group & (gap >= 0))
+
+    def cell(m):
+        k = int((m & ok).sum())
+        if k < 25:
+            return f"n{k}"
+        w = won[m & ok].sum()
+        return f"{w / k:.0%} won, A/E {w / q[m & ok].sum():.2f} (n{k})"
+    nr = len(races)
+    gcount = {g: sum(1 for v in races.values() if v[2] == g) for g in ("good", "soft", "heavy")}
+    out = [f"COURSE REPORT · {want.upper()} · every jumps race 2016-26: {nr:,} races ({gcount['good']} good, "
+           f"{gcount['soft']} soft, {gcount['heavy']} heavy) · {n:,} runners",
+           "  each line: GOOD | SOFT | HEAVY - win % · A/E vs the bookies' SP (1.00 = priced right, above = underrated)",
+           "  ALL RUNNERS: " + " | ".join(f"{g} {cell(goingg == g)}" for g in ("good", "soft", "heavy"))]
+    for sec, items in cats.items():
+        out.append(f"  {sec}:")
+        for lab, m in items.items():
+            out.append(f"    {lab:30} " + " | ".join(cell(m & (goingg == g)) for g in ("good", "soft", "heavy")))
+    # trainers
+    tids = np.array([r[6] or "" for r in rows])
+    tr = []
+    for t in set(tids):
+        m = (tids == t) & ok
+        if t and m.sum() >= 40:
+            tr.append((won[m].sum() / q[m].sum(), t, int(m.sum()), int(won[m].sum())))
+    tr.sort(reverse=True)
+    names = trainer_names or {}
+    out.append("  TRAINERS (40+ runners here, all ground) - best and worst A/E:")
+    for ae, t, k, w in tr[:8]:
+        out.append(f"    {names.get(t, t)[:28]:28} {w}/{k} won ({w / k:.0%}) · A/E {ae:.2f}")
+    out.append("    ...")
+    for ae, t, k, w in tr[-4:]:
+        out.append(f"    {names.get(t, t)[:28]:28} {w}/{k} won ({w / k:.0%}) · A/E {ae:.2f}")
+    out.append(f"  years covered: {yr.min()}-{yr.max()} · ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
