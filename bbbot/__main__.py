@@ -778,6 +778,20 @@ def cmd_histdl(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     hist = History(str(base / "history.sqlite"))
     api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
+    probe = next((a.split("=")[1] for a in sys.argv if a.startswith("--probe=")), None)
+    if probe:  # does our plan give old results WITH comments in running? (reads only, saves nothing)
+        try:
+            data = api._get("/v1/results", start_date=probe, end_date=probe, region=["gb", "ire"], limit=50)
+        except Exception as e:  # noqa: BLE001
+            print(f"{probe}: refused - {str(e)[:200]}")
+            return
+        rs = data.get("results") or []
+        runners = [rn for rc in rs for rn in rc.get("runners") or []]
+        withc = [rn for rn in runners if (rn.get("comment") or "").strip()]
+        print(f"{probe}: {len(rs)} races, {len(runners)} runners, {len(withc)} with comments in running")
+        if withc:
+            print("  e.g.", withc[0].get("horse"), "-", withc[0].get("comment"))
+        return
     t = time.time()
     n = hist.download(api)
     total = hist.db.execute("SELECT COUNT(*) FROM races").fetchone()[0]
