@@ -149,3 +149,30 @@ def test_rule5_style_switch(tmp_path):
     out = rules.run5(h, {})
     line = [ln for ln in out.split("ALL JUMPS:")[1].splitlines() if "USUALLY UP WITH THE PACE, dropped" in ln][0]
     assert "n120" in line and "ROI +" in line
+
+
+def test_rule6_pattern(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    bf = []
+    for r in range(60):
+        ds = [f"2024-0{m}-{1 + r % 9:02d}" for m in (1, 2, 3)]
+        X, Y = f"X{r}", f"Y{r}"
+        plan = ((f"A{r}", ds[0], [(X, 1, "F"), (Y, 2, "H")]), (f"B{r}", ds[1], [(Y, 1, "P"), (X, 2, "H")]),
+                (f"C{r}", ds[2], [(X, 1, "P"), (Y, 2, "H")]))
+        for rid, d, field in plan:
+            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going)"
+                         " VALUES (?,?,?,?,?,?,?,?,?)", (rid, d, d, "Hurdle", 1, "Class 4", "GB", "Exeter", "Good"))
+            for hid, pos, st in field:
+                h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr, style) VALUES (?,?,?,?,0,1,?)",
+                             (rid, hid, hid.lower(), pos, st))
+                bf.append((rid, hash(hid) % 10000, d, "Exeter", d, hid.lower(), 6.0, int(pos == 1), 8.0, 5, 7.0, 1,
+                           6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.run6(h, {})
+    line = [ln for ln in out.splitlines() if "pattern + backed since 10am" in ln][0]
+    assert "n60" in line and "ROI +" in line

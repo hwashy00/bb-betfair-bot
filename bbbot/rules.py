@@ -373,6 +373,62 @@ def run5(hist, horse_names: dict) -> str:
     return "\n".join(out)
 
 
+def won_front_then_dropped(races, seqs, o) -> dict:
+    """RULE 6 (Harry): two runs ago WON racing up with the pace (front/prominent), last time HELD UP / midfield and
+    beaten - and today (does the market back it?). 2024+ (styles from the comments)."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    f = {"pattern": np.zeros(n, bool), "known": np.zeros(n, bool)}
+    for hid, sq in seqs.items():
+        for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
+            if dstr < "2024-01-01" or races[rid_j][2] == "F" or j < 2:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            a, b = sq[j - 2], sq[j - 1]
+            if not (a[0] < b[0] < dj):
+                continue
+            ma = next((x for x in races[a[1]][4] if x[0] == hid), None)
+            mb = next((x for x in races[b[1]][4] if x[0] == hid), None)
+            if not ma or not mb or not ma[3] or not mb[3]:
+                continue
+            f["known"][i] = True
+            if ma[1] == 1 and ma[3] in PACE and mb[3] in BACK and mb[1] not in (None, 1):
+                f["pattern"][i] = True
+    return f
+
+
+def run6(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    f = won_front_then_dropped(races, seqs, o)
+    ln = steam.reporter(o)
+    p30, p60, p10 = o["p30"], o["p60"], o["p10"]
+    s60 = np.where((p60 > 1) & (p30 > 1), p60 / np.where(p30 > 1, p30, 1), 0.0)
+    s10 = np.where((p10 > 1) & (p30 > 1), p10 / np.where(p30 > 1, p30, 1), 0.0)
+    band = (p30 >= 4) & (p30 <= 21) & f["known"]
+    pat = band & f["pattern"]
+    out = ["RULE 6 - WON FROM THE FRONT, THEN HELD UP AND BEATEN, NOW BACKED? (Harry) · all GB/IRE jumps 2024-26 · "
+           "bet at the 30-min Betfair price, 3/1-20/1 · 'backed' = price shortening before 30 min",
+           ln(band, "(every runner with styles known - baseline)", minn=30),
+           ln(pat, "THE PATTERN (any market move)", minn=30),
+           ln(pat & (s10 >= 1.15), "pattern + backed since 10am (15%+)", minn=30),
+           ln(pat & (s60 >= 1.10), "pattern + backed 60->30 min (10%+)", minn=30),
+           ln(pat & ((s10 >= 1.15) | (s60 >= 1.10)), "pattern + backed either way", minn=30),
+           ln(pat & (s10 > 0) & (s10 < 1.0) & ((s60 == 0) | (s60 <= 1.0)), "pattern but DRIFTING", minn=30),
+           "  for comparison - any horse backed the same way (no pattern):",
+           ln(band & ~f["pattern"] & (s10 >= 1.15), "backed since 10am (15%+)", minn=30),
+           ln(band & ~f["pattern"] & (s60 >= 1.10), "backed 60->30 min (10%+)", minn=30)]
+    hh = np.char.startswith(o["kind"].astype(str), "Hurdle handicap")
+    out.append("  same in HANDICAP HURDLES (where the steamer edge was):")
+    out.append(ln(pat & hh, "the pattern", minn=20))
+    out.append(ln(pat & hh & ((s10 >= 1.15) | (s60 >= 1.10)), "pattern + backed", minn=20))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)
