@@ -361,3 +361,41 @@ def run(hist, horse_names: dict) -> str:
         out.append(ln((p30 >= lo) & (p30 < hi) & (s60 >= 1.20), lab))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def reporter(o: dict):
+    """The standard one-rule report on the steam.load() arrays: ln(mask, label, price=30-min price)."""
+    n = len(o["won"])
+    y, p30 = o["won"].astype(float), o["p30"]
+    yr, mon = o["day"] // 10000, o["day"] // 100
+    mk = o["mkt"]
+    st = np.flatnonzero(np.r_[True, mk[1:] != mk[:-1]])
+    sz = np.diff(np.append(st, n))
+    allp = np.minimum.reduceat((p30 > 1).astype(int), st).astype(bool)
+    inv = np.where(p30 > 1, 1 / np.where(p30 > 1, p30, 1), 0)
+    tot = np.add.reduceat(inv, st)
+    q30 = np.where(np.repeat(allp, sz), inv / np.repeat(np.where(tot > 0, tot, 1), sz), np.nan)
+
+    def pl(m, price):
+        return np.where(y[m] > 0, (price[m] - 1) * (1 - COMM), -1.0)
+
+    def ln(m, lab, price=p30, years=False, minn=100):
+        k = int(m.sum())
+        if k < minn:
+            return f"    {lab:46} n{k} (too few)"
+        r = pl(m, price)
+        r1 = pl(m, tick_down(price))
+        ok = m & ~np.isnan(q30)
+        ae = f"A/E {y[ok].sum() / q30[ok].sum():.2f} · " if ok.sum() >= 100 and price is p30 else ""
+        yrs = sorted(set(yr[m]))
+        up = sum(1 for yy in yrs if r[yr[m] == yy].sum() > 0)
+        mons = sorted(set(mon[m]))
+        upm = sum(1 for mm in mons if r[mon[m] == mm].sum() > 0)
+        hold = m & (yr >= 2025)
+        h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 else ""
+        s = (f"    {lab:46} n{k:<7} {ae}ROI {r.mean():+.1%} · 1 tick worse {r1.mean():+.1%} · winning years "
+             f"{up}/{len(yrs)} · months {upm}/{len(mons)}{h}")
+        if years:
+            s += "\n      by year: " + " | ".join(f"{yy} {r[yr[m] == yy].mean():+.0%}" for yy in yrs)
+        return s
+    return ln
