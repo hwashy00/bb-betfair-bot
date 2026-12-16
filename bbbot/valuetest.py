@@ -907,26 +907,36 @@ def _novice_chase_section(d, flat, offs, p_form, sp, bsp, won, race, day, fit_en
         return ["", "NOVICE CHASES: no novice/beginners' chase race type found in the factors"]
     novset = set(nov)
     n_all = len(won)
-    is_nov = np.zeros(n_all, bool)
-    for i in np.flatnonzero((day >= fit_end) & (sp > 1)):
+    nov_all = np.zeros(n_all, bool)
+    for i in np.flatnonzero(sp > 1):
         if (not (d.cband and "non-handicap" not in d.cband[i])
                 and any(int(t) in novset for t in flat[offs[i]:offs[i + 1]])):
-            is_nov[i] = True
+            nov_all[i] = True
+    is_nov = nov_all & (day >= fit_end)
+    # a DEDICATED novice chase model: trained only on novice/beginners'/maiden chases up to the cut-off
+    p_ded, ded_note = _novice_model(d, flat, offs, won, race, day, nov_all, fit_end)
     blend_m, exam_m = is_nov & (day < blend_end), is_nov & (day >= blend_end)
     out = ["", f"NOVICE CHASES (Harry) - every runner in novice/beginners'/maiden chases (non-handicap) · "
                f"{', '.join(d.names[i].split(' = ')[1] for i in nov)} · market = SP (every runner has one)",
            f"  blend year (Mar-Dec 2025): {int(blend_m.sum())} runners · exam (2026): {int(exam_m.sum())} runners"]
     if blend_m.sum() < 200 or exam_m.sum() < 200:
         return out + ["  too few runners for a fair test"]
-    def X(m):
-        return np.column_stack([_logit(1 / sp[m]), _logit(np.clip(p_form[m], 1e-4, 0.98))])
-    wb = _logistic(X(blend_m), won[blend_m].astype(float))
-    p_ours = _pred(wb, X(exam_m))
     y = won[exam_m].astype(float)
     p_sp = np.clip(1 / sp[exam_m], 1e-4, 0.98)
-    out.append(f"  accuracy on 2026 (lower = better): SP {_ll(p_sp, y):.4f} · form only "
-               f"{_ll(np.clip(p_form[exam_m], 1e-4, 0.98), y):.4f} · OUR ODDS (form + SP) {_ll(p_ours, y):.4f} · "
-               f"form weight {wb[2] if len(wb) > 2 else wb[-1]:.2f}")
+    out.append(f"  {ded_note}")
+
+    def X(m, pf):
+        return np.column_stack([_logit(1 / sp[m]), _logit(np.clip(pf[m], 1e-4, 0.98))])
+    res = {}
+    for lab, pf in (("GENERAL jumps model", p_form), ("DEDICATED novice chase model", p_ded)):
+        if pf is None:
+            continue
+        wb = _logistic(X(blend_m, pf), won[blend_m].astype(float))
+        res[lab] = _pred(wb, X(exam_m, pf))
+        out.append(f"  {lab:29} accuracy 2026: form only {_ll(np.clip(pf[exam_m], 1e-4, 0.98), y):.4f} · "
+                   f"form + SP {_ll(res[lab], y):.4f} vs SP alone {_ll(p_sp, y):.4f} · form weight {wb[2]:+.2f}"
+                   " (0 or below = adds nothing)")
+    p_ours = res.get("DEDICATED novice chase model", res.get("GENERAL jumps model"))
     spx, bx = sp[exam_m], bsp[exam_m]
     for lo, hi, lab in ((1.0, 1000, "every price"), (5.0, 20.0, "4/1-19/1")):
         for gap in (1.10, 1.25):
@@ -955,6 +965,46 @@ def _novice_chase_section(d, flat, offs, p_form, sp, bsp, won, race, day, fit_en
         roi = np.where(won[js] > 0, sp[js] - 1, -1.0).mean()
         out.append(f"    {nm[:78]:78} n{len(js):<5} A/E {ae:.2f} · at SP {roi:+.0%}")
     return out
+
+
+def _novice_model(d, flat, offs, won, race, day, nov_all, fit_end, min_count: int = 40):
+    """Conditional logit trained ONLY on novice/beginners'/maiden chase races before the cut-off. Returns form
+    probabilities for every novice chase runner after it (softmax within each race), and a note with its size and
+    strongest factors."""
+    tr = np.flatnonzero(nov_all & (day < fit_end))
+    te = np.flatnonzero(nov_all & (day >= fit_end))
+    if len(tr) < 2000 or len(te) < 200:
+        return None, f"DEDICATED model: too few novice chase runners to train ({len(tr)})"
+
+    def grouped(idx):
+        idx = idx[np.lexsort((idx, race[idx]))]
+        r = race[idx]
+        st = np.flatnonzero(np.r_[True, r[1:] != r[:-1]])
+        return idx, st
+    tr, tr_st = grouped(tr)
+    ok = np.add.reduceat(won[tr], tr_st) == 1  # races with exactly one winner among our runners
+    sizes = np.diff(np.append(tr_st, len(tr)))
+    tr = np.concatenate([tr[tr_st[k]:tr_st[k] + sizes[k]] for k in np.flatnonzero(ok)])
+    tr, tr_st = grouped(tr)
+    run_of = np.repeat(np.arange(len(won)), np.diff(offs))
+    in_tr = np.zeros(len(won), bool)
+    in_tr[tr] = True
+    cnt = np.bincount(flat[in_tr[run_of]], minlength=len(d.names))
+    keep = np.array([i for i in np.flatnonzero(cnt >= min_count) if not d.names[i].startswith("price =")
+                     and not d.names[i].startswith("race type (all runners)")], dtype=int)
+    kc = np.full(len(d.names), -1)
+    kc[keep] = np.arange(len(keep))
+    rows, cols = _design(d, tr, kc, flat, offs)
+    w = fit_form(rows, cols, len(tr), len(keep), won[tr], tr_st)
+    te, te_st = grouped(te)
+    r2, c2 = _design(d, te, kc, flat, offs)
+    p = np.zeros(len(won))
+    p[te] = _softmax_by_race(_scores(r2, c2, len(te), w), te_st)
+    top = sorted(range(len(keep)), key=lambda j: -abs(w[j]))[:10]
+    note = (f"DEDICATED novice chase model: trained on {len(tr):,} novice chase runners (2016 - cut-off), "
+            f"{len(keep)} factors. Strongest: " + " | ".join(f"×{math.exp(w[j]):.2f} {d.names[int(keep[j])][:55]}"
+                                                            for j in top))
+    return p, note
 
 
 def _track_bias_section(d, flat, offs, ii, keep, w, y, fs, pb, bsp, exam, samp) -> list[str]:
