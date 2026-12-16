@@ -365,7 +365,13 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
         extra = ""
         if at:
             plb = np.where(y[m] > 0, (bs[m] - 1) * (1 - COMM), -1.0)
-            extra = f" · at BSP {plb.mean():+.1%} · shortened by the off {(bs[m] < wp[m]).mean():.0%}"
+            # TRADE: back at the 30-min price, lay the same horse at BSP -> locked profit = price/BSP - 1 per
+            # point, whatever wins (commission on a winning trade only)
+            tr = wp[m] / bs[m] - 1
+            tr = np.where(tr > 0, tr * (1 - COMM), tr)
+            extra = (f" · at BSP {plb.mean():+.1%} · shortened by the off {(bs[m] < wp[m]).mean():.0%}"
+                     f" · TRADE back {px}/lay BSP {tr.mean():+.2%} per bet (winning months "
+                     f"{sum(1 for mm in sorted(set(mon[m])) if tr[mon[m] == mm].sum() > 0)}/{len(set(mon[m]))})")
         return (f"    {lab:34} n{k:<5} won {int(y[m].sum()):<4} A/E {y[m].sum() / q[m].sum():.2f} · ROI at {px} "
                 f"{pl.mean():+.1%} ({pl.sum():+.0f}pt) · {ys} · winning months {up}/{len(mons)}{extra}")
     band = (wp >= 4) & (wp <= 21)
