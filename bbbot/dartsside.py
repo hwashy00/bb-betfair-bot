@@ -10,7 +10,7 @@ then every pass prices them with OUR numbers and logs any back price that beats 
   TOTAL SETS     chance of over/under the line                               (backtest: no edge, lean only)
   MOST 180s      player 180s per leg (last 20 Statorium matches) x expected legs, Poisson (the raw model that
                  tested A/E 1.26 at 20%+ edge, 2024+)
-  TOTAL 180s     same rates x K180 (the model ran ~14% low) with extra spread (R180); Overs logged but never
+  TOTAL 180s     same rates x K180 (raw rates run ~13% HIGH on legs events) with extra spread (R180); Overs logged but never
                  alerted - Overs lost in every test
 Logs edges >= LOG_AT (ds_pick in darts.sqlite), Telegram at ALERT[kind], keeps the last back price before the off
 (closing line value) and settles from the closed market. Weekly report by market type."""
@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 LOG_AT = 1.05
 ALERT = {"m180": 1.20, "t180_under": 1.10, "tsets": 1.15, "cs": 1.30}
-K180, R180 = 1.137, 3
+K180, R180 = 0.87, 3  # k from darts180 calibration on LEGS events (was 1.137 while sets scores were read as legs)
 LEGS_PER_SET = 4.1
 LO, HI, CS_HI = 1.3, 10.0, 30.0
 _CS = re.compile(r"^(.*\S)\s+(\d+)\s*-\s*(\d+)$")
@@ -343,7 +343,7 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
     out = [f"🧮 MATCH BREAKDOWN · {now:%a %H:%M} UTC",
            "ours = the price our numbers say is fair · mkt = best back on Betfair now",
            "✅ BET = tested edge (Most 180s 20%+, Total 180s Unders 10%+) · ⚪ = untested lean",
-           "expected 180s = each player's 180s per leg x expected legs (x1.14 calibration)"]
+           "expected 180s = each player's 180s per leg x expected legs (x0.87 calibration)"]
     for m in sorted(mk, key=lambda x: x["start"] or now):
         b = books.get(m["market_id"])
         s = side.get(m.get("event_id", ""))
