@@ -122,3 +122,30 @@ def test_rule4_runs(tmp_path):
     sec = out.split("TODAY AT AN EXETER-TYPE TRACK · GOOD GROUND")[1]
     line = [ln for ln in sec.splitlines() if "beaten 25+ lengths" in ln][0]
     assert "n150" in line and "ROI +" in line
+
+
+def test_rule5_style_switch(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE pstyle (race_id TEXT, horse_id TEXT, style TEXT)")
+    bf = []
+    for r in range(120):
+        d1, d2 = f"2024-0{1 + r % 5}-{1 + r % 9:02d}", f"2024-0{1 + r % 5}-{15 + r % 9:02d}"
+        X, Y = f"X{r}", f"Y{r}"
+        for rid, d, field in ((f"A{r}", d1, [(Y, 1, "P"), (X, 2, "H")]), (f"B{r}", d2, [(X, 1, "P"), (Y, 2, "P")])):
+            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going)"
+                         " VALUES (?,?,?,?,?,?,?,?,?)", (rid, d, d, "Hurdle", 1, "Class 4", "GB", "Exeter", "Good"))
+            for hid, pos, st in field:
+                h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr, style) VALUES (?,?,?,?,0,1,?)",
+                             (rid, hid, hid.lower(), pos, st))
+                h.db.execute("INSERT INTO pstyle VALUES (?,?,?)", (rid, hid, "P"))
+                bf.append((rid, hash(hid) % 10000, d, "Exeter", d, hid.lower(), 6.0, int(pos == 1), 6.0, 5, 6.0, 1,
+                           6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.run5(h, {})
+    line = [ln for ln in out.split("ALL JUMPS:")[1].splitlines() if "USUALLY UP WITH THE PACE, dropped" in ln][0]
+    assert "n120" in line and "ROI +" in line

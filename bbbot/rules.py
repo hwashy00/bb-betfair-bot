@@ -44,11 +44,11 @@ def _career(db, horse_names: dict):
     from .courses import group
     from .courses import _clean
     q = ("SELECT ra.race_id, ra.date, ra.cls, ra.grade, ra.region, ra.type, ra.hcap, ru.horse_id, ru.horse, ru.pos, ru.nf,"
-         " ra.course, ra.going, ru.ovr"
+         " ra.course, ra.going, ru.ovr, ru.style"
          " FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2014-06-01' AND ru.horse_id IS NOT NULL"
          " ORDER BY ru.horse_id, ra.date, ra.off")
     ords: dict = {}
-    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr in db.execute(q):
+    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr, style in db.execute(q):
         d = d[:10]
         if d not in ords:
             ords[d] = date.fromisoformat(d).toordinal()
@@ -57,7 +57,7 @@ def _career(db, horse_names: dict):
                           [], group(str(course or ""), str(typ or "")), _clean(str(course or "")),
                           going_group(going))
         p = pos if pos is not None and not nf else None
-        races[rid][4].append((hid, p, 0.0 if p == 1 else ovr))
+        races[rid][4].append((hid, p, 0.0 if p == 1 else ovr, style or ""))
         seqs.setdefault(hid, []).append((ords[d], rid, p, d, horse_names.get(hid) or _norm(horse)))
     return races, seqs
 
@@ -98,7 +98,7 @@ def hot_form_twist(races, seqs, o) -> dict:
                 k -= 1
                 if pk is None:
                     continue
-                for bh, bp, _bo in races[rid_k][4]:
+                for bh, bp, _bo, *_ in races[rid_k][4]:
                     if bh == hid or (bp is not None and bp <= pk):
                         continue  # only horses that finished BEHIND ours (or didn't finish)
                     nx = nxt.get((rid_k, bh))
@@ -129,7 +129,7 @@ def hot_form_v2(races, seqs, o) -> dict:
     # did each race's WINNER win its next race too (and when)?
     winner_next = {}
     for rid, r in races.items():
-        w = next((h for h, p, _o in r[4] if p == 1), None)
+        w = next((x[0] for x in r[4] if x[1] == 1), None)
         if w:
             nx = nxt.get((rid, w))
             if nx and nx[2] == 1:
@@ -154,7 +154,7 @@ def hot_form_v2(races, seqs, o) -> dict:
                 k -= 1
                 if pk is None:
                     continue
-                for bh, bp, _bo in races[rid_k][4]:
+                for bh, bp, _bo, *_ in races[rid_k][4]:
                     if bh == hid or (bp is not None and bp <= pk):
                         continue
                     nx = nxt.get((rid_k, bh))
@@ -164,7 +164,7 @@ def hot_form_v2(races, seqs, o) -> dict:
                     if r2[1] is None or r2[1] > L:
                         continue  # B's next run must be at today's grade or better
                     bpos = nx[2]
-                    bovr = next((o_ for h_, p_, o_ in r2[4] if h_ == bh), None)
+                    bovr = next((x[2] for x in r2[4] if x[0] == bh), None)
                     if bpos == 1:
                         f["won"][i] = True
                     elif bpos is not None and (bpos == 2 or (bovr is not None and bovr <= 3)):
@@ -298,6 +298,77 @@ def run4(hist, horse_names: dict) -> str:
                               and today_lab.startswith("TODAY AT AN")))
                 out.append(ln(wm & lost & f["back3"], "  finished in the back third"))
                 out.append(ln(wm & ~f["last_fin"], "  pulled up / fell / unseated"))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
+
+
+PACE = {"F", "P"}
+BACK = {"M", "H"}
+
+
+def style_switch(db, races, seqs, o) -> dict:
+    """RULE 5 (Harry, Got A Dream): a horse that USUALLY races up with the pace (front/prominent in its runs before)
+    was dropped out (midfield/held up) LAST TIME and got beaten - and the reverse. Running styles come from the
+    comments in running, so 2024 onwards only. 'Usual' = its usual style before that last run (previous runs)."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    usual = {}
+    try:
+        for rid, hid, st in db.execute("SELECT race_id, horse_id, style FROM pstyle"):
+            usual[(rid, hid)] = st
+    except Exception:  # noqa: BLE001
+        pass
+    keys = ("known", "pace_dropped", "pace_kept", "back_pushed", "back_kept", "pace_dropped_won")
+    f = {k: np.zeros(n, bool) for k in keys}
+    f["code"] = np.full(n, "?", dtype="<U1")
+    f["hcap"] = np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
+            if dstr < "2024-01-01" or races[rid_j][2] == "F" or j == 0:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            last = sq[j - 1]
+            if last[0] >= dj or races[last[1]][2] == "F":
+                continue
+            me = next((x for x in races[last[1]][4] if x[0] == hid), None)
+            u = usual.get((last[1], hid))
+            if not me or not u or me[1] is None or not me[3]:
+                continue
+            f["known"][i] = True
+            f["code"][i] = races[rid_j][2]
+            f["hcap"][i] = bool(races[rid_j][3])
+            won_last = me[1] == 1
+            if u in PACE and me[3] in BACK:
+                f["pace_dropped_won" if won_last else "pace_dropped"][i] = True
+            elif u in PACE and me[3] in PACE and not won_last:
+                f["pace_kept"][i] = True
+            elif u in BACK and me[3] in PACE and not won_last:
+                f["back_pushed"][i] = True
+            elif u in BACK and me[3] in BACK and not won_last:
+                f["back_kept"][i] = True
+    return f
+
+
+def run5(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    f = style_switch(hist.db, races, seqs, o)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    out = ["RULE 5 - RIDDEN OUT OF ITS USUAL STYLE LAST TIME (Got A Dream) · all GB/IRE jumps, 2024-26 (comments in "
+           "running start in 2024) · last run finished, beaten · bet at the 30-min Betfair price, 3/1-20/1"]
+    for lab, m in (("ALL JUMPS", np.ones(len(p30), bool)), ("HURDLES", f["code"] == "H"), ("CHASES", f["code"] == "C"),
+                   ("HANDICAPS", f["hcap"])):
+        band = (p30 >= 4) & (p30 <= 21) & f["known"] & m
+        out.append(f"  {lab}:")
+        out.append(ln(band, "(every runner with styles known - baseline)", minn=50))
+        out.append(ln(band & f["pace_dropped"], "USUALLY UP WITH THE PACE, dropped out last time", minn=50))
+        out.append(ln(band & f["pace_kept"], "usually up with the pace, raced there, beaten", minn=50))
+        out.append(ln(band & f["back_pushed"], "USUALLY HELD UP, pushed up with the pace last time", minn=50))
+        out.append(ln(band & f["back_kept"], "usually held up, held up, beaten", minn=50))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
 
