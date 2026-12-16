@@ -32,13 +32,27 @@ def _is_novice(rtype, typ, hcap) -> bool:
     return code(typ or "") == "C" and not hcap and any(w in rt for w in ("novice", "beginner", "maiden"))
 
 
-def collect(db) -> tuple[list[dict], dict]:
+def _norm(x) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(x or "").lower()))
+
+
+def betfair_map(db) -> dict:
+    """(date, normalised name) -> (BSP, pre-off weighted average price) from Betfair's free daily files (bfsp)."""
+    if not _has(db, "bfsp"):
+        return {}
+    return {(d, _norm(n)): (b, w) for d, n, b, w in db.execute("SELECT date, name, bsp, ppwap FROM bfsp WHERE bsp > 1")}
+
+
+def collect(db, horse_names: dict | None = None) -> tuple[list[dict], dict]:
     """Every novice chase runner since 2016 with Harry's flags. Careers loaded only for horses that ran in one."""
     horses = [h for (h,) in db.execute(
         "SELECT DISTINCT r.horse_id FROM runs r JOIN races2 ra USING(race_id) WHERE ra.type LIKE '%chase%' AND"
         " COALESCE(ra.hcap,0)=0 AND (ra.rtype LIKE '%novice%' OR ra.rtype LIKE '%beginner%' OR ra.rtype LIKE"
         " '%maiden%') AND r.horse_id IS NOT NULL")]
     sire = dict(db.execute("SELECT horse_id, sire FROM horsesire")) if _has(db, "horsesire") else {}
+    bf = betfair_map(db)
+    names = horse_names or {}
     out = []
     # columns: 0 date 1 type 2 rtype 3 hcap 4 dist 5 course 6 pos 7 ovr 8 nf 9 err 10 sp 11 bsp 12 trainer 13 race_id
     q = ("SELECT ra.date, ra.type, ra.rtype, ra.hcap, ra.dist, ra.course, r.pos, r.ovr, r.nf, r.err, r.sp, r.bsp,"
@@ -91,7 +105,9 @@ def collect(db) -> tuple[list[dict], dict]:
                 fl.add(DISLIKES[0])
             if t[4] and t[4] <= 18 and good_h and all(p[4] >= 20 for p in good_h):
                 fl.add(DISLIKES[1])
-            out.append({"date": t[0], "sp": t[10], "bsp": t[11], "won": t[6] == 1, "trainer": t[12],
+            bfp = bf.get((t[0], names.get(hid, ""))) if names.get(hid) else None
+            out.append({"date": t[0], "sp": t[10], "bsp": (bfp[0] if bfp else None) or t[11],
+                        "wap": bfp[1] if bfp else None, "won": t[6] == 1, "trainer": t[12],
                         "stage": stage, "flags": fl})
         if k % 5000 == 0:
             log.info("novice chases: %d/%d horses", k, len(horses))
@@ -138,8 +154,8 @@ def _line(rows) -> str:
             + " | ".join(per))
 
 
-def report(db, names: dict | None = None) -> str:
-    rows, rec = collect(db)
+def report(db, names: dict | None = None, horse_names: dict | None = None) -> str:
+    rows, rec = collect(db, horse_names)
     if not rows:
         return "No novice chase runners found - is the factor index built?"
     out = [f"HARRY'S NOVICE CHASE CHECKLIST - every novice/beginners'/maiden chase runner (non-handicap, first 3 chases)"
@@ -159,6 +175,7 @@ def report(db, names: dict | None = None) -> str:
             out.append(f"  ✅ {need}+ likes, no dislikes{'':20} {_line(sel)}")
         out.append("")
     out += model_section(rows)
+    out += betfair_section(rows)
     out.append("")
     top = sorted(((t, a) for t, a in rec.items() if t and a[0] >= 40), key=lambda x: -x[1][1] / x[1][2])[:12]
     out.append("Yards best with novice chasers (whole period, 40+ runners, A/E vs SP):")
@@ -226,4 +243,73 @@ def model_section(rows) -> list[str]:
                             for y in ("2025", "2026") if (m & (yr == y)).sum() >= 10)
             out.append(f"    {lab:9} {gap - 1:>4.0%}+ shorter: n{k:<4} won {int(yte[m].sum()):<3} · SP {r_sp:+.0%} · "
                        f"BSP {r_b:+.0%} (n{int(hb.sum())}) · {by}")
+    return out
+
+
+def betfair_section(rows) -> list[str]:
+    """The same idea on BETFAIR: market = BSP (no bookie margin), bets taken at Betfair's pre-off weighted average
+    price (mostly the last few minutes - the nearest thing to '10 min before' for every runner) and at BSP."""
+    import math
+
+    import numpy as np
+    feats = LIKES + DISLIKES
+    rs = [r for r in rows if r["bsp"] and r["bsp"] > 1]
+    n_wap = sum(1 for r in rs if r.get("wap"))
+    out = ["", f"HARRY'S NOVICE MODEL ON BETFAIR - market = BSP · {len(rs):,} novice chase runners with a BSP "
+               f"({n_wap:,} with Betfair's pre-off average price)"]
+    tr = [r for r in rs if r["date"] < "2025"]
+    te = [r for r in rs if r["date"] >= "2025"]
+    if len(tr) < 1000 or len(te) < 300:
+        return out + [f"  too few with a BSP (train {len(tr)}, test {len(te)}) - is the Betfair download (bfsp) done?"]
+
+    def X(sub):
+        return np.array([[math.log((1 / r["bsp"]) / max(1e-6, 1 - 1 / r["bsp"]))]
+                         + [1.0 if f in r["flags"] else 0.0 for f in feats] for r in sub])
+
+    def fit(Xm, y, ridge=2.0, iters=40):
+        Xm = np.column_stack([np.ones(len(y)), Xm])
+        w = np.zeros(Xm.shape[1])
+        for _ in range(iters):
+            p = 1 / (1 + np.exp(-Xm @ w))
+            g = Xm.T @ (p - y) + ridge * np.r_[0, w[1:]]
+            h = (Xm * (p * (1 - p))[:, None]).T @ Xm + ridge * np.eye(len(w))
+            w -= np.linalg.solve(h, g)
+        return w
+
+    def pred(w, Xm):
+        return 1 / (1 + np.exp(-(np.column_stack([np.ones(len(Xm)), Xm]) @ w)))
+
+    def ll(p, y):
+        p = np.clip(p, 1e-6, 1 - 1e-6)
+        return float(-(y * np.log(p) + (1 - y) * np.log(1 - p)).mean())
+    ytr = np.array([r["won"] for r in tr], float)
+    yte = np.array([r["won"] for r in te], float)
+    w0, w = fit(X(tr)[:, :1], ytr), fit(X(tr), ytr)
+    p0, p = pred(w0, X(te)[:, :1]), pred(w, X(te))
+    out.append(f"  trained on {len(tr):,} runners to 2024, tested on {len(te):,} in 2025-26 · accuracy: BSP alone "
+               f"{ll(p0, yte):.4f} · BSP + your rules {ll(p, yte):.4f}")
+    out.append("  what each rule is worth on top of BSP (×odds of winning):")
+    for f, wt in sorted(zip(feats, w[2:]), key=lambda x: -x[1]):
+        out.append(f"    ×{math.exp(wt):.2f}  {f}")
+    bsp = np.array([r["bsp"] for r in te])
+    wap = np.array([r.get("wap") or 0 for r in te])
+    yr = np.array([r["date"][:4] for r in te])
+    out.append("  BETS 2025-26 - back when our price is X% shorter than the Betfair price · ROI at the pre-off average"
+               " price · at BSP (2% commission):")
+    for lo, hi, lab in ((1.0, 1e9, "any price"), (3.0, 13.0, "2/1-12/1"), (13.0, 51.0, "12/1-50/1")):
+        for gap in (1.05, 1.10, 1.20, 1.30):
+            m = (p * bsp >= gap) & (bsp >= lo) & (bsp < hi)
+            k = int(m.sum())
+            if k < 20:
+                continue
+            r_b = np.where(yte[m] > 0, (bsp[m] - 1) * 0.98, -1.0)
+            hw = m & (wap > 1)
+            r_w = np.where(yte[hw] > 0, (wap[hw] - 1) * 0.98, -1.0).mean() if hw.sum() >= 10 else float("nan")
+            by = " | ".join(f"{y} n{int((m & (yr == y)).sum())} BSP "
+                            f"{np.where(yte[m & (yr == y)] > 0, (bsp[m & (yr == y)] - 1) * 0.98, -1.0).mean():+.0%}"
+                            for y in ("2025", "2026") if (m & (yr == y)).sum() >= 10)
+            out.append(f"    {lab:9} {gap - 1:>4.0%}+ shorter: n{k:<4} won {int(yte[m].sum()):<3} · pre-off avg "
+                       f"{r_w:+.0%} (n{int(hw.sum())}) · BSP {r_b.mean():+.0%} · {by}")
+    base = np.where(yte > 0, (bsp - 1) * 0.98, -1.0).mean()
+    out.append(f"  (baseline: every novice chase runner 2025-26 at BSP {base:+.0%})")
     return out

@@ -1321,12 +1321,25 @@ def cmd_novicechase(cfg: Config) -> None:
     from .history import History
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
-    names = {}
+    import json
+    import zlib
+    names, horses = {}, {}
     for _d, rc in h.races():
         for rn in rc.get("runners") or []:
             if rn.get("trainer_id") and rn.get("trainer"):
                 names[rn["trainer_id"]] = rn["trainer"]
-    print(novicechase.report(h.db, names))
+            if rn.get("horse_id") and rn.get("horse"):
+                horses[rn["horse_id"]] = novicechase._norm(rn["horse"])
+    try:  # stored Pro racecards: names for every carded horse (our career runs carry only the horse id)
+        for (raw,) in h.db.execute("SELECT raw FROM cards"):
+            for rn in json.loads(zlib.decompress(raw)).get("runners") or []:
+                if rn.get("horse_id") and rn.get("horse"):
+                    horses.setdefault(rn["horse_id"], novicechase._norm(rn["horse"]))
+                if rn.get("trainer_id") and rn.get("trainer"):
+                    names.setdefault(rn["trainer_id"], rn["trainer"])
+    except Exception:  # noqa: BLE001 - no cards table
+        pass
+    print(novicechase.report(h.db, names, horses))
 
 
 def cmd_bfsp(cfg: Config) -> None:
