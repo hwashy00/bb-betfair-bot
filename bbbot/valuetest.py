@@ -187,7 +187,11 @@ def bookie_prices(hist, when: str = "first") -> dict:
 
     from .oddshist import UK, _ensure, first_show, first_show_median, price_at
 
-    _ensure(hist.db)
+    import sqlite3
+    try:
+        _ensure(hist.db)
+    except sqlite3.OperationalError:  # another job holds the write lock - the tables exist already, we only read
+        pass
     offs = {}
     if when != "first":
         for rid, off in hist.db.execute("SELECT race_id, off FROM races2 WHERE date >= '2025-03-01'"):
