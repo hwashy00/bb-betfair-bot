@@ -158,8 +158,72 @@ def report(db, names: dict | None = None) -> str:
                    and not any(f in r["flags"] for f in DISLIKES)]
             out.append(f"  ✅ {need}+ likes, no dislikes{'':20} {_line(sel)}")
         out.append("")
+    out += model_section(rows)
+    out.append("")
     top = sorted(((t, a) for t, a in rec.items() if t and a[0] >= 40), key=lambda x: -x[1][1] / x[1][2])[:12]
     out.append("Yards best with novice chasers (whole period, 40+ runners, A/E vs SP):")
     for t, a in top:
         out.append(f"  {(names or {}).get(t, t)[:30]:30} n{a[0]:<4} won {a[1]:<3} A/E {a[1] / a[2]:.2f}")
     return "\n".join(out)
+
+
+def model_section(rows) -> list[str]:
+    """Harry's rules as a small model: logistic regression of win on [market (log-odds of 1/SP), each like/dislike],
+    trained 2016-2024, tested 2025-26. It learns how much each rule should SHIFT the market's price."""
+    import math
+
+    import numpy as np
+    feats = LIKES + DISLIKES
+
+    def X(rs):
+        return np.array([[math.log((1 / r["sp"]) / max(1e-6, 1 - 1 / r["sp"]))]
+                         + [1.0 if f in r["flags"] else 0.0 for f in feats] for r in rs])
+
+    def fit(Xm, y, ridge=2.0, iters=40):
+        Xm = np.column_stack([np.ones(len(y)), Xm])
+        w = np.zeros(Xm.shape[1])
+        for _ in range(iters):
+            p = 1 / (1 + np.exp(-Xm @ w))
+            g = Xm.T @ (p - y) + ridge * np.r_[0, w[1:]]
+            h = (Xm * (p * (1 - p))[:, None]).T @ Xm + ridge * np.eye(len(w))
+            w -= np.linalg.solve(h, g)
+        return w
+
+    def pred(w, Xm):
+        return 1 / (1 + np.exp(-(np.column_stack([np.ones(len(Xm)), Xm]) @ w)))
+
+    def ll(p, y):
+        p = np.clip(p, 1e-6, 1 - 1e-6)
+        return float(-(y * np.log(p) + (1 - y) * np.log(1 - p)).mean())
+    tr = [r for r in rows if r["date"] < "2025"]
+    te = [r for r in rows if r["date"] >= "2025"]
+    if len(tr) < 2000 or len(te) < 300:
+        return ["HARRY'S NOVICE MODEL: too few runners"]
+    ytr = np.array([r["won"] for r in tr], float)
+    yte = np.array([r["won"] for r in te], float)
+    w_mkt = fit(X(tr)[:, :1], ytr)
+    w = fit(X(tr), ytr)
+    p_mkt, p = pred(w_mkt, X(te)[:, :1]), pred(w, X(te))
+    out = ["", "HARRY'S NOVICE MODEL - SP + your rules only, trained 2016-2024, tested on 2025-26 (never seen):",
+           f"  accuracy 2025-26 (lower = better): SP alone {ll(p_mkt, yte):.4f} · SP + your rules {ll(p, yte):.4f}",
+           "  what each rule is worth, on top of the price (×odds of winning):"]
+    for f, wt in sorted(zip(feats, w[2:]), key=lambda x: -x[1]):
+        out.append(f"    ×{math.exp(wt):.2f}  {f}")
+    sp = np.array([r["sp"] for r in te])
+    bsp = np.array([r["bsp"] or 0 for r in te])
+    yr = np.array([r["date"][:4] for r in te])
+    out.append("  BETS - back when our price is X% shorter than SP (2025-26), at SP · BSP:")
+    for lo, hi, lab in ((1.0, 1e9, "any price"), (3.0, 13.0, "2/1-12/1")):
+        for gap in (1.05, 1.10, 1.20, 1.30):
+            m = (p * sp >= gap) & (sp >= lo) & (sp < hi)
+            k = int(m.sum())
+            if k < 20:
+                continue
+            r_sp = np.where(yte[m] > 0, sp[m] - 1, -1.0).mean()
+            hb = m & (bsp > 1)
+            r_b = np.where(yte[hb] > 0, (bsp[hb] - 1) * 0.98, -1.0).mean() if hb.sum() else float("nan")
+            by = " | ".join(f"{y} n{int((m & (yr == y)).sum())} {np.where(yte[m & (yr == y)] > 0, sp[m & (yr == y)] - 1, -1.0).mean():+.0%}"
+                            for y in ("2025", "2026") if (m & (yr == y)).sum() >= 10)
+            out.append(f"    {lab:9} {gap - 1:>4.0%}+ shorter: n{k:<4} won {int(yte[m].sum()):<3} · SP {r_sp:+.0%} · "
+                       f"BSP {r_b:+.0%} (n{int(hb.sum())}) · {by}")
+    return out
