@@ -1375,13 +1375,16 @@ def cmd_course(cfg: Config) -> None:
     from .history import History
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
-    names = {}
+    from .bftest import _norm
+    names, horses = {}, {}
     for _d, rc in h.races():
         for rn in rc.get("runners") or []:
             if rn.get("trainer_id") and rn.get("trainer"):
                 names[rn["trainer_id"]] = rn["trainer"]
+            if rn.get("horse_id") and rn.get("horse"):
+                horses[rn["horse_id"]] = _norm(rn["horse"])
     course = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "Exeter")
-    print(coursestats.run(h, course, names))
+    print(coursestats.run(h, course, names, horses))
 
 
 def cmd_rules(cfg: Config) -> None:
