@@ -118,8 +118,9 @@ def test_comp_match():
     assert not L._comp_match("world championship", "MODUS Super Series")
 
 
-def test_stats_card():
-    from bbbot import dartsstat
+def test_stats_card(monkeypatch):
+    from bbbot import dartsstat, darts180
+    monkeypatch.setattr(darts180, "RATE_MIN", 1)
     db = sqlite3.connect(":memory:")
     dartsstat.ensure(db)
     db.execute("INSERT INTO st_match (match_id, day, home, away, avg_h, avg_a, s180_h, s180_a, coacc_h, coacc_a, "
@@ -158,3 +159,22 @@ def test_report_closing_line_value():
                    "edge) VALUES (?,?,?,?,?,?,?,?,1,1.1)", (f"1.{i}", 1, "2027-01-01", back, 20.0, back, ltp, res))
     rep = dartslive.report(db)
     assert "closing line value: beat the last traded price before the off in 67%" in rep
+
+
+def test_180_rate_weighted_and_needs_ten_matches():
+    from bbbot import dartsstat, darts180
+    db = sqlite3.connect(":memory:")
+    dartsstat.ensure(db)
+    rows = [(i, "2026-%02d-%02d" % (1 + i // 28, 1 + i % 28), "Anna Smith", "Bob Jones", 0 if i < 20 else 10, 1,
+             6, 4, 10) for i in range(40)]
+    db.executemany("INSERT INTO st_match (match_id, day, home, away, s180_h, s180_a, score_h, score_a, legs) "
+                   "VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    st = L.player_stats(db)
+    # 20 blank then 20 matches at 1.0/leg, half-life 20: (1 - 0.5) / (1 - 0.25) = 2/3
+    # (the old flat last-20 rate would have said 1.0)
+    assert abs(st["anna smith"]["s180_leg"] - 2 / 3) < 1e-9 and st["anna smith"]["n180"] == 40
+    db2 = sqlite3.connect(":memory:")
+    dartsstat.ensure(db2)
+    db2.executemany("INSERT INTO st_match (match_id, day, home, away, s180_h, s180_a, score_h, score_a, legs) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)", rows[:darts180.RATE_MIN - 1])
+    assert L.player_stats(db2)["anna smith"]["s180_leg"] is None  # too few matches: no rate, no pick

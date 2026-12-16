@@ -123,8 +123,9 @@ def test_suspect_players():
     assert D.suspect(st, {"names": ("x y", "tom sykes")}) == "X Y"
 
 
-def test_sets_never_counted_as_legs_and_market_check():
-    from bbbot import dartslive, dartsstat
+def test_sets_never_counted_as_legs_and_market_check(monkeypatch):
+    from bbbot import dartslive, dartsstat, darts180
+    monkeypatch.setattr(darts180, "RATE_MIN", 1)
     db = sqlite3.connect(":memory:")
     dartsstat.ensure(db)
     db.executemany("INSERT INTO st_match (match_id, league, day, home, away, s180_h, s180_a, score_h, score_a, legs)"

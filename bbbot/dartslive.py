@@ -409,15 +409,23 @@ def player_stats(db, recent: int = STATS_RECENT) -> dict:
         n_legs = legs or (((gh or 0) + (ga or 0)) if not is_sets(league) else 0)
         for name, avg, s180, co in ((h, ah, sh, ch), (a, aa, sa, ca)):
             per.setdefault(norm(name), []).append((avg, s180, co, n_legs))
+    # 180s rate exactly as backtested in darts180.attach_rates: every earlier match, weighted to recent
+    # (half-life RATE_HL matches), and no rate until RATE_MIN matches with 180s data
+    from .darts180 import RATE_HL, RATE_MIN
+    dec = 0.5 ** (1 / RATE_HL)
     out = {}
     for name, ms in per.items():
         last = ms[-recent:]
         avgs = [x[0] for x in last if x[0]]
-        legs = sum(x[3] for x in last if x[1] is not None and x[3])
-        s180 = sum(x[1] for x in last if x[1] is not None and x[3])
+        s180 = legs = 0.0
+        n180 = 0
+        for x in ms:
+            if x[1] is not None and x[3]:
+                s180, legs, n180 = s180 * dec + x[1], legs * dec + x[3], n180 + 1
         cos = [x[2] for x in last if x[2]]  # 0 = not recorded, not a 0% night
-        out[name] = {"n": len(last), "avg": sum(avgs) / len(avgs) if avgs else None,
-                     "s180_leg": s180 / legs if legs else None, "co": sum(cos) / len(cos) if cos else None}
+        out[name] = {"n": len(last), "avg": sum(avgs) / len(avgs) if avgs else None, "n180": n180,
+                     "s180_leg": s180 / legs if legs and n180 >= RATE_MIN else None,
+                     "co": sum(cos) / len(cos) if cos else None}
     return out
 
 
