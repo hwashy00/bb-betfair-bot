@@ -34,5 +34,5 @@ def test_c45_walk_forward_finds_a_planted_edge(tmp_path, monkeypatch):
     monkeypatch.setattr(c45, "_collect_all", lambda hist: d)
     out = c45.run(h, {}, min_count=10)
     assert "CLASS 4/5 HANDICAP HURDLES" in out and "INTENT quick return" in out
-    best = [ln for ln in out.splitlines() if "10%+ better than BSP" in ln][0]
+    best = [ln for ln in out.splitlines() if "10%+ better than near-off" in ln][0]
     assert "ROI at BSP +" in best  # the planted edge (x2 chance at a flat 8/1) is found walk-forward
