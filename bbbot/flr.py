@@ -123,6 +123,8 @@ def load(db, horse_names: dict) -> dict:
     o["name"] = np.array(cols.pop("name"), dtype=object)
     o["fin"] = ~np.isnan(o["pos"]) & ~np.isnan(o["ovr"]) & ~np.isnan(o["wt"])
     o["n_races"], o["n_horses"] = len(rid_ix), len(hid_ix)
+    o["race_ids"] = list(rid_ix)  # index -> Racing API race_id
+    o["horse_ids"] = list(hid_ix)
     return o
 
 
@@ -386,5 +388,86 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
         out.append(f"  model bets 2025-26 walk-forward (vs {px} price):")
         for g in (1.05, 1.10, 1.20):
             out.append(line(band & test & (p_wf * wp >= g), f"ours {g - 1:.0%}+ better than {px}"))
+    if at:
+        out += front_runners(db, o, rows, keep, rs_start, rsz, rel, y, wp, bs, yr, mon, band)
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def _style_map(db, o, rows) -> dict:
+    """row -> the horse's usual running style BEFORE the race (F front / P prominent / M mid / H held up)."""
+    want = {o["race_ids"][int(o["race"][i])] for i in rows}
+    out = {}
+    try:
+        got = {}
+        for rid, hid, st in db.execute("SELECT race_id, horse_id, style FROM pstyle"):
+            if rid in want:
+                got[(rid, hid)] = st
+    except Exception:  # noqa: BLE001 - factorindex not built
+        return out
+    for i in rows:
+        st = got.get((o["race_ids"][int(o["race"][i])], o["horse_ids"][int(o["horse"][i])]))
+        if st:
+            out[int(i)] = st
+    return out
+
+
+def front_runners(db, o, rows, keep, rs_start, rsz, rel, y, wp, bs, yr, mon, band) -> list[str]:
+    """Harry: combine the form line with FRONT RUNNERS.
+    TRADE A (2016-26): back at the 30-min price, lay at BSP (locked before the off).
+    TRADE B (2023-26, needs Betfair's in-play low): back at the 30-min price and leave a lay at HALF the odds;
+      if it trades that low in running you're green (price/lay - 1 per point, whatever wins), if not the back bet
+      just stands (win or lose)."""
+    smap = _style_map(db, o, rows)
+    if not smap:
+        return ["  4. FRONT RUNNERS: no running styles (run factorindex first)"]
+    sty = np.array([smap.get(int(i), "?") for i in rows])
+    nF = np.zeros(len(rows), int)
+    for a, n in zip(rs_start, rsz):
+        nF[a:a + n] = int((sty[a:a + n] == "F").sum())
+    ipmin = np.zeros(len(rows))
+    bfin = {}
+    for d, nm, ip in db.execute("SELECT date, name, ipmin FROM bfsp WHERE ipmin > 1"):
+        bfin[(d, _norm(nm))] = ip
+    for j, i in enumerate(rows):
+        ipmin[j] = bfin.get((o["date"][i], o["name"][i]), 0.0)
+    lay = 1 + (wp - 1) / 2
+
+    def ta(m):
+        tr = wp[m] / bs[m] - 1
+        tr = np.where(tr > 0, tr * (1 - COMM), tr)
+        ups = sum(1 for mm in set(mon[m]) if tr[mon[m] == mm].sum() > 0)
+        return f"A {tr.mean():+.2%}/bet ({ups}/{len(set(mon[m]))} mths)"
+
+    def tb(m):
+        m = m & (ipmin > 1) & (yr >= 2023)
+        if m.sum() < 30:
+            return "B too few"
+        hit = ipmin[m] <= lay[m]
+        green = wp[m] / lay[m] - 1
+        res = np.where(hit, green, np.where(y[m] > 0, wp[m] - 1, -1.0))
+        res = np.where(res > 0, res * (1 - COMM), res)
+        ups = sum(1 for mm in set(mon[m]) if res[mon[m] == mm].sum() > 0)
+        return (f"B n{int(m.sum())} traded half-odds in running {hit.mean():.0%} · {res.mean():+.1%}/bet "
+                f"({ups}/{len(set(mon[m]))} mths)")
+    groups = [
+        ("every runner", band),
+        ("front runners (usually lead)", band & (sty == "F")),
+        ("LONE front runner (only one)", band & (sty == "F") & (nF == 1)),
+        ("front runner, 3lb+ well in", band & (sty == "F") & (rel >= 3)),
+        ("front runner, 7lb+ well in", band & (sty == "F") & (rel >= 7)),
+        ("LONE front runner, 3lb+ well in", band & (sty == "F") & (nF == 1) & (rel >= 3)),
+        ("prominent, 3lb+ well in", band & (sty == "P") & (rel >= 3)),
+        ("held up, 3lb+ well in", band & (sty == "H") & (rel >= 3)),
+        ("held up, 7lb+ WRONG side", band & (sty == "H") & (rel <= -7)),
+        ("front runner, 7lb+ WRONG side", band & (sty == "F") & (rel <= -7)),
+    ]
+    out = [f"  4. FRONT RUNNERS × FORM LINE (style known for {np.mean(sty != '?'):.0%} of runners) · TRADE A = back "
+           "30-min, lay BSP (2016-26) · TRADE B = back 30-min, lay at half the odds in running (2023-26)"]
+    for lab, m in groups:
+        k = int(m.sum())
+        if k < 30:
+            out.append(f"    {lab:34} n{k} (too few)")
+            continue
+        out.append(f"    {lab:34} n{k:<5} won {y[m].mean():.0%} · {ta(m)} · {tb(m)}")
+    return out

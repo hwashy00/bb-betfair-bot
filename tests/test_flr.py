@@ -14,6 +14,7 @@ def _db(tmp_path, races=1500, seed=3):
     _ensure(h.db)
     for s in SCHEMA:
         h.db.execute(s)
+    h.db.execute("CREATE TABLE pstyle (race_id TEXT, horse_id TEXT, style TEXT)")
     ability = {f"H{k}": random.gauss(0, 8) for k in range(400)}
     bf = []
     for r in range(races):
@@ -32,8 +33,9 @@ def _db(tmp_path, races=1500, seed=3):
                          " VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, hid, hid, pos, 0, btn, 100, 150, 0, 0))
             h.db.execute("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p30, a30)"
                          " VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, pos, day, "Ayr", day, hid, 9.0, int(pos == 1), 8.5, 1.0))
+            h.db.execute("INSERT INTO pstyle VALUES (?,?,?)", (rid, hid, "F" if hid < "H2" else "H"))
             bf.append((day, "uk", rid, "", "", "", f"{rid}{hid}", hid, int(pos == 1), 9.0, 8.0, 8.0,
-                       0, 0, 0, 0, 100.0, 0, 0))
+                       0, 0, 0, 1.5 if pos <= 2 else 8.0, 100.0, 0, 0))
     h.db.executemany("INSERT INTO bfsp VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
     h.db.commit()
     return h
@@ -62,3 +64,4 @@ def test_thirty_minute_prices(tmp_path):
     assert "Betfair 30-min" in out and "1-minute history" in out
     base = [ln for ln in out.splitlines() if "every runner (baseline)" in ln][0]
     assert "ROI at 30-min" in base and "shortened by the off" in base
+    assert "4. FRONT RUNNERS" in out and "traded half-odds in running" in out
