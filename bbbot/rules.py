@@ -4,7 +4,8 @@ winning years/months, 2025-26 on its own. Only results dated BEFORE the race cou
 
 RULE 1 - HOT FORM WITH A TWIST:
   in the last year our horse finished AHEAD of a horse that WON ITS VERY NEXT RACE (not 4 runs later), and that
-  win was at TODAY'S GRADE OR BETTER (Grade 1 < 2 < 3 < Listed < Class 1 < Class 2 ...).
+  win was at TODAY'S GRADE OR BETTER (Grade 1 < 2 < 3 < Listed < Class 1 < Class 2 ...) - and (Harry) at a SIMILAR
+  TRACK to today's: same group of galloping / sharp / stiff (courses.py).
 """
 from __future__ import annotations
 
@@ -23,17 +24,19 @@ def _career(db, horse_names: dict):
     """Every run (all codes, GB/IRE) per horse in date order + every race's finishers."""
     races: dict = {}
     seqs: dict = {}
-    q = ("SELECT ra.race_id, ra.date, ra.cls, ra.grade, ra.region, ra.type, ra.hcap, ru.horse_id, ru.horse, ru.pos, ru.nf"
+    from .courses import group
+    q = ("SELECT ra.race_id, ra.date, ra.cls, ra.grade, ra.region, ra.type, ra.hcap, ru.horse_id, ru.horse, ru.pos, ru.nf,"
+         " ra.course"
          " FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2014-06-01' AND ru.horse_id IS NOT NULL"
          " ORDER BY ru.horse_id, ra.date, ra.off")
     ords: dict = {}
-    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf in db.execute(q):
+    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course in db.execute(q):
         d = d[:10]
         if d not in ords:
             ords[d] = date.fromisoformat(d).toordinal()
         if rid not in races:
             races[rid] = (ords[d], level(cls, grade, str(region or "").upper()), code(str(typ or "")), int(hcap or 0),
-                          [])
+                          [], group(str(course or ""), str(typ or "")))
         p = pos if pos is not None and not nf else None
         races[rid][4].append((hid, p))
         seqs.setdefault(hid, []).append((ords[d], rid, p, d, horse_names.get(hid) or _norm(horse)))
@@ -51,11 +54,12 @@ def hot_form_twist(races, seqs, o) -> dict:
         for i, (dd, rid, _p, _d, _nm) in enumerate(sq):
             after = sq[i + 1:i + 4]
             first = after[0] if after else None
-            nxt[(rid, hid)] = ((first[0], first[2] == 1, races[first[1]][1]) if first else None,
+            nxt[(rid, hid)] = ((first[0], first[2] == 1, races[first[1]][1], races[first[1]][5]) if first else None,
                                [(a[0], races[a[1]][1]) for a in after if a[2] == 1])
     v1 = np.zeros(n, bool)
     v2 = np.zeros(n, bool)
     v3 = np.zeros(n, bool)
+    v4 = np.zeros(n, bool)  # Harry: ... AND that win was at a SIMILAR TRACK to today's (galloping / sharp / stiff)
     known = np.zeros(n, bool)
     for hid, sq in seqs.items():
         for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
@@ -65,6 +69,7 @@ def hot_form_twist(races, seqs, o) -> dict:
             if i is None:
                 continue
             L = races[rid_j][1]
+            G = races[rid_j][5]
             if L is None:
                 continue
             known[i] = True
@@ -85,9 +90,11 @@ def hot_form_twist(races, seqs, o) -> dict:
                         v2[i] = True
                         if first[2] is not None and first[2] <= L:
                             v1[i] = True
+                            if G != "?" and first[3] == G:
+                                v4[i] = True
                     if any(wd < dj and wl is not None and wl <= L for wd, wl in wins3):
                         v3[i] = True
-    return {"v1": v1, "v2": v2, "v3": v3, "known": known}
+    return {"v1": v1, "v2": v2, "v3": v3, "v4": v4, "known": known}
 
 
 def run(hist, horse_names: dict) -> str:
@@ -106,6 +113,8 @@ def run(hist, horse_names: dict) -> str:
            "  in the last year our horse beat a horse that ...",
            ln(band, "(every runner - baseline)"),
            ln(band & m["v1"], "... WON NEXT TIME OUT at today's grade or better", years=True),
+           ln(band & m["v4"], "... AND that win was at a SIMILAR TRACK to today", years=True),
+           ln(band & m["v1"] & ~m["v4"], "... same rule but the win was at a DIFFERENT type of track"),
            ln(band & m["v2"] & ~m["v1"], "... won next time out, but at a LOWER grade"),
            ln(band & m["v2"], "... won next time out (any grade - plain hot form)"),
            ln(band & m["v3"], "... won at today's grade+ within its next 3 runs"),
@@ -116,5 +125,6 @@ def run(hist, horse_names: dict) -> str:
         mk = np.char.startswith(kind, k)
         out.append(ln(band & mk, f"{k} - baseline"))
         out.append(ln(band & mk & m["v1"], f"{k} - YOUR RULE"))
+        out.append(ln(band & mk & m["v4"], f"{k} - YOUR RULE + similar track"))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)

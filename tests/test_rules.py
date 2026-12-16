@@ -21,8 +21,8 @@ def test_hot_form_twist(tmp_path):
         X, Y, Z = f"X{r}", f"Y{r}", f"Z{r}"
         for rid, d, field in ((f"A{r}", d1, [(X, 1), (Y, 2)]), (f"B{r}", d2, [(Y, 1), (Z, 2)]),
                               (f"C{r}", d3, [(X, 1 if r % 3 == 0 else 2), (Z, 2 if r % 3 == 0 else 1)])):
-            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region) VALUES (?,?,?,?,?,?,?)",
-                         (rid, d, d, "Flat", 1, "Class 4", "GB"))
+            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course) VALUES (?,?,?,?,?,?,?,?)",
+                         (rid, d, d, "Flat", 1, "Class 4", "GB", "Ayr"))
             for hid, pos in field:
                 h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,?,?,0)",
                              (rid, hid, hid.lower(), pos))
@@ -34,3 +34,5 @@ def test_hot_form_twist(tmp_path):
     out = rules.run(h, {})
     line = [ln for ln in out.splitlines() if "WON NEXT TIME OUT at today's grade" in ln][0]
     assert "n300" in line
+    sim = [ln for ln in out.splitlines() if "SIMILAR TRACK to today" in ln][0]
+    assert "n300" in sim  # all at Ayr = same track group
