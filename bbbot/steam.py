@@ -61,9 +61,9 @@ def load(db, horse_names: dict) -> dict:
                 form[(d[:10], nm)] = (int(n_), gap)
     except Exception:  # noqa: BLE001
         pass
-    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap")}
-    for mid, d, nm, bsp, won, p10, a10, p60, a60, p30, a30 in db.execute(
-            "SELECT market_id, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30 FROM bfhist"
+    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10")}
+    for mid, d, nm, bsp, won, p10, a10, p60, a60, p30, a30, pm10, am10 in db.execute(
+            "SELECT market_id, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30, p10, a10 FROM bfhist"
             " WHERE day >= '2016-01-01' AND won >= 0 ORDER BY market_id"):
         cols["mkt"].append(mid)
         cols["day"].append(int(d.replace("-", "")))
@@ -72,6 +72,7 @@ def load(db, horse_names: dict) -> dict:
         cols["p10"].append(p10 if p10 and a10 is not None and a10 <= 60 else 0.0)
         cols["p60"].append(p60 if p60 and a60 is not None and a60 <= 15 else 0.0)
         cols["p30"].append(p30 if p30 and a30 is not None and a30 <= 15 else 0.0)
+        cols["pm10"].append(pm10 if pm10 and am10 is not None and am10 <= 5 else 0.0)  # 10 min before the off
         cols["kind"].append(kind.get((d, _norm(nm)), "unknown"))
         f = form.get((d, _norm(nm)), (-1, -1))
         cols["nrun"].append(f[0])
@@ -148,6 +149,24 @@ def run(hist, horse_names: dict) -> str:
     out.append(ln(b30 & (s60 > 0) & fresh, "baseline"))
     for th in (1.10, 1.15, 1.20, 1.30):
         out.append(ln(b30 & (s60 >= th) & fresh, f"shortened {th - 1:.0%}+", years=th == 1.20))
+    # ---- MORE BETS? (Harry: 1 a day isn't enough) - other thresholds, prices and timings, race type by race type
+    pm10 = o["pm10"]
+    s3010 = np.where((p30 > 1) & (pm10 > 1), p30 / np.where(pm10 > 1, pm10, 1), 0.0)
+    s1030 = np.where((p10 > 1) & (p30 > 1), p10 / np.where(p30 > 1, p30, 1), 0.0)
+    b10 = (pm10 >= 4) & (pm10 <= 21)
+    hh = np.char.startswith(o["kind"].astype(str), "Hurdle handicap")
+    out.append("  MORE BETS? - other move sizes, prices and timings (3/1-20/1 unless said):")
+    for lab, mask in (("HURDLE HANDICAPS", hh), ("CHASE HANDICAPS", o["kind"] == "Chase handicap"),
+                      ("FLAT HANDICAPS", o["kind"] == "Flat handicap"), ("BUMPERS", o["kind"] == "Bumper"),
+                      ("HURDLE NON-HANDICAPS", o["kind"] == "Hurdle non-handicap")):
+        out.append(f"   {lab}:")
+        for th in (1.15, 1.20, 1.25):
+            out.append(ln(b30 & mask & (s60 >= th), f"60->30 shortened {th - 1:.0%}+, bet at 30"))
+        out.append(ln((p30 >= 2) & (p30 < 4) & mask & (s60 >= 1.20), "60->30 20%+, evens-3/1, bet at 30"))
+        out.append(ln((p30 > 21) & (p30 <= 34) & mask & (s60 >= 1.20), "60->30 20%+, 20/1-33/1, bet at 30"))
+        out.append(ln(b30 & mask & (s1030 >= 1.25), "10am->30 shortened 25%+, bet at 30"))
+        out.append(ln(b10 & mask & (s3010 >= 1.15), "30->10 shortened 15%+, bet at 10 min", pm10))
+        out.append(ln(b10 & mask & (s3010 >= 1.25), "30->10 shortened 25%+, bet at 10 min", pm10))
     nr, gap = o["nrun"], o["gap"]
     wide = (p30 >= 4) & (p30 <= 51)  # unraced horses are often big prices: 3/1-50/1 here
     out.append(f"  NO FORM - money a tipster can't explain (bet at 30 min, 3/1-50/1; runs known for "
