@@ -198,10 +198,12 @@ def run(hist, horse_names: dict, min_count: int = 60) -> str:
         up = sum(1 for x in mons if x > 0)
         return (f"    {lab:28} n{k:<5} won {int(y[m].sum()):<4} ROI at BSP {pl.mean():+.1%} ({pl.sum():+.0f}pt) · "
                 f"{ys} · winning months {up}/{len(mons)}")
-    band = test & (b >= 4) & (b <= 21)
-    out.append("  BETS at BSP, 2025-26 walk-forward (3/1-20/1):")
+    wp = wap[rows]
+    # pick using only what's known BEFORE the off (near-off price), settle at BSP
+    band = test & (wp >= 4) & (wp <= 21)
+    out.append("  BETS 2025-26 walk-forward · picked vs the near-off price (3/1-20/1), settled at BSP:")
     out.append(line(band, "every runner (baseline)"))
     for g in (1.03, 1.05, 1.10, 1.20):
-        out.append(line(band & (p_wf * b >= g), f"ours {g - 1:.0%}+ better than BSP"))
+        out.append(line(band & (p_wf * wp >= g), f"ours {g - 1:.0%}+ better than near-off"))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
