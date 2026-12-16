@@ -129,10 +129,10 @@ def matches_with_markets(db):
         ws = [w for _, w in lines]
         if ws != sorted(ws, reverse=True):
             continue  # not a clean 1..1 0..0 pattern
-        allzero = not any(ws)
+        allzero, allwon = not any(ws), all(ws)
         for ev, r in items:
             if _is_over(r["runner"]):
-                r["allzero"] = allzero
+                r["allzero"], r["allwon"] = allzero, allwon
                 out[ev]["player"].append(r)
     res = []
     for ev, mk in out.items():
@@ -602,10 +602,10 @@ def player_report(att) -> str:
             i = rs[0].get("idx")
             if i is None:
                 continue  # team (World Cup) or unmatched name
+            if not player_market_ok(m, rs, i):
+                stat["dropped (void / disagrees with Statorium)"] += 1
+                continue  # e.g. all lines won or lost with no Statorium count to back it -> likely void
             if rs[0].get("allzero"):
-                tw = m.get("twin180")
-                if not tw or tw[i] != 0:
-                    continue  # all lines lost but Statorium says he hit 180s (or no record) -> void
                 stat["zero kept"] += 1
             stat["markets"] += 1
             lam = (la, lb)[i] if ok and i is not None else None
@@ -633,7 +633,8 @@ def player_report(att) -> str:
                         if ours > 0 and r["pre"] * ours >= edge:
                             model[f"model {tag:7} {side:5} edge {edge:.2f}"].append(b)
     out.append(f"single-player markets used: {stat['markets']} (of which 0-180s results confirmed by Statorium: "
-               f"{stat['zero kept']}) · 'X.5 180s or more' lines = OVER; there is no Under side to back")
+               f"{stat['zero kept']}, dropped as void / disagreeing with Statorium: "
+               f"{stat['dropped (void / disagrees with Statorium)']}) · 'X.5 180s or more' lines = OVER; there is no Under side to back")
     out.append("PLAIN CHECKS (no model):")
     for k in ("every OVER", "every UNDER", "OVER main lines 1.5-3", "UNDER main lines 1.5-3"):
         out.append(_show(k, plain.get(k, [])))
@@ -646,6 +647,23 @@ def player_report(att) -> str:
     if not model:
         out.append("  no model bets (players need 10+ earlier Statorium matches and a known format)")
     return "\n".join(out)
+
+
+def player_market_ok(m, rs, i) -> bool:
+    """A '[name] 180s' market is only trusted if its settled lines agree with Statorium's count for that player
+    (when we have the record). Every line lost (0 180s?) or every line WON (a void can settle that way too) needs
+    Statorium to confirm it - without that, they're dropped."""
+    tw = m.get("twin180")
+    real = tw[i] if tw and i is not None else None
+    lines = [_line_of(r) for r in rs if _is_over(r["runner"])]
+    if rs[0].get("allzero"):
+        return real == 0
+    if rs[0].get("allwon"):
+        return real is not None and lines and real > max(lines)
+    if real is None:
+        return True
+    return actual_total({"total": rs}) in (None, real) and all((real > ln) == bool(r["won"])
+                                                               for r, ln in zip([r for r in rs if _is_over(r["runner"])], lines))
 
 
 def market_names(db) -> str:

@@ -27,7 +27,9 @@ def test_spread_separates_steady_from_boom_bust():
     assert sps[0] < 0.3 and sps[-1] > 2.0
     ct = S.cuts(nxt)
     assert ct and S.group(0.0, ct) == "steady" and S.group(9.0, ct) == "boom-bust" and S.group(None, ct) is None
-    assert any("boom-bust" in ln for ln in S.h0_report(nxt, ct))
+    yc = S.year_cuts(nxt)
+    assert yc and min(yc) > 2019  # the first year has no previous year to cut on
+    assert any("boom-bust" in ln for ln in S.h0_report(nxt, yc))
 
 
 def test_no_leak_spread_uses_only_earlier_matches():
@@ -50,3 +52,19 @@ def test_run_and_cli():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "cmd_dartsspread", lambda c: called.append(c)):
         m.main(["dartsspread"])
     assert called
+
+
+def test_player_market_void_checks():
+    from bbbot import darts180 as D
+    def mk(won, allzero=False, allwon=False):
+        return [{"runner": f"{x}.5 180s or more", "hc": None, "won": w, "allzero": allzero, "allwon": allwon}
+                for x, w in zip((1, 2, 3), won)]
+    allwon = mk((1, 1, 1), allwon=True)
+    assert not D.player_market_ok({}, allwon, 0)                      # every line won, no Statorium count: void?
+    assert not D.player_market_ok({"twin180": (2, 0)}, allwon, 0)     # Statorium says 2 -> it was void
+    assert D.player_market_ok({"twin180": (5, 0)}, allwon, 0)         # Statorium says 5 -> real
+    assert not D.player_market_ok({}, mk((0, 0, 0), allzero=True), 0)
+    assert D.player_market_ok({"twin180": (0, 3)}, mk((0, 0, 0), allzero=True), 0)
+    ok = mk((1, 1, 0))
+    assert D.player_market_ok({}, ok, 0) and D.player_market_ok({"twin180": (3, 1)}, ok, 0)
+    assert not D.player_market_ok({"twin180": (1, 3)}, ok, 0)         # settled as 3 but he hit 1

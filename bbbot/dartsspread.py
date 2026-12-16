@@ -8,7 +8,7 @@ Consistency, leak-free: before each match we know a player's 180s per leg (weigh
 far his EARLIER matches strayed from what that rate expected:
     spread = sum (actual - expected)^2 / sum expected      (decayed, half-life SPREAD_HL matches)
 Pure chance (Poisson) gives about 1. Higher = boom or bust, lower = steady. Groups are cut at the terciles of
-spread values seen BEFORE 2024, so nothing about the test years decides who is 'boom or bust'.
+pre-match spreads from the PREVIOUS year, so nothing about a test year decides who is 'boom or bust'.
 
 Pre-set hypotheses (so it's not a fishing trip):
   H0  spread is a real trait: boom-or-bust players stay wilder in their NEXT matches (Statorium only, no prices)
@@ -102,19 +102,33 @@ def cuts(nxt):
     return v[len(v) // 3], v[2 * len(v) // 3]
 
 
+def year_cuts(nxt):
+    """{year: (low, high)} - each year's groups cut on the PREVIOUS year's pre-match spreads (only earlier data, and
+    it follows the data getting fuller - 2026 has far more floor matches than the TV-only early years)."""
+    by = defaultdict(list)
+    for d, sp, _, _ in nxt:
+        by[int(d[:4])].append(sp)
+    out = {}
+    for y in sorted(by):
+        v = sorted(by.get(y - 1) or [])
+        if len(v) >= 30:
+            out[y] = (v[len(v) // 3], v[2 * len(v) // 3])
+    return out
+
+
 def group(sp, ct):
     if sp is None or ct is None:
         return None
     return "steady" if sp < ct[0] else "boom-bust" if sp >= ct[1] else "middle"
 
 
-def h0_report(nxt, ct) -> list[str]:
+def h0_report(nxt, yc) -> list[str]:
     out = ["H0  is it a real trait? Statorium only - each player's NEXT match, grouped by his spread BEFORE it",
            "    (next-match spread: 1 = chance; off night = <= half his expected 180s)"]
     for label, rows in (("before 2024", [r for r in nxt if r[0] < SPLIT]), ("2024 on    ", [r for r in nxt if r[0] >= SPLIT])):
         acc = defaultdict(lambda: [0.0, 0.0, 0, 0, 0])  # sq, exp, offs, n, unders
-        for _, sp, c, e in rows:
-            g = acc[group(sp, ct)]
+        for d, sp, c, e in rows:
+            g = acc[group(sp, yc.get(int(d[:4])))]
             g[0] += (c - e) ** 2
             g[1] += e
             g[2] += c <= 0.5 * e
@@ -144,13 +158,14 @@ def run(db) -> str:
         return "No 180s markets in darts.sqlite yet - run dartsbfdl --extra --alltypes first."
     att = D.attach_rates(rows, st)
     att, nxt = attach_spread(att, st)
-    ct = cuts(nxt)
+    yc = year_cuts(nxt)
     out = ["DARTS 180s - STEADY v BOOM-OR-BUST hitters (Harry's idea)", ""]
-    if not ct:
+    if not yc:
         return "\n".join(out + ["not enough Statorium history to set the groups"])
-    out.append(f"groups cut on pre-2024 Statorium spreads: steady < {ct[0]:.2f} <= middle < {ct[1]:.2f} <= boom-bust "
-               f"(1.00 = pure chance) · next-match records: {len(nxt)}")
-    out += h0_report(nxt, ct)
+    out.append("groups: each year cut into thirds on the PREVIOUS year's spreads (1.00 = pure chance) - "
+               + " ".join(f"{y % 100}:{a:.2f}/{b:.2f}" for y, (a, b) in sorted(yc.items()))
+               + f" · next-match records: {len(nxt)}")
+    out += h0_report(nxt, yc)
 
     rates = sorted(r for m in att for r in (m.get("rate") or ()) if r)
     big = rates[len(rates) // 2] if rates else 0.25  # 'big hitter' = above the median player-match rate
@@ -159,12 +174,13 @@ def run(db) -> str:
     k = cal["k"] if cal else 1.0
 
     bets = defaultdict(list)
+    dropped = 0
     for m in att:
         if not m["first_to"] or None in m["rate"] or min(m["rn"]) < D.RATE_MIN:
             continue
         la, lb = D._lams(m)
         lams = (la * k, lb * k)
-        gs = tuple(group(s, ct) for s in m["spread"])
+        gs = tuple(group(s, yc.get(int(m["day"][:4]))) for s in m["spread"])
         bigs = tuple(r >= big for r in m["rate"])
         bb_big = any(g == "boom-bust" and bg for g, bg in zip(gs, bigs))
         # H1 / H3: the player's own '[name] 180s' lines (Over only)
@@ -175,10 +191,9 @@ def run(db) -> str:
             i = rs[0].get("idx")
             if i is None or gs[i] is None:
                 continue
-            if rs[0].get("allzero"):
-                tw = m.get("twin180")
-                if not tw or tw[i] != 0:
-                    continue
+            if not D.player_market_ok(m, rs, i):
+                dropped += 1
+                continue
             for r in rs:
                 line = D._line_of(r)
                 if line is None or not r["pre"] or not (1.01 <= r["pre"] <= D.CAP):
@@ -212,8 +227,9 @@ def run(db) -> str:
     block("H1 / H3  player's own 180s lines ('X.5 or more' - Over only, so off-day value = the LAY column)",
           [x for x in pk if x.endswith(("steady", "middle", "boom-bust"))] +
           [x for x in pk if x.endswith(" big")])
+    out.append(f"  (player markets dropped as void / not matching Statorium's count: {dropped})")
     block("H2  match Total 180s (prices 1.5-3.0)", sorted(x for x in bets if x.startswith("total")))
     out += ["", "How to read: A/E > 1 = that bet won more than its price said. Lay ROI uses the last traded price,",
             "so real lays are a bit worse. Each line splits by year - an edge should show in most years, and with",
-            f"{len(bets)} lines printed, treat anything under z ±2.5 as possibly luck. Groups were fixed on pre-2024 data."]
+            f"{len(bets)} lines printed, treat anything under z ±2.5 as possibly luck. Groups only ever use earlier data."]
     return "\n".join(out)
