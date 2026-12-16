@@ -342,6 +342,18 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
             if whs is not None:
                 band = ("below/on" if diff <= 3 else "above")
                 f["WIN MARK × win race hot"] = f"{band} win mark, {'hot' if whs >= 0.5 else 'cold'} win"
+            # Harry (Heart Over Head): below the winning mark, but how has it run SINCE that win? Never close since
+            # = the drop is deserved, not a chance
+            lw = max(i for i, p in enumerate(same) if p is wins[-1])
+            since = same[lw + 1:]
+            if since:
+                best = min((p["ovr"] for p in since if p["ovr"] is not None and not p["nf"]), default=None)
+                how = ("ran well since (top 3/≤5L)" if any(_good(p) for p in since) else
+                       "close-ish since (≤10L)" if best is not None and best <= 10 else "never close since (10L+)")
+                n = "1 run" if len(since) == 1 else "2-3 runs" if len(since) <= 3 else "4+ runs"
+                band = "below win mark" if diff < 0 else "on/above win mark"
+                f["SINCE LAST WIN × mark"] = f"{band}, {how}"
+                f["SINCE LAST WIN × runs"] = f"{n} since, {how}"
             ceil = max(p["rating"] for p in wins)
             f["vs ceiling"] = _bucket(t["rating"] - ceil, [-5, 0, 5], ["5+ below", "0-5 below", "1-5 above", "6+ above"])
         else:
