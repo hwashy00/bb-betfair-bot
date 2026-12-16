@@ -2436,6 +2436,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--tenmin", action="store_true", help="steamers: momentum / take-price-or-BSP / rank moves at 10 min")
     ap.add_argument("--plot", action="store_true", help="steamers: plot jobs (hcap debut after poor runs + money)")
     ap.add_argument("--favdrift", action="store_true", help="steamers: 10am favourites that drift")
+    ap.add_argument("--debug", action="store_true", help="novicechase: why Betfair names don't match")
     ap.add_argument("--prices", action="store_true", help="bspbot: status of the every-runner price log")
     ap.add_argument("--rules", action="store_true", help="replay: live picks re-judged under today's rules")
     ap.add_argument("--core", action="store_true", help="replay: live results split by Harry's core angle")
