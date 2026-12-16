@@ -64,9 +64,16 @@ def load(db, horse_names: dict) -> dict:
                 form[(d[:10], nm)] = (int(n_), gap)
     except Exception:  # noqa: BLE001
         pass
-    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10", "sp")}
-    for mid, d, nm, bsp, won, p10, a10, p60, a60, p30, a30, pm10, am10 in db.execute(
-            "SELECT market_id, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30, p10, a10 FROM bfhist"
+    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap", "pm10", "sp", "p1", "p2")}
+    late = {}
+    try:  # last traded 1 / 2 min before the race ACTUALLY went in-play (bfhistdl --late)
+        for mid, sel, p1, a1, p2, a2 in db.execute("SELECT market_id, sel, p1, a1, p2, a2 FROM bflate"):
+            late[(mid, sel)] = (p1 if p1 and a1 is not None and a1 <= 1 else 0.0,
+                                p2 if p2 and a2 is not None and a2 <= 2 else 0.0)
+    except Exception:  # noqa: BLE001 - not downloaded
+        pass
+    for mid, sel, d, nm, bsp, won, p10, a10, p60, a60, p30, a30, pm10, am10 in db.execute(
+            "SELECT market_id, sel, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30, p10, a10 FROM bfhist"
             " WHERE day >= '2016-01-01' AND won >= 0 ORDER BY market_id"):
         cols["mkt"].append(mid)
         cols["day"].append(int(d.replace("-", "")))
@@ -78,6 +85,9 @@ def load(db, horse_names: dict) -> dict:
         cols["pm10"].append(pm10 if pm10 and am10 is not None and am10 <= 5 else 0.0)  # 10 min before the off
         cols["kind"].append(kind.get((d, _norm(nm)), "unknown"))
         cols["sp"].append(sps.get((d, _norm(nm)), 0.0))
+        lp = late.get((mid, sel), (0.0, 0.0))
+        cols["p1"].append(lp[0])
+        cols["p2"].append(lp[1])
         f = form.get((d, _norm(nm)), (-1, -1))
         cols["nrun"].append(f[0])
         cols["gap"].append(f[1])
@@ -206,6 +216,20 @@ def run(hist, horse_names: dict) -> str:
         for px_, nm_ in ((pm10, "10 min"), (p30, "30 min")):
             ok = (sp > 1) & (px_ >= 4) & (px_ <= 21) & mask
             r_ = np.where(ok, px_ / np.where(sp > 1, sp, 1), 0)
+            out.append(ln(ok & (r_ >= 1.5), f"Betfair {nm_} 50%+ bigger than SP", px_))
+            out.append(ln(ok & (r_ >= 1.3) & (r_ < 1.5), f"Betfair {nm_} 30-50% bigger than SP", px_))
+            out.append(ln(ok & (r_ < 1.05), f"Betfair {nm_} same/shorter than SP", px_))
+    p1, p2 = o["p1"], o["p2"]
+    out.append(f"   !! the 10/30-min version LEAKS: SP is set at the off, so 'Betfair 30-min much bigger than SP' mostly "
+               f"means 'got backed AFTER 30 min' - future info. Closest honest check: Betfair 1-2 min before the "
+               f"actual off vs SP (late prices for {np.mean(p1 > 1):.0%} of runners):")
+    for lab, mask in (("HURDLE HANDICAPS", hh), ("CHASE HANDICAPS", o["kind"] == "Chase handicap"),
+                      ("FLAT HANDICAPS", o["kind"] == "Flat handicap"), ("ALL RACES", np.ones(n, bool))):
+        out.append(f"   {lab}:")
+        for px_, nm_ in ((p2, "2 min"), (p1, "1 min")):
+            ok = (sp > 1) & (px_ >= 4) & (px_ <= 21) & mask
+            r_ = np.where(ok, px_ / np.where(sp > 1, sp, 1), 0)
+            out.append(ln(ok, f"every runner, bet at {nm_}", px_))
             out.append(ln(ok & (r_ >= 1.5), f"Betfair {nm_} 50%+ bigger than SP", px_))
             out.append(ln(ok & (r_ >= 1.3) & (r_ < 1.5), f"Betfair {nm_} 30-50% bigger than SP", px_))
             out.append(ln(ok & (r_ < 1.05), f"Betfair {nm_} same/shorter than SP", px_))
