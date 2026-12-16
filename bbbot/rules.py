@@ -557,7 +557,7 @@ def run7(hist, horse_names: dict) -> str:
 LOCK_DATE = 20261217  # Harry, 16 Dec 2026: rules frozen - judged ONLY on races from 17 Dec 2026 onwards
 
 
-def run_locked(hist, horse_names: dict) -> str:
+def run_locked(hist, horse_names: dict, since: int | None = None) -> str:
     """The two LOCKED rules, judged only on races after LOCK_DATE (never seen when they were found):
     A) hurdle steamers: handicap hurdle, shortened 20%+ from 60 to 30 min, 3/1-20/1 at 30 min, bet at 30 min
     B) Rule 6 + money: won from the front 2 runs ago, held up/midfield and beaten last time, shortened 5%+ from 30 to
@@ -569,14 +569,15 @@ def run_locked(hist, horse_names: dict) -> str:
     f = won_front_then_dropped(races, seqs, o)
     ln = steam.reporter(o)
     p30, p60, pm10 = o["p30"], o["p60"], o["pm10"]
-    new = o["day"] >= LOCK_DATE
+    lock = since or LOCK_DATE
+    new = o["day"] >= lock
     s60 = np.where((p60 > 1) & (p30 > 1), p60 / np.where(p30 > 1, p30, 1), 0.0)
     s3010 = np.where((pm10 > 1) & (p30 > 1), p30 / np.where(pm10 > 1, pm10, 1), 0.0)
     hh = np.char.startswith(o["kind"].astype(str), "Hurdle handicap")
     a = new & hh & (p30 >= 4) & (p30 <= 21) & (s60 >= 1.20)
     b = new & f["pattern"] & (pm10 >= 4) & (pm10 <= 21) & (s3010 >= 1.05)
     last = int(o["day"].max()) if len(o["day"]) else 0
-    out = [f"LOCKED RULES - judged only on races from {str(LOCK_DATE)[:4]}-{str(LOCK_DATE)[4:6]}-{str(LOCK_DATE)[6:]} "
+    out = [f"LOCKED RULES - judged only on races from {str(lock)[:4]}-{str(lock)[4:6]}-{str(lock)[6:]} "
            f"(Betfair minute prices on the server up to {str(last)[:4]}-{str(last)[4:6]}-{str(last)[6:]})",
            ln(a, "A) handicap hurdle steamers (backtest +10%)", minn=1),
            ln(b, "B) Rule 6 + backed 30->10 min (backtest +46%)", price=pm10, minn=1)]

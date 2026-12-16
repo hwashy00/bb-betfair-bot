@@ -1399,7 +1399,8 @@ def cmd_rules(cfg: Config) -> None:
         for rn in rc.get("runners") or []:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
-    print(rules.run_locked(h, horses) if "--locked" in sys.argv else
+    since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), None)
+    print(rules.run_locked(h, horses, int(since.replace("-", "")) if since else None) if "--locked" in sys.argv else
           rules.run7(h, horses) if "--seven" in sys.argv else
           rules.run6(h, horses) if "--six" in sys.argv else
           rules.run5(h, horses) if "--five" in sys.argv else
