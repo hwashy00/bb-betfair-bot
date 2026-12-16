@@ -378,7 +378,10 @@ def won_front_then_dropped(races, seqs, o) -> dict:
     beaten - and today (does the market back it?). 2024+ (styles from the comments)."""
     n = len(o["won"])
     idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
-    f = {"pattern": np.zeros(n, bool), "known": np.zeros(n, bool)}
+    f = {k: np.zeros(n, bool) for k in ("pattern", "known", "won_pace_kept", "won_back_then_pace", "won_back_kept",
+                                        "won_any_beaten", "pattern_fin_close", "pattern_far")}
+    f["code"] = np.full(n, "?", dtype="<U1")
+    f["hcap"] = np.zeros(n, bool)
     for hid, sq in seqs.items():
         for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
             if dstr < "2024-01-01" or races[rid_j][2] == "F" or j < 2:
@@ -394,8 +397,21 @@ def won_front_then_dropped(races, seqs, o) -> dict:
             if not ma or not mb or not ma[3] or not mb[3]:
                 continue
             f["known"][i] = True
-            if ma[1] == 1 and ma[3] in PACE and mb[3] in BACK and mb[1] not in (None, 1):
-                f["pattern"][i] = True
+            f["code"][i] = races[rid_j][2]
+            f["hcap"][i] = bool(races[rid_j][3])
+            beaten = mb[1] not in (None, 1)
+            if ma[1] == 1 and beaten:
+                f["won_any_beaten"][i] = True
+                if ma[3] in PACE and mb[3] in BACK:
+                    f["pattern"][i] = True
+                    btn = mb[2] if mb[2] is not None else 99
+                    f["pattern_fin_close" if btn <= 10 else "pattern_far"][i] = True
+                elif ma[3] in PACE and mb[3] in PACE:
+                    f["won_pace_kept"][i] = True
+                elif ma[3] in BACK and mb[3] in PACE:
+                    f["won_back_then_pace"][i] = True
+                elif ma[3] in BACK and mb[3] in BACK:
+                    f["won_back_kept"][i] = True
     return f
 
 
@@ -421,6 +437,21 @@ def run6(hist, horse_names: dict) -> str:
            "  for comparison - any horse backed the same way (no pattern):",
            ln(band & ~f["pattern"] & (s10 >= 1.15), "backed since 10am (15%+)", minn=30),
            ln(band & ~f["pattern"] & (s60 >= 1.10), "backed 60->30 min (10%+)", minn=30)]
+    out.append("  CONTROLS - is it the STYLE CHANGE, or just 'won, then beaten'? (won 2 runs ago, beaten last time):")
+    out.append(ln(band & f["won_any_beaten"], "won then beaten - ANY styles", minn=30))
+    out.append(ln(band & f["won_pace_kept"], "won from the front, raced up there again, beaten", minn=30))
+    out.append(ln(band & f["won_back_then_pace"], "won held up, then pushed up with the pace, beaten", minn=30))
+    out.append(ln(band & f["won_back_kept"], "won held up, held up again, beaten", minn=30))
+    out.append("  THE PATTERN split (set in advance):")
+    out.append(ln(pat & (f["code"] == "H"), "hurdles", minn=30))
+    out.append(ln(pat & (f["code"] == "C"), "chases", minn=30))
+    out.append(ln(pat & f["hcap"], "handicaps", minn=30))
+    out.append(ln(pat & ~f["hcap"], "non-handicaps", minn=30))
+    out.append(ln(pat & f["pattern_fin_close"], "beaten up to 10 lengths last time", minn=30))
+    out.append(ln(pat & f["pattern_far"], "beaten 10+ lengths last time", minn=30))
+    for lo, hi, lab in ((4, 7, "3/1-6/1"), (7, 11, "6/1-10/1"), (11, 21.01, "10/1-20/1")):
+        out.append(ln(pat & (p30 >= lo) & (p30 < hi), f"price {lab} at 30 min", minn=30))
+    out.append(ln(f["known"] & f["pattern"] & (p30 > 1) & (p30 < 4), "price under 3/1 (outside the band)", minn=30))
     hh = np.char.startswith(o["kind"].astype(str), "Hurdle handicap")
     out.append("  same in HANDICAP HURDLES (where the steamer edge was):")
     out.append(ln(pat & hh, "the pattern", minn=20))
