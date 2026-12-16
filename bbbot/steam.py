@@ -81,7 +81,16 @@ def load(db, horse_names: dict) -> dict:
         f = form.get((d, _norm(nm)), (-1, -1))
         cols["nrun"].append(f[0])
         cols["gap"].append(f[1])
-    o = {k: np.array(v) for k, v in cols.items()}
+    def num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return 0.0
+    o = {k: (np.array(v) if k in ("mkt", "kind") else np.array([num(x) for x in v], dtype=float))
+         for k, v in cols.items()}
+    o["day"] = o["day"].astype(np.int64)
+    o["nrun"] = o["nrun"].astype(np.int64)
+    o["gap"] = o["gap"].astype(np.int64)
     return o
 
 
