@@ -27,6 +27,10 @@ def ensure(db) -> None:
                " PRIMARY KEY (event_id, sel_id))")
     db.execute("CREATE TABLE IF NOT EXISTS bfsp_days (date TEXT, region TEXT, n INTEGER, PRIMARY KEY (date, region))")
     db.execute("CREATE INDEX IF NOT EXISTS bfsp_date ON bfsp(date)")
+    # 16 Dec fix: a file's name is NOT the race day (the file for the 13th holds the 12th's races) - use EVENT_DT
+    db.execute("UPDATE bfsp SET date = substr(event_dt,7,4)||'-'||substr(event_dt,4,2)||'-'||substr(event_dt,1,2)"
+               " WHERE event_dt LIKE '__-__-____%' AND date <> substr(event_dt,7,4)||'-'||substr(event_dt,4,2)||'-'||"
+               "substr(event_dt,1,2)")
     db.commit()
 
 
@@ -46,7 +50,9 @@ def parse(text: str, region: str, day: str) -> list[tuple]:
         g = {k: (v or "").strip() for k, v in r.items() if k}
         if not g.get("SELECTION_ID"):
             continue
-        rows.append((day, region, g.get("EVENT_ID"), g.get("MENU_HINT"), g.get("EVENT_NAME"), g.get("EVENT_DT"),
+        dt = g.get("EVENT_DT") or ""
+        race_day = f"{dt[6:10]}-{dt[3:5]}-{dt[0:2]}" if len(dt) >= 10 and dt[2] == "-" else day
+        rows.append((race_day, region, g.get("EVENT_ID"), g.get("MENU_HINT"), g.get("EVENT_NAME"), g.get("EVENT_DT"),
                      g.get("SELECTION_ID"), g.get("SELECTION_NAME"), int(_f(g.get("WIN_LOSE")) or 0),
                      _f(g.get("BSP")), _f(g.get("PPWAP")), _f(g.get("MORNINGWAP")), _f(g.get("PPMAX")),
                      _f(g.get("PPMIN")), _f(g.get("IPMAX")), _f(g.get("IPMIN")), _f(g.get("MORNINGTRADEDVOL")),

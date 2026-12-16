@@ -41,6 +41,8 @@ def betfair_map(db) -> dict:
     """(date, normalised name) -> (BSP, pre-off weighted average price) from Betfair's free daily files (bfsp)."""
     if not _has(db, "bfsp"):
         return {}
+    from .bfsp import ensure as _bf_fix
+    _bf_fix(db)  # puts every row on its race day
     return {(d, _norm(n)): (b, w) for d, n, b, w in db.execute("SELECT date, name, bsp, ppwap FROM bfsp WHERE bsp > 1")}
 
 
