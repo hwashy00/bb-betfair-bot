@@ -697,7 +697,7 @@ def _harry_section(d, flat, offs, ii, y, bsp, fs, pb, exam, samp) -> list[str]:
         if pk.sum() >= 10:
             extra = (f" · our picks n{int(pk.sum())} night-before {np.where(y[pk] > 0, fs[pk] - 1, -1.0).mean():+.0%}"
                      f" BSP {np.where(y[pk] > 0, (bsp[pk] - 1) * 0.98, -1.0).mean():+.0%}")
-        out.append(f"  {d.names[j][:62]:62} n{int(m.sum()):<5} A/E {ae:.2f} · BSP {rb:+.0%}{extra}")
+        out.append(f"  {d.names[j][:78]:78} n{int(m.sum()):<5} A/E {ae:.2f} · BSP {rb:+.0%}{extra}")
     return out
 
 
