@@ -1399,7 +1399,8 @@ def cmd_rules(cfg: Config) -> None:
         for rn in rc.get("runners") or []:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
-    print(rules.run6(h, horses) if "--six" in sys.argv else
+    print(rules.run7(h, horses) if "--seven" in sys.argv else
+          rules.run6(h, horses) if "--six" in sys.argv else
           rules.run5(h, horses) if "--five" in sys.argv else
           rules.run4(h, horses) if "--four" in sys.argv else
           rules.run3(h, horses) if "--three" in sys.argv else
@@ -2552,6 +2553,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--winners", action="store_true", help="course: list the winners behind the main finding")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
+    ap.add_argument("--seven", action="store_true", help="rules: rule 7 (won two runs ago, beaten last time)")
     ap.add_argument("--six", action="store_true", help="rules: rule 6 (won from the front, held up and beaten, backed)")
     ap.add_argument("--five", action="store_true", help="rules: rule 5 (ridden out of its usual style last time)")
     ap.add_argument("--four", action="store_true", help="rules: rule 4 (well beaten last time - stiff track or not)")

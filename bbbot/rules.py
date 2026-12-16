@@ -460,6 +460,68 @@ def run6(hist, horse_names: dict) -> str:
     return "\n".join(out)
 
 
+def run7(hist, horse_names: dict) -> str:
+    """RULE 7 - the control from rule 6 turned out strong on its own: WON two runs ago, BEATEN last time. No running
+    styles needed, so it can be checked on 2016-23 too - years the rule-6 finding never saw (the honest check)."""
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    f = {k: np.zeros(n, bool) for k in ("known", "wb", "wpu", "close", "far", "back3")}
+    code_ = np.full(n, "?", dtype="<U1")
+    hcap = np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
+            if dstr < "2016-01-01" or races[rid_j][2] == "F" or j < 2:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            a, b = sq[j - 2], sq[j - 1]
+            if not (a[0] < b[0] < dj):
+                continue
+            f["known"][i] = True
+            code_[i] = races[rid_j][2]
+            hcap[i] = bool(races[rid_j][3])
+            if a[2] != 1:
+                continue
+            mb = next((x for x in races[b[1]][4] if x[0] == hid), None)
+            if not mb:
+                continue
+            if mb[1] is None:
+                f["wpu"][i] = True
+            elif mb[1] != 1:
+                f["wb"][i] = True
+                btn = mb[2] if mb[2] is not None else 99
+                f["close" if btn <= 10 else "far"][i] = True
+                fld = len(races[b[1]][4])
+                f["back3"][i] = fld >= 6 and mb[1] > fld * 2 / 3
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    yr = o["day"] // 10000
+    band = (p30 >= 4) & (p30 <= 21) & f["known"]
+    wb = band & f["wb"]
+    out = ["RULE 7 - WON TWO RUNS AGO, BEATEN LAST TIME (bounce back?) · all GB/IRE jumps 2016-26 · bet at the 30-min "
+           "Betfair price, 3/1-20/1",
+           ln(band, "(every runner - baseline)"),
+           ln(wb, "WON, then BEATEN (finished)", years=True),
+           ln(wb & (yr <= 2023), "  ... 2016-23 ONLY (the honest check - rule 6 never saw these)"),
+           ln(wb & (yr >= 2024), "  ... 2024-26 (where rule 6 found it)"),
+           ln(band & f["wpu"], "won, then PULLED UP / FELL"),
+           "  splits:",
+           ln(wb & (code_ == "H"), "hurdles"), ln(wb & (code_ == "C"), "chases"),
+           ln(wb & hcap, "handicaps"), ln(wb & ~hcap, "non-handicaps"),
+           ln(band & f["close"], "beaten up to 10 lengths last time"),
+           ln(band & f["far"], "beaten 10+ lengths last time"),
+           ln(band & f["back3"], "finished in the back third last time"),
+           ln(f["known"] & f["wb"] & (p30 > 1) & (p30 < 4), "price under 3/1 (outside the band)")]
+    for lo, hi, lab in ((4, 7, "3/1-6/1"), (7, 11, "6/1-10/1"), (11, 21.01, "10/1-20/1")):
+        out.append(ln(wb & (p30 >= lo) & (p30 < hi), f"price {lab}"))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)
