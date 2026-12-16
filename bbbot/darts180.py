@@ -189,7 +189,7 @@ def attach_rates(ms, st_rows):
                         fmt = int(hi)
                     out[k]["twin180"] = (r[3], r[4]) if norm(r[1]) == a else (r[4], r[3])
                     break
-            out[k]["first_to"] = fmt
+            out[k]["first_to"] = None if out[k].get("sets") else fmt
         else:
             _, h, aw, sh, sa, gh, ga, lg = st_rows[k]
             n_legs = lg or ((gh or 0) + (ga or 0))
@@ -568,7 +568,23 @@ def prepared(db):
             w = r["who"]
             r["idx"] = (old.index(w) if w in old else m["p"].index(nm[w]) if nm.get(w) in m["p"] else
                         next((i for i, x in enumerate(old) if x.split()[-1:] == w.split()[-1:]), None))
+    mark_sets(db, rows)
     return rows, st
+
+
+def mark_sets(db, rows) -> None:
+    """m['sets'] = True when the Statorium record of this match is a sets format (Worlds, World Grand Prix, World
+    Masters). Their score is in SETS, so 'first to 3' would be read as legs (5 legs expected instead of ~15-20) -
+    attach_rates gives them no format, so every model test leaves them out."""
+    from .dartspress import is_sets
+    sets = defaultdict(list)
+    for day, h, a, lg in db.execute("SELECT day, home, away, league FROM st_match WHERE day != ''"):
+        if is_sets(lg):
+            sets[frozenset((norm(h), norm(a)))].append(day)
+    for m in rows:
+        d0 = date.fromisoformat(m["day"])
+        m["sets"] = any(abs((date.fromisoformat(d) - d0).days) <= TWIN_DAYS
+                        for d in sets.get(frozenset(m["p"]), []))
 
 
 def run(db) -> str:

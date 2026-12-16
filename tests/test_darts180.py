@@ -176,3 +176,16 @@ def test_cold_spells():
     for ln in out.split("SPELLS LAST?")[1].splitlines()[2:7]:
         if "next match" in ln:
             assert 0.8 < float(ln.split("next match")[1].split("x")[0]) < 1.2
+
+
+def test_sets_matches_get_no_legs_format():
+    db = _db(n=60)
+    # make the last match a Worlds (sets) match: its 3-1 score is SETS, not 'first to 3 legs'
+    last = db.execute("SELECT match_id, day, home, away FROM st_match ORDER BY match_id DESC LIMIT 1").fetchone()
+    db.execute("UPDATE st_match SET league='PDC World Darts Championship', score_h=3, score_a=1, legs=16 "
+               "WHERE match_id=?", (last[0],))
+    rows, st = X.prepared(db)
+    att = X.attach_rates(rows, st)
+    ev = next(m for m in att if set(m["p"]) == {X.norm(last[2]), X.norm(last[3])} and m["day"] == last[1])
+    assert ev["sets"] and ev["first_to"] is None
+    assert sum(1 for m in att if m["first_to"]) >= 50  # legs matches keep their format
