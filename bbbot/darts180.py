@@ -549,11 +549,12 @@ def calib_report(usable) -> str:
     return "\n".join(out)
 
 
-def run(db) -> str:
+def prepared(db):
+    """(Betfair 180s events with names mapped to Statorium + player-market idx, Statorium rows) - or (None, None)."""
     from .dartself import name_map
     rows = matches_with_markets(db)
     if not rows:
-        return "No 180s markets in darts.sqlite yet - run dartsbfdl --extra --alltypes first."
+        return None, None
     st = _st(db)
     nm = name_map({p for m in rows for p in m["p"]}, {norm(x) for r in st for x in (r[1], r[2])})
     for m in rows:
@@ -567,6 +568,13 @@ def run(db) -> str:
             w = r["who"]
             r["idx"] = (old.index(w) if w in old else m["p"].index(nm[w]) if nm.get(w) in m["p"] else
                         next((i for i, x in enumerate(old) if x.split()[-1:] == w.split()[-1:]), None))
+    return rows, st
+
+
+def run(db) -> str:
+    rows, st = prepared(db)
+    if not rows:
+        return "No 180s markets in darts.sqlite yet - run dartsbfdl --extra --alltypes first."
     att = attach_rates(rows, st)
     persist = "\n".join([""] + persistence(st))
     usable = [m for m in att if m["first_to"] and min(m["rn"]) >= RATE_MIN and None not in m["rate"]]
