@@ -2528,6 +2528,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--sheet", action="store_true", help="dartslive: Worlds cheat sheet to Telegram")
     ap.add_argument("--worlds", action="store_true", help="dartsmine: World Championship matches only")
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
+    ap.add_argument("--two", action="store_true", help="rules: rule 2 (hot form v2 at Exeter-type tracks)")
     ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
     ap.add_argument("--lag", default=None, help="dartsavg --combo / dartsover: leak check, days")
     ap.add_argument("--download", action="store_true", help="dartsstat: full Statorium download into darts.sqlite")
