@@ -203,6 +203,7 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
     db = hist.db
     bf_ensure(db)
     px = "near-off" if not at else f"{at}-min"
+    start = START if not at else "2016-01-01"  # the 1-minute history goes back to 2016: use all of it
     cover = ""
     if not at:
         bf = {(d, _norm(n)): (b, w) for d, n, b, w in db.execute(
@@ -213,13 +214,13 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
         col = {30: ("p30", "a30"), 10: ("p10", "a10"), 60: ("p60", "a60")}[at]
         bf = {(d, _norm(n)): (b, w) for d, n, b, w, a in db.execute(
             f"SELECT day, name, bsp, {col[0]}, {col[1]} FROM bfhist WHERE bsp > 1 AND {col[0]} > 1 AND day >= ?",
-            (START,)) if a is not None and a <= 15}  # last trade no more than 15 min stale
-        lo, hi, nn = db.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM bfhist WHERE day >= ?", (START,)).fetchone()
+            (start,)) if a is not None and a <= 15}  # last trade no more than 15 min stale
+        lo, hi, nn = db.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM bfhist WHERE day >= ?", (start,)).fetchone()
         cover = f"  Betfair 1-minute history on the server: {lo} to {hi} ({nn:,} runners) · price = last trade {at} min before the off"
     o = load(db, horse_names)
     _net, claim_msg = claim_is_net(o)
     # target: GB Class 4/5 handicap hurdles from 2023, whole races only (every runner on Betfair, one winner, 4+)
-    tgt = np.flatnonzero((o["date"] >= START) & (o["code"] == "H") & (o["hcap"] == 1) & (o["region"] == "GB")
+    tgt = np.flatnonzero((o["date"] >= start) & (o["code"] == "H") & (o["hcap"] == 1) & (o["region"] == "GB")
                          & np.array([c.startswith(("Class 4", "Class 5")) for c in o["cls"]]))
     bsp = np.zeros(len(o["day"]))
     wap = np.zeros(len(o["day"]))
@@ -269,7 +270,7 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
     mon = rday // 100
     rated = ~np.isnan(rel)
     out = [f"FORM-LINE RATING · GB CLASS 4/5 HANDICAP HURDLES · market = Betfair {px} · {len(keep):,} whole races, {len(rows):,} runners "
-           f"with Betfair prices 2023-26 · chain built from {len(o['day']):,} GB/IRE jumps runs",
+           f"with Betfair prices {start[:4]}-26 · chain built from {len(o['day']):,} GB/IRE jumps runs",
            f"  {claim_msg}",
            *([cover] if cover else []),
            f"  rated on form lines: {rated.mean():.0%} of runners (the rest have no completed run in 2 years)"]
@@ -306,7 +307,8 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
         starts = np.flatnonzero(np.r_[True, race_of_row[ii][1:] != race_of_row[ii][:-1]])
         return ii, np.arange(len(ii)), Xc[ii], starts
     pre = np.flatnonzero(rstart_day < TEST_FROM)
-    cut = 20240101 if (rstart_day[pre] < 20240101).sum() >= 300 else (int(np.median(rstart_day[pre])) if len(pre) else 0)
+    cut0 = 20240101 if not at else 20230101  # 30-min: train 2016-22, check 2023-24
+    cut = cut0 if (rstart_day[pre] < cut0).sum() >= 300 else (int(np.median(rstart_day[pre])) if len(pre) else 0)
     tr0 = np.flatnonzero(rstart_day < cut)
     va0 = np.flatnonzero((rstart_day >= cut) & (rstart_day < TEST_FROM))
     mkt24 = vt._ll(q[np.isin(race_of_row, va0)], y[np.isin(race_of_row, va0)])
@@ -356,7 +358,7 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
         pl = np.where(y[m] > 0, (b[m] - 1) * (1 - COMM), -1.0)
         ys = " | ".join(f"{yy} n{int((m & (yr == yy)).sum())} "
                         f"{np.where(y[m & (yr == yy)] > 0, (b[m & (yr == yy)] - 1) * (1 - COMM), -1.0).mean():+.0%}"
-                        for yy in (2023, 2024, 2025, 2026) if (m & (yr == yy)).sum() >= 15)
+                        for yy in sorted(set(yr[m])) if (m & (yr == yy)).sum() >= 15)
         mons = [np.where(y[m & (mon == mm)] > 0, (b[m & (mon == mm)] - 1) * (1 - COMM), -1.0).sum()
                 for mm in sorted(set(mon[m]))]
         up = sum(1 for x in mons if x > 0)
