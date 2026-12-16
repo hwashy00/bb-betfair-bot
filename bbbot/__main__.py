@@ -778,7 +778,7 @@ def cmd_histdl(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     hist = History(str(base / "history.sqlite"))
     api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
-    probe = next((a.split("=")[1] for a in sys.argv if a.startswith("--probe=")), None)
+    probe = next((a.split("=")[1] for a in sys.argv if a.startswith("--day=")), None) if "--probe" in sys.argv else None
     if probe:  # does our plan give old results WITH comments in running? (reads only, saves nothing)
         try:
             data = api._get("/v1/results", start_date=probe, end_date=probe, region=["gb", "ire"], limit=50)
