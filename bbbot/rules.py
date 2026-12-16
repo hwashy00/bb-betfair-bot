@@ -450,6 +450,25 @@ def run6(hist, horse_names: dict) -> str:
     out.append(ln(pat10 & (s3010 >= 1.05), "pattern + BACKED 5%+ from 30 to 10 min", price=pm10, minn=20))
     out.append(ln(b10 & ~f["pattern"] & (s3010 > 0) & (s3010 <= 1 / 1.05), "(no pattern) drifted 5%+ 30 to 10 min",
                   price=pm10, minn=30))
+    # Harry: only the first 3-4 in the market (rank by the 30-min price within the race; any price)
+    rank = np.zeros(len(p30), int)
+    mk = o["mkt"]
+    st = np.flatnonzero(np.r_[True, mk[1:] != mk[:-1]])
+    ends = np.append(st[1:], len(mk))
+    for a_, z_ in zip(st, ends):
+        seg = p30[a_:z_]
+        okk = np.flatnonzero(seg > 1)
+        order = okk[np.argsort(seg[okk], kind="stable")]
+        rank[a_ + order] = np.arange(1, len(order) + 1)
+    anyp = f["known"] & (p30 > 1)
+    out.append("  BY POSITION IN THE BETTING at 30 min (any price - favourites included):")
+    for lo, hi, lab in ((1, 1, "favourite"), (2, 2, "2nd favourite"), (3, 3, "3rd favourite"), (4, 4, "4th favourite"),
+                        (1, 4, "TOP 4 in the betting"), (5, 99, "5th or bigger")):
+        rk = (rank >= lo) & (rank <= hi)
+        out.append(ln(anyp & rk, f"(all runners) {lab}", minn=30))
+        out.append(ln(anyp & rk & f["pattern"], f"PATTERN {lab}", minn=15))
+    out.append(ln(anyp & (rank >= 1) & (rank <= 4) & f["pattern"] & (pm10 > 1) & (s3010 >= 1.05),
+                  "PATTERN top 4 + backed 30->10 min, bet at 10 min", price=pm10, minn=15))
     out.append("  CONTROLS - is it the STYLE CHANGE, or just 'won, then beaten'? (won 2 runs ago, beaten last time):")
     out.append(ln(band & f["won_any_beaten"], "won then beaten - ANY styles", minn=30))
     out.append(ln(band & f["won_pace_kept"], "won from the front, raced up there again, beaten", minn=30))
