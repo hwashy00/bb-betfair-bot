@@ -425,6 +425,8 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     if last:
         d = (tday - date.fromisoformat(last["date"])).days
         f["days since run"] = _bucket(d, [14, 30, 60, 120, 250], ["≤14", "15-30", "31-60", "61-120", "121-250", "250+"])
+        if d <= 14:  # Harry (intent): turned out quickly - to cash in on a good run, or after a poor one?
+            f["INTENT quick return (≤14 days)"] = "after a good run" if _good(last) else "after a poor run"
     else:
         f["days since run"] = "debut"
 
@@ -486,6 +488,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
     hc = sum(1 for p in same if p["hcap"])
     if t["hcap"]:
         f["handicap runs"] = _bucket(hc, [0, 3, 8, 15], ["first", "1-3", "4-8", "9-15", "16+"])
+        # Harry (trainer intent): the handicap debut after its qualifying runs - did it show anything, or was it
+        # 'kept quiet' (all beaten a long way) to get a lenient mark?
+        if hc == 0 and len(same) >= 3:
+            q = same[-3:]
+            quiet = all((p["ovr"] is None or p["ovr"] > 15) and p["pos"] != 1 for p in q)
+            f["INTENT handicap debut after qualifying"] = ("3+ runs, all beaten 15L+ (kept quiet?)" if quiet
+                                                          else "3+ runs, showed something")
         r4 = [p["rating"] for p in same[-4:] if p["rating"]]  # RPR isn't in this feed: use the official rating
         if len(r4) == 4 and t["rating"]:
             if max(r4 + [t["rating"]]) - min(r4 + [t["rating"]]) <= 4:
