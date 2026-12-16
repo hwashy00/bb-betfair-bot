@@ -203,3 +203,13 @@ def test_rule7_runs(tmp_path):
     out = rules.run7(h, {})
     line = [ln for ln in out.splitlines() if "WON, then BEATEN (finished)" in ln][0]
     assert "n150" in line and "ROI +" in line
+
+
+def test_locked_report_runs(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.commit()
+    out = rules.run_locked(h, {})
+    assert out.startswith("LOCKED RULES") or "no Betfair" in out or "A)" in out
