@@ -1339,6 +1339,17 @@ def cmd_novicechase(cfg: Config) -> None:
                     names.setdefault(rn["trainer_id"], rn["trainer"])
     except Exception:  # noqa: BLE001 - no cards table
         pass
+    if "--debug" in sys.argv:  # why the Betfair files don't match: compare names on a few novice chase days
+        bf = novicechase.betfair_map(h.db)
+        days = sorted({d for d, _n in bf})
+        print(f"bfsp: {len(bf)} runners, {len(days)} days {days[:1]}..{days[-1:]} · horse names known: {len(horses)}")
+        rows = h.db.execute("SELECT ra.date, r.horse_id, r.horse FROM runs r JOIN races2 ra USING(race_id)"
+                            " WHERE ra.type LIKE '%chase%' AND ra.date >= '2025-01-01' LIMIT 8").fetchall()
+        for d, hid, hn in rows:
+            nm = horses.get(hid, "")
+            on_day = [n for (dd, n) in bf if dd == d][:4]
+            print(f"  {d!r} id={hid} runs.horse={hn!r} name={nm!r} matched={(d, nm) in bf} · bfsp that day: {on_day}")
+        return
     print(novicechase.report(h.db, names, horses))
 
 
