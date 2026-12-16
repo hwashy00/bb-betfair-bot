@@ -31,8 +31,9 @@ def _db(tmp_path, races=1500, seed=3):
             btn = (best - perf[hid]) / flr.lb_per_length(20.0)
             h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr, rating, wt, claim, err)"
                          " VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, hid, hid, pos, 0, btn, 100, 150, 0, 0))
-            h.db.execute("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p30, a30)"
-                         " VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, pos, day, "Ayr", day, hid, 9.0, int(pos == 1), 8.5, 1.0))
+            h.db.execute("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p30, a30, p60, a60,"
+                         " p10am, a10am) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (rid, pos, day, "Ayr", day, hid, 9.0, int(pos == 1), 8.5, 1.0, 10.0 if pos == 1 else 8.5, 1.0, 12.0, 5.0))
             h.db.execute("INSERT INTO pstyle VALUES (?,?,?)", (rid, hid, "F" if hid < "H2" else "H"))
             bf.append((day, "uk", rid, "", "", "", f"{rid}{hid}", hid, int(pos == 1), 9.0, 8.0, 8.0,
                        0, 0, 0, 1.5 if pos <= 2 else 8.0, 100.0, 0, 0))
@@ -64,4 +65,5 @@ def test_thirty_minute_prices(tmp_path):
     assert "Betfair 30-min" in out and "1-minute history" in out
     base = [ln for ln in out.splitlines() if "every runner (baseline)" in ln][0]
     assert "ROI at 30-min" in base and "shortened by the off" in base
+    assert "5. BACKING 30-60 MIN OUT" in out and "shortened 10%+ from 60 to 30" in out
     assert "4. FRONT RUNNERS" in out and "traded half-odds in running" in out

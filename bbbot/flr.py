@@ -390,8 +390,60 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
             out.append(line(band & test & (p_wf * wp >= g), f"ours {g - 1:.0%}+ better than {px}"))
     if at:
         out += front_runners(db, o, rows, keep, rs_start, rsz, rel, y, wp, bs, yr, mon, band)
+        out += steamers(db, o, rows, rel, y, wp, q, yr, mon)
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def steamers(db, o, rows, rel, y, p30, q30, yr, mon) -> list[str]:
+    """BACKING 30-60 min before the off (Harry's goal). Does the price MOVE so far (10am -> 60 min -> 30 min) tell you
+    who'll win more than the 30-min price says? Each bet is struck at the price of the time it's placed."""
+    mp = {}
+    for d, nm, p10, a10, p60, a60 in db.execute(
+            "SELECT day, name, p10am, a10am, p60, a60 FROM bfhist WHERE day >= '2016-01-01' AND p60 > 1"):
+        mp[(d, _norm(nm))] = (p10 if p10 and p10 > 1 and a10 is not None and a10 <= 60 else 0.0,
+                              p60 if a60 is not None and a60 <= 15 else 0.0)
+    p10 = np.zeros(len(rows))
+    p60 = np.zeros(len(rows))
+    for j, i in enumerate(rows):
+        p10[j], p60[j] = mp.get((o["date"][i], o["name"][i]), (0.0, 0.0))
+    ok60 = p60 > 1
+    ok10 = p10 > 1
+    s60 = np.where(ok60, p60 / p30, 1.0)       # >1 = shortened from 60 to 30 min
+    s10 = np.where(ok10, p10 / np.where(ok60, p60, p30), 1.0)  # >1 = shortened from 10am to 60 min
+    nyrs = len(set(yr))
+
+    def cl(m, lab, price):
+        k = int(m.sum())
+        if k < 50:
+            return f"    {lab:40} n{k} (too few)"
+        pl = np.where(y[m] > 0, (price[m] - 1) * (1 - COMM), -1.0)
+        yrs = sum(1 for yy in set(yr[m]) if pl[yr[m] == yy].sum() > 0)
+        mons = sum(1 for mm in set(mon[m]) if pl[mon[m] == mm].sum() > 0)
+        ae = f"A/E {y[m].sum() / q30[m].sum():.2f} · " if price is p30 else ""
+        return (f"    {lab:40} n{k:<6} {ae}ROI {pl.mean():+.1%} ({pl.sum():+.0f}pt) · winning years "
+                f"{yrs}/{len(set(yr[m]))} · months {mons}/{len(set(mon[m]))}")
+    b30 = (p30 >= 4) & (p30 <= 21)
+    b60 = ok60 & (p60 >= 4) & (p60 <= 21)
+    well = rel >= 3
+    out = [f"  5. BACKING 30-60 MIN OUT - does the price move so far predict the winner? ({nyrs} years; 60-min price "
+           f"for {ok60.mean():.0%}, 10am for {ok10.mean():.0%})",
+           "   bet at 30 min (move = 60 -> 30 min):",
+           cl(b30 & ok60, "every runner with a 60-min price", p30),
+           cl(b30 & (s60 >= 1.10), "shortened 10%+ from 60 to 30 min", p30),
+           cl(b30 & (s60 >= 1.20), "shortened 20%+", p30),
+           cl(b30 & ok60 & (s60 <= 1 / 1.10), "drifted 10%+", p30),
+           cl(b30 & ok60 & (s60 <= 1 / 1.20), "drifted 20%+", p30),
+           cl(b30 & (s60 >= 1.10) & well, "shortened 10%+ AND 3lb+ well in", p30),
+           cl(b30 & ok60 & (s60 <= 1 / 1.10) & well, "drifted 10%+ BUT 3lb+ well in", p30),
+           cl(b30 & ok10 & (s10 >= 1.15) & (s60 >= 1.05), "steady steamer (10am->60 AND 60->30)", p30),
+           "   bet at 60 min (move = 10am -> 60 min):",
+           cl(b60 & ok10, "every runner with a 10am price", p60),
+           cl(b60 & (s10 >= 1.15), "shortened 15%+ since 10am", p60),
+           cl(b60 & ok10 & (s10 <= 1 / 1.15), "drifted 15%+ since 10am", p60),
+           cl(b60 & (s10 >= 1.15) & well, "shortened 15%+ AND 3lb+ well in", p60),
+           cl(b60 & ok10 & (s10 <= 1 / 1.15) & well, "drifted 15%+ BUT 3lb+ well in", p60)]
+    return out
 
 
 def _style_map(db, o, rows) -> dict:
