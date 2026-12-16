@@ -272,18 +272,31 @@ def _build_sires(hist) -> None:
                                          " USING(race_id) WHERE ra.date < ?", (SIRE_CUTOFF,)):
         sire = sires.get(hid)
         c = code(typ or "")
-        if not sire or c not in "HC":
+        if not sire or c not in "HCF":
             continue
-        a = agg.setdefault(sire, [0, 0, 0, 0, 0, 0])  # hurdle n/w/good, chase n/w/good
+        a = agg.setdefault(sire, [0, 0, 0, 0, 0, 0, 0])  # hurdle n/w/good, chase n/w/good, flat n
+        if c == "F":
+            a[6] += 1
+            continue
         k = 0 if c == "H" else 3
         a[k] += 1
         a[k + 1] += pos == 1
         a[k + 2] += (pos is not None and pos <= 3) or (ovr is not None and ovr <= 5)
     db.execute("DROP TABLE IF EXISTS sirestat")
-    db.execute("CREATE TABLE sirestat (sire TEXT PRIMARY KEY, hn INT, hw INT, hg INT, cn INT, cw INT, cg INT)")
-    db.executemany("INSERT INTO sirestat VALUES (?,?,?,?,?,?,?)", [(k, *v) for k, v in agg.items()])
+    db.execute("CREATE TABLE sirestat (sire TEXT PRIMARY KEY, hn INT, hw INT, hg INT, cn INT, cw INT, cg INT, fn INT)")
+    db.executemany("INSERT INTO sirestat VALUES (?,?,?,?,?,?,?,?)", [(k, *v) for k, v in agg.items()])
     db.commit()
     log.info("sires: %d horses, %d sires", len(sires), len(agg))
+
+
+_TABLES: dict = {}
+
+
+def _has_table(db, name: str) -> bool:
+    k = (id(db), name)
+    if k not in _TABLES:
+        _TABLES[k] = bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone())
+    return _TABLES[k]
 
 
 def _sire_fences(db, t) -> str:
@@ -300,6 +313,44 @@ def _sire_fences(db, t) -> str:
         return "sire: too few runs"
     ratio = (r[3] / r[2]) / max(r[1] / r[0], 1e-6)
     return "sire better over fences" if ratio >= 1.15 else "sire worse over fences" if ratio <= 0.87 else "sire same"
+
+
+_SIRE_KIND: dict = {}
+
+
+def sire_kind(db, sire) -> str:
+    """'jumps sire' (80%+ of his stock's runs are over jumps), 'flat sire' (40% or less), 'dual', or 'unknown'.
+    A jumps sire whose stock are GOOD over fences (top-third chase good-run rate) is a 'chase sire'."""
+    if not sire:
+        return "unknown"
+    if sire in _SIRE_KIND:
+        return _SIRE_KIND[sire]
+    try:
+        r = db.execute("SELECT hn, cn, cg, fn FROM sirestat WHERE sire=?", (sire,)).fetchone()
+    except Exception:  # noqa: BLE001 - old index
+        r = None
+    kind = "unknown"
+    if r and (r[0] + r[1] + (r[3] or 0)) >= 60:
+        share = (r[0] + r[1]) / (r[0] + r[1] + (r[3] or 0))
+        kind = "jumps sire" if share >= 0.8 else "flat sire" if share <= 0.4 else "dual"
+        if kind == "jumps sire" and r[1] >= 60 and r[2] / r[1] >= 0.40:
+            kind = "chase sire"
+    if len(_SIRE_KIND) > 50000:
+        _SIRE_KIND.clear()
+    _SIRE_KIND[sire] = kind
+    return kind
+
+
+def _field_kinds(db, t) -> list[str]:
+    """Sire kinds of the OTHER runners: live from the card (t['field_sires']), backtest from the index."""
+    if t.get("field_sires") is not None:
+        return [sire_kind(db, s) for h, s in t["field_sires"] if h != t["horse_id"]]
+    try:
+        rows = db.execute("SELECT hs.sire FROM runs r LEFT JOIN horsesire hs USING(horse_id) WHERE r.race_id=?"
+                          " AND r.horse_id<>?", (t["race_id"], t["horse_id"])).fetchall()
+    except Exception:  # noqa: BLE001
+        return []
+    return [sire_kind(db, s) for (s,) in rows]
 
 
 def usual_style(prev: list[dict]) -> str | None:
@@ -962,6 +1013,21 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                      "placed over hurdles" if any(_good(p) for p in hrd) else "modest hurdle form")
             f["NOVICE CHASER pedigree × hurdle form"] = f"{_sire_fences(db, t)}, {hform}"
             f["NOVICE CHASER quick × pedigree"] = f"{quick}, {_sire_fences(db, t)}"
+            # Harry: a field full of Flat-bred horses with one proper chase-bred one - even if its form is poor
+            sire = t.get("sire") or (db.execute("SELECT sire FROM horsesire WHERE horse_id=?", (t["horse_id"],))
+                                     .fetchone() or [None])[0] if _has_table(db, "horsesire") else t.get("sire")
+            me = sire_kind(db, sire)
+            others = [k for k in _field_kinds(db, t) if k != "unknown"]
+            jumpy = sum(k in ("jumps sire", "chase sire") for k in others)
+            share = jumpy / len(others) if others else None
+            fld = ("?" if share is None else "flat-bred field" if share <= 0.34 else
+                   "jumps-bred field" if share >= 0.67 else "mixed field")
+            f["PEDIGREE sire kind × field"] = f"{me}, {fld}"
+            mine_c = me == "chase sire"
+            n_chase = sum(k == "chase sire" for k in others)
+            f["PEDIGREE only chase sire in field"] = ("yes" if mine_c and n_chase == 0 else
+                                                     "one of several" if mine_c else "no")
+            f["PEDIGREE sire kind × hurdle form"] = f"{me}, {hform}"
 
     # Harry (15 Dec): TRACK BIAS - does this track (on this going) favour front-runners or hold-up horses?
     # The model learns a weight per combination from the training years; sparse ones shrink to nothing.

@@ -122,3 +122,17 @@ def test_sire_fences_reads_sirestat(tmp_path):
     assert factors._sire_fences(db, {"horse_id": "h1"}) == "sire better over fences"
     assert factors._sire_fences(db, {"horse_id": "x", "sire": "Thin"}) == "sire: too few runs"
     assert factors._sire_fences(db, {"horse_id": "x"}) == "unknown sire"
+
+
+def test_sire_kind_jumps_flat_chase():
+    import sqlite3
+    from bbbot import factors
+    factors._SIRE_KIND.clear()
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE sirestat (sire TEXT PRIMARY KEY, hn INT, hw INT, hg INT, cn INT, cw INT, cg INT, fn INT)")
+    db.execute("INSERT INTO sirestat VALUES ('Chasey', 100, 10, 30, 100, 15, 45, 5)")
+    db.execute("INSERT INTO sirestat VALUES ('Jumpy', 100, 10, 30, 100, 15, 30, 5)")
+    db.execute("INSERT INTO sirestat VALUES ('Flatty', 20, 1, 5, 10, 1, 3, 400)")
+    db.execute("INSERT INTO sirestat VALUES ('Dual', 60, 5, 15, 20, 2, 5, 60)")
+    assert [factors.sire_kind(db, s) for s in ("Chasey", "Jumpy", "Flatty", "Dual", None, "Nobody")] == \
+        ["chase sire", "jumps sire", "flat sire", "dual", "unknown", "unknown"]

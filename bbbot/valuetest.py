@@ -312,6 +312,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
                ("form odds only", _ll(np.clip(p_form[ii][mask], 1e-4, .98), y[mask])), ("OUR ODDS (blend)", _ll(pb[mask], y[mask]))]
         out.append(f"  {lab} (n{int(mask.sum())}): " + " · ".join(f"{k} {v:.4f}" for k, v in res))
     out += _harry_section(d, flat, offs, ii, y, price[ii], fs, pb, exam, samp)
+    out += _novice_chase_section(d, flat, offs, p_form, sp, price, won, race, day, fit_end, blend_end)
     if os.environ.get("SHARPEN") or SHARPEN:
         out += _sharpen_section(d, ii, y, fs, fs_med, p_form[ii], price[ii], blend, exam, samp,
                                 (rows, cols, tr_idx, r2, c2, te_idx, te_rs, T, won, n_all))
@@ -412,7 +413,7 @@ def run(hist, min_count: int = 200, when: str = "first", codes: str = "HCB", low
         out.append(f"  ×{math.exp(w[j]):.2f}  {d.names[keep[j]]}")
     rpr = [(math.exp(w[j]), d.names[keep[j]]) for j in range(T)
            if any(k in d.names[keep[j]] for k in ("FRESH", "COMEBACK", "WIN MARK", "CLAIMER ×", "STABLE JOCKEY", "SERIAL PLACER",
-                                                     "FANCIED FLOP", "TRIP MOVE", "OTHER CODE", "SEASON END", "BEAT FRANKERS", "2ND RUN BACK", "SINCE LAST WIN", "NOVICE CHASER"))]
+                                                     "FANCIED FLOP", "TRIP MOVE", "OTHER CODE", "SEASON END", "BEAT FRANKERS", "2ND RUN BACK", "SINCE LAST WIN", "NOVICE CHASER", "PEDIGREE"))]
     if rpr:
         out.append("\nHARRY'S NEW FACTORS - fresh record, comeback flop, win-mark race hot (×odds of winning, others equal):")
         for x, nm in sorted(rpr, key=lambda z: z[1]):
@@ -670,7 +671,7 @@ def _harry_section(d, flat, offs, ii, y, bsp, fs, pb, exam, samp) -> list[str]:
     """Harry's ideas straight from the data: every 2025-26 priced runner with each token - does it win more or less
     than its BSP says (A/E vs BSP) and the ROI at BSP; plus our live-rule picks with it at the night-before price."""
     want = [j for j, nm in enumerate(d.names) if any(k in nm for k in ("FRESH", "COMEBACK", "WIN MARK", "CLAIMER ×", "STABLE JOCKEY", "SERIAL PLACER",
-                                                     "FANCIED FLOP", "TRIP MOVE", "OTHER CODE", "SEASON END", "BEAT FRANKERS", "2ND RUN BACK", "SINCE LAST WIN", "NOVICE CHASER"))]
+                                                     "FANCIED FLOP", "TRIP MOVE", "OTHER CODE", "SEASON END", "BEAT FRANKERS", "2ND RUN BACK", "SINCE LAST WIN", "NOVICE CHASER", "PEDIGREE"))]
     if not want:
         return []
     n = len(ii)
@@ -893,6 +894,66 @@ def _per_race_section(d, ii, y, bs, gap, days, bot, samp) -> list[str]:
     out.append(stat(bot & (count == 1), "race with 1 pick"))
     out.append(stat(bot & (count == 2), "race with 2 picks"))
     out.append(stat(bot & (count >= 3), "race with 3+ picks"))
+    return out
+
+
+def _novice_chase_section(d, flat, offs, p_form, sp, bsp, won, race, day, fit_end, blend_end) -> list[str]:
+    """Harry 16 Dec: price EVERY novice/beginners' chase (non-handicap). No bookie price sample needed - every runner
+    has an SP. Blend form odds + SP on 2025 (Mar-Dec), exam 2026: accuracy vs SP, and value picks at SP / BSP.
+    Plus the pedigree groups (sire kind, field make-up) on every runner since the form model's cut-off."""
+    nov = [i for i, nm in enumerate(d.names) if nm.startswith("race type (all runners) = ")
+           and nm.endswith(" chase") and any(w in nm.lower() for w in ("novice", "beginner", "maiden"))]
+    if not nov:
+        return ["", "NOVICE CHASES: no novice/beginners' chase race type found in the factors"]
+    novset = set(nov)
+    n_all = len(won)
+    is_nov = np.zeros(n_all, bool)
+    for i in np.flatnonzero((day >= fit_end) & (sp > 1)):
+        if (not (d.cband and "non-handicap" not in d.cband[i])
+                and any(int(t) in novset for t in flat[offs[i]:offs[i + 1]])):
+            is_nov[i] = True
+    blend_m, exam_m = is_nov & (day < blend_end), is_nov & (day >= blend_end)
+    out = ["", f"NOVICE CHASES (Harry) - every runner in novice/beginners'/maiden chases (non-handicap) · "
+               f"{', '.join(d.names[i].split(' = ')[1] for i in nov)} · market = SP (every runner has one)",
+           f"  blend year (Mar-Dec 2025): {int(blend_m.sum())} runners · exam (2026): {int(exam_m.sum())} runners"]
+    if blend_m.sum() < 200 or exam_m.sum() < 200:
+        return out + ["  too few runners for a fair test"]
+    def X(m):
+        return np.column_stack([_logit(1 / sp[m]), _logit(np.clip(p_form[m], 1e-4, 0.98))])
+    wb = _logistic(X(blend_m), won[blend_m].astype(float))
+    p_ours = _pred(wb, X(exam_m))
+    y = won[exam_m].astype(float)
+    p_sp = np.clip(1 / sp[exam_m], 1e-4, 0.98)
+    out.append(f"  accuracy on 2026 (lower = better): SP {_ll(p_sp, y):.4f} · form only "
+               f"{_ll(np.clip(p_form[exam_m], 1e-4, 0.98), y):.4f} · OUR ODDS (form + SP) {_ll(p_ours, y):.4f} · "
+               f"form weight {wb[2] if len(wb) > 2 else wb[-1]:.2f}")
+    spx, bx = sp[exam_m], bsp[exam_m]
+    for lo, hi, lab in ((1.0, 1000, "every price"), (5.0, 20.0, "4/1-19/1")):
+        for gap in (1.10, 1.25):
+            m = (p_ours * spx >= gap) & (spx >= lo) & (spx <= hi)
+            k = int(m.sum())
+            if k < 15:
+                continue
+            r_sp = np.where(y[m] > 0, spx[m] - 1, -1.0).mean()
+            hb = m & (bx > 1)
+            r_b = np.where(y[hb] > 0, (bx[hb] - 1) * 0.98, -1.0).mean() if hb.sum() >= 15 else float("nan")
+            out.append(f"  value {lab:11} gap {gap - 1:.0%}+: n{k:<4} won {int(y[m].sum()):<3} · at SP {r_sp:+.0%} · "
+                       f"at BSP {r_b:+.0%} (n{int(hb.sum())})")
+    # pedigree groups on every novice chase runner since the cut-off (A/E vs SP)
+    out.append("  PEDIGREE groups, every novice chase runner 2025-26 (A/E vs SP; above 1 = wins more than SP says):")
+    ped = {}
+    for i in np.flatnonzero(is_nov):
+        for t in flat[offs[i]:offs[i + 1]]:
+            nm = d.names[t]
+            if nm.startswith("PEDIGREE") or nm.startswith("NOVICE CHASER"):
+                ped.setdefault(nm, []).append(i)
+    for nm in sorted(ped):
+        js = np.array(ped[nm])
+        if len(js) < 40:
+            continue
+        ae = won[js].sum() / (1 / sp[js]).sum()
+        roi = np.where(won[js] > 0, sp[js] - 1, -1.0).mean()
+        out.append(f"    {nm[:78]:78} n{len(js):<5} A/E {ae:.2f} · at SP {roi:+.0%}")
     return out
 
 
