@@ -195,13 +195,27 @@ def ratings(o, target_days: list[int], target_by_day: dict) -> dict:
     return {"ab": out, "eff": eff, "net": net}
 
 
-def run(hist, horse_names: dict) -> str:
+def run(hist, horse_names: dict, at: int | None = None) -> str:
+    """at=None: Betfair's pre-off average + BSP (free daily files). at=30: the exchange price 30 minutes before the
+    off (Betfair historic 1-minute data, bfhist) - picked AND settled at that price, BSP shown alongside."""
     from .bfsp import ensure as bf_ensure
     t0 = time.time()
     db = hist.db
     bf_ensure(db)
-    bf = {(d, _norm(n)): (b, w) for d, n, b, w in db.execute(
-        "SELECT date, name, bsp, ppwap FROM bfsp WHERE bsp > 1 AND ppwap > 1 AND date >= ?", (START,))}
+    px = "near-off" if not at else f"{at}-min"
+    cover = ""
+    if not at:
+        bf = {(d, _norm(n)): (b, w) for d, n, b, w in db.execute(
+            "SELECT date, name, bsp, ppwap FROM bfsp WHERE bsp > 1 AND ppwap > 1 AND date >= ?", (START,))}
+    else:
+        from .bfhist import _ensure as bh_ensure
+        bh_ensure(db)
+        col = {30: ("p30", "a30"), 10: ("p10", "a10"), 60: ("p60", "a60")}[at]
+        bf = {(d, _norm(n)): (b, w) for d, n, b, w, a in db.execute(
+            f"SELECT day, name, bsp, {col[0]}, {col[1]} FROM bfhist WHERE bsp > 1 AND {col[0]} > 1 AND day >= ?",
+            (START,)) if a is not None and a <= 15}  # last trade no more than 15 min stale
+        lo, hi, nn = db.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM bfhist WHERE day >= ?", (START,)).fetchone()
+        cover = f"  Betfair 1-minute history on the server: {lo} to {hi} ({nn:,} runners) · price = last trade {at} min before the off"
     o = load(db, horse_names)
     _net, claim_msg = claim_is_net(o)
     # target: GB Class 4/5 handicap hurdles from 2023, whole races only (every runner on Betfair, one winner, 4+)
@@ -247,15 +261,17 @@ def run(hist, horse_names: dict) -> str:
     q = 1 / wap[rows]
     q = q / np.repeat(np.add.reduceat(q, rs_start), rsz)
     off = np.log(np.clip(q, 1e-6, 1))
-    b = bsp[rows]
+    bs = bsp[rows]
     wp = wap[rows]
+    b = wp if at else bs  # settle at the price you'd actually take
     rday = np.array([int(s.replace("-", "")) for s in o["date"][rows]])
     yr = rday // 10000
     mon = rday // 100
     rated = ~np.isnan(rel)
-    out = [f"FORM-LINE RATING · GB CLASS 4/5 HANDICAP HURDLES · {len(keep):,} whole races, {len(rows):,} runners "
+    out = [f"FORM-LINE RATING · GB CLASS 4/5 HANDICAP HURDLES · market = Betfair {px} · {len(keep):,} whole races, {len(rows):,} runners "
            f"with Betfair prices 2023-26 · chain built from {len(o['day']):,} GB/IRE jumps runs",
            f"  {claim_msg}",
+           *([cover] if cover else []),
            f"  rated on form lines: {rated.mean():.0%} of runners (the rest have no completed run in 2 years)"]
     # ---- 1. is it a real rating?
     top = np.zeros(len(rows), bool)
@@ -289,8 +305,10 @@ def run(hist, horse_names: dict) -> str:
         ii = np.flatnonzero(m)
         starts = np.flatnonzero(np.r_[True, race_of_row[ii][1:] != race_of_row[ii][:-1]])
         return ii, np.arange(len(ii)), Xc[ii], starts
-    tr0 = np.flatnonzero(rstart_day < 20240101)
-    va0 = np.flatnonzero((rstart_day >= 20240101) & (rstart_day < TEST_FROM))
+    pre = np.flatnonzero(rstart_day < TEST_FROM)
+    cut = 20240101 if (rstart_day[pre] < 20240101).sum() >= 300 else (int(np.median(rstart_day[pre])) if len(pre) else 0)
+    tr0 = np.flatnonzero(rstart_day < cut)
+    va0 = np.flatnonzero((rstart_day >= cut) & (rstart_day < TEST_FROM))
     mkt24 = vt._ll(q[np.isin(race_of_row, va0)], y[np.isin(race_of_row, va0)])
     grid = []
     if len(tr0) and len(va0):
@@ -302,9 +320,9 @@ def run(hist, horse_names: dict) -> str:
     out.append(f"  2. DOES IT BEAT BETFAIR? market-error model ({T} bands: how well in × how much form)")
     if grid:
         rg_b, ll_b = min(grid, key=lambda g: g[1])
-        out.append("    tuning (train 2023, check 2024): " + " · ".join(f"shrink {g:g} {v:.5f}" for g, v in grid)
+        out.append(f"    tuning (train before {cut // 10000}-{cut // 100 % 100:02d}, check from then to 2025): " + " · ".join(f"shrink {g:g} {v:.5f}" for g, v in grid)
                    + f" · Betfair alone {mkt24:.5f}")
-        out.append(f"    LOCKED shrink {rg_b:g}: 2024 {ll_b:.5f} vs Betfair {mkt24:.5f} "
+        out.append(f"    LOCKED shrink {rg_b:g}: check period {ll_b:.5f} vs Betfair {mkt24:.5f} "
                    f"({'BEATS' if ll_b < mkt24 else 'does NOT beat'} Betfair)")
     else:
         rg_b = 200.0
@@ -321,8 +339,8 @@ def run(hist, horse_names: dict) -> str:
         p_wf[jj] = vt._softmax_by_race(off[jj] + vt._scores(r2, c2, len(jj), w), s2)
     test = ~np.isnan(p_wf)
     if test.any():
-        out.append(f"    walk-forward 2025-26: {int(test.sum()):,} runners · accuracy (lower = better): Betfair near-off "
-                   f"{vt._ll(q[test], y[test]):.5f} · BSP {vt._ll(np.clip(1 / b[test], 1e-6, .99), y[test]):.5f} · "
+        out.append(f"    walk-forward 2025-26: {int(test.sum()):,} runners · accuracy (lower = better): Betfair {px} "
+                   f"{vt._ll(q[test], y[test]):.5f} · BSP {vt._ll(np.clip(1 / bs[test], 1e-6, .99), y[test]):.5f} · "
                    f"OURS {vt._ll(p_wf[test], y[test]):.5f}")
         w_all = fit_offset(Xr, Xc, len(rows), T, y, off, rs_start, ridge=rg_b)
         cnt = np.bincount(Xc, minlength=T)
@@ -342,10 +360,14 @@ def run(hist, horse_names: dict) -> str:
         mons = [np.where(y[m & (mon == mm)] > 0, (b[m & (mon == mm)] - 1) * (1 - COMM), -1.0).sum()
                 for mm in sorted(set(mon[m]))]
         up = sum(1 for x in mons if x > 0)
-        return (f"    {lab:34} n{k:<5} won {int(y[m].sum()):<4} A/E {y[m].sum() / q[m].sum():.2f} · ROI at BSP "
-                f"{pl.mean():+.1%} ({pl.sum():+.0f}pt) · {ys} · winning months {up}/{len(mons)}")
+        extra = ""
+        if at:
+            plb = np.where(y[m] > 0, (bs[m] - 1) * (1 - COMM), -1.0)
+            extra = f" · at BSP {plb.mean():+.1%} · shortened by the off {(bs[m] < wp[m]).mean():.0%}"
+        return (f"    {lab:34} n{k:<5} won {int(y[m].sum()):<4} A/E {y[m].sum() / q[m].sum():.2f} · ROI at {px} "
+                f"{pl.mean():+.1%} ({pl.sum():+.0f}pt) · {ys} · winning months {up}/{len(mons)}{extra}")
     band = (wp >= 4) & (wp <= 21)
-    out.append("  3. SIMPLE RULES, no fitting (picked on the near-off price 3/1-20/1, settled at BSP, every year 2023-26):")
+    out.append(f"  3. SIMPLE RULES, no fitting (picked on the {px} price 3/1-20/1, settled at {'that price' if at else 'BSP'}):")
     out.append(line(band, "every runner (baseline)"))
     for th in (3, 7, 10, 15):
         out.append(line(band & (rel >= th), f"{th}lb+ well in on form lines"))
@@ -353,8 +375,8 @@ def run(hist, horse_names: dict) -> str:
     out.append(line(band & top & (rel >= 7) & (conf >= 1.5), "top-rated, 7lb+ in, lots of form"))
     out.append(line(band & (rel <= -7), "7lb+ WRONG side (avoid?)"))
     if test.any():
-        out.append("  model bets 2025-26 walk-forward (vs near-off price, settled at BSP):")
+        out.append(f"  model bets 2025-26 walk-forward (vs {px} price):")
         for g in (1.05, 1.10, 1.20):
-            out.append(line(band & test & (p_wf * wp >= g), f"ours {g - 1:.0%}+ better than near-off"))
+            out.append(line(band & test & (p_wf * wp >= g), f"ours {g - 1:.0%}+ better than {px}"))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)

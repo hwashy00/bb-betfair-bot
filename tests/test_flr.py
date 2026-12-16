@@ -10,6 +10,8 @@ def _db(tmp_path, races=1500, seed=3):
     random.seed(seed)
     h = History(str(tmp_path / "h.sqlite"))
     ensure(h.db)
+    from bbbot.bfhist import _ensure
+    _ensure(h.db)
     for s in SCHEMA:
         h.db.execute(s)
     ability = {f"H{k}": random.gauss(0, 8) for k in range(400)}
@@ -28,6 +30,8 @@ def _db(tmp_path, races=1500, seed=3):
             btn = (best - perf[hid]) / flr.lb_per_length(20.0)
             h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr, rating, wt, claim, err)"
                          " VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, hid, hid, pos, 0, btn, 100, 150, 0, 0))
+            h.db.execute("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p30, a30)"
+                         " VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, pos, day, "Ayr", day, hid, 9.0, int(pos == 1), 8.5, 1.0))
             bf.append((day, "uk", rid, "", "", "", f"{rid}{hid}", hid, int(pos == 1), 9.0, 8.0, 8.0,
                        0, 0, 0, 0, 100.0, 0, 0))
     h.db.executemany("INSERT INTO bfsp VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
@@ -50,3 +54,11 @@ def test_form_line_rating_finds_the_better_horses(tmp_path):
     won = float(top.split("won ")[1].split("%")[0])
     assert won > 25  # random would be 12.5%; the planted abilities must come through the chain
     assert "5lb" not in out or True
+
+
+def test_thirty_minute_prices(tmp_path):
+    h = _db(tmp_path, races=900)
+    out = flr.run(h, {}, at=30)
+    assert "Betfair 30-min" in out and "1-minute history" in out
+    base = [ln for ln in out.splitlines() if "every runner (baseline)" in ln][0]
+    assert "ROI at 30-min" in base and "shortened by the off" in base

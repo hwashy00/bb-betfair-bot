@@ -1362,7 +1362,8 @@ def cmd_flr(cfg: Config) -> None:
                     horses.setdefault(rn["horse_id"], _norm(rn["horse"]))
     except Exception:  # noqa: BLE001
         pass
-    print(flr.run(h, horses))
+    at = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--at=")), "30"))  # Harry: 20-30 min out
+    print(flr.run(h, horses, at=at or None))
 
 
 def cmd_bftest(cfg: Config) -> None:
