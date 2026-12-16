@@ -175,6 +175,7 @@ def run(db) -> str:
 
     bets = defaultdict(list)
     dropped = 0
+    sample = []
     for m in att:
         if not m["first_to"] or None in m["rate"] or min(m["rn"]) < D.RATE_MIN:
             continue
@@ -194,6 +195,11 @@ def run(db) -> str:
             if not D.player_market_ok(m, rs, i):
                 dropped += 1
                 continue
+            if len(sample) < 25:
+                tw = m.get("twin180")
+                sample.append(f"  {m['day']} {m['names'][0][:18]} v {m['names'][1][:18]} | player {i} "
+                              f"exp {lams[i]:.1f} Statorium {tw[i] if tw else '-'} first_to {m['first_to']} | "
+                              + " ".join(f"[{r['runner'][:22]} hc{r['hc']} {r['pre']} won{r['won']}]" for r in rs))
             for r in rs:
                 line = D._line_of(r)
                 if line is None or not r["pre"] or not (1.01 <= r["pre"] <= D.CAP):
@@ -229,6 +235,7 @@ def run(db) -> str:
           [x for x in pk if x.endswith(" big")])
     out.append(f"  (player markets dropped as void / not matching Statorium's count: {dropped})")
     block("H2  match Total 180s (prices 1.5-3.0)", sorted(x for x in bets if x.startswith("total")))
+    out += ["", "SAMPLE of player 180s markets used (to check how they settle):"] + sample
     out += ["", "How to read: A/E > 1 = that bet won more than its price said. Lay ROI uses the last traded price,",
             "so real lays are a bit worse. Each line splits by year - an edge should show in most years, and with",
             f"{len(bets)} lines printed, treat anything under z ±2.5 as possibly luck. Groups only ever use earlier data."]
