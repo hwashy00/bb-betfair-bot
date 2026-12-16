@@ -342,7 +342,8 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
     side = fetch_side(bf, sorted({m["event_id"] for m in mk if m.get("event_id")}))
     out = [f"🧮 MATCH BREAKDOWN · {now:%a %H:%M} UTC",
            "ours = the price our numbers say is fair · mkt = best back on Betfair now",
-           "✅ BET = tested edge (Most 180s 20%+, Total 180s Unders 10%+) · ⚪ = untested lean"]
+           "✅ BET = tested edge (Most 180s 20%+, Total 180s Unders 10%+) · ⚪ = untested lean",
+           "expected 180s = each player's 180s per leg x expected legs (x1.14 calibration)"]
     for m in sorted(mk, key=lambda x: x["start"] or now):
         b = books.get(m["market_id"])
         s = side.get(m.get("event_id", ""))
@@ -356,6 +357,7 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
         dg = disagree(ctx, sb.get(t[0]), t[1]) if t else None
         off = dg is not None and abs(dg) > DISAGREE
         reasons = why_no_180s(sw.stats, ctx["names"])
+        ctx["raw"] = raw_rates(sw.stats, ctx["names"])
         if off:
             ra, rb = ctx["rates"]
             mline = market_total(sb.get(t[0]), t[1])
@@ -383,8 +385,12 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
     start = m["start"].strftime("%a %H:%M") if m["start"] else ""
     fmt = f"first to {ctx['n']} {'sets' if ctx['sets'] else 'legs'}"
     out = ["", "━" * 40, f"🎯 {m['event']} · {start}", f"   {fmt} · about {ctx['legs']:.0f} legs"]
-    if reasons and None in ctx["rates"]:
-        out.append("   ⚠️ 180s not priced:")
+    shaky = None in ctx["rates"]
+    if shaky and None not in (ctx.get("raw") or [None]):
+        ctx = dict(ctx, rates=list(ctx["raw"]))  # show our numbers anyway, flagged - never a BET
+    if shaky:
+        out.append("   ⚠️ 180s numbers SHAKY - shown, but never a BET:" if None not in ctx["rates"]
+                   else "   ⚠️ 180s can't be priced:")
         out += [f"      · {x}" for x in reasons]
     out += ["", f"  {'WHO WINS':22} {'ours':>6} {'mkt':>6}"]
     src = "" if ctx["src"] == "model" else " (ours = market, no model rating)"
@@ -393,6 +399,11 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
         out.append(_row(nm, p, r.get("back") or r.get("ltp")) + (src if sel == s0 else ""))
     bets, leans = [], []
     ra, rb = ctx["rates"]
+    if ra and rb:
+        ea, eb = K180 * ra * ctx["legs"], K180 * rb * ctx["legs"]
+        out += ["", f"  EXPECTED 180s: {short(ctx['names'][0])} {ea:.1f} · {short(ctx['names'][1])} {eb:.1f} · "
+                    f"total {ea + eb:.1f}" + (" (shaky)" if shaky else ""),
+                f"     ({ra:.2f} and {rb:.2f} a leg x about {ctx['legs']:.0f} legs)"]
     for kind in ("m180", "t180", "tsets", "cs"):
         for mid, (k, runners) in s["markets"].items():
             bk = sb.get(mid)
@@ -417,17 +428,14 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
             if not rows:
                 continue
             if kind == "m180":
-                exp = f" (we expect {short(ctx['names'][0])} {ra * ctx['legs']:.1f}, {short(ctx['names'][1])} " \
-                      f"{rb * ctx['legs']:.1f})" if ra and rb else " (no 180s numbers)"
-                out += ["", "  MOST 180s" + exp]
+                out += ["", "  MOST 180s" + ("" if ra and rb else " (no 180s numbers)")]
                 order = {ctx["names"][0]: 0, ctx["names"][1]: 1}
                 rows.sort(key=lambda x: order.get(norm(x[1]), 2))
             elif kind == "t180":
                 main = market_total(bk, runners)
                 if main is None:
                     continue
-                exp = f" (we expect {K180 * (ra + rb) * ctx['legs']:.1f})" if ra and rb else ""
-                out += ["", f"  TOTAL 180s{exp}"]
+                out += ["", f"  TOTAL 180s (market's main line {main:g})"]
                 rows = [x for x in rows if abs(x[0][1] - main) <= 1.01 or abs(abs(x[0][1]) - main) <= 1.01]
                 rows.sort(key=lambda x: (abs(x[0][1]), x[4] != "t180_under"))
             elif kind == "tsets":
@@ -439,8 +447,13 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
             for key, label, ours, back, akind, e in rows:
                 note = ""
                 tested = akind in ("m180", "t180_under")
-                if akind == "t180_over":
-                    note = "never back Overs"
+                if shaky and e:
+                    note = f"{(e - 1) * 100:+.0f}% ⚠️ shaky"
+                elif akind == "t180_over":
+                    note = (f"⚪ {(e - 1) * 100:+.0f}% (Overs lost in backtests)" if e and e >= 1.10
+                            else f"{(e - 1) * 100:+.0f}%" if e else "")
+                    if e and e >= 1.10:
+                        leans.append(("total 180s", label, back))
                 elif e and e >= ALERT.get(akind, 1.10) and tested:
                     note = f"✅ BET {(e - 1) * 100:+.0f}%"
                     bets.append((label, back, ours, akind))
@@ -460,6 +473,17 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
         out.append("  👉 No tested bet in this match")
     for mkt, label, back in leans[:2]:
         out.append(f"  ⚪ lean only: {mkt} {label} @ {back:.2f}")
+    return out
+
+
+def raw_rates(stats, names) -> list:
+    """Each player's 180s per leg with no minimum or sense check - for showing numbers, never for a BET."""
+    from .dartself import name_map
+    nm = name_map(set(names), set(stats))
+    out = []
+    for n in names:
+        st = stats.get(nm.get(n, "")) or {}
+        out.append(st.get("s180_leg") or st.get("s180_raw"))
     return out
 
 

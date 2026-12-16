@@ -148,3 +148,26 @@ def test_why_no_180s_reasons():
     r = D.why_no_180s(st, ("daniel larsson", "owen bates", "nobody here"))
     assert any("checkout 9%" in x for x in r) and any("too high" in x for x in r)
     assert any("only 4 matches" in x for x in r) and any("Nobody Here: not in our stats" in x for x in r)
+
+
+def test_breakdown_shaky_shows_numbers_but_never_bets():
+    from bbbot import dartssim
+    hA, hB = dartssim.hold_for_match(0.6, 3, True)
+    dist = dartssim.match_dist(hA, hB, 3, True)
+    m = {"runners": [(1, "Al Ace"), (2, "Bo Bull")], "event": "Al Ace v Bo Bull",
+         "start": datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)}
+    b = {"runners": {1: {"back": 1.6}, 2: {"back": 2.6}}}
+    s = {"markets": {"9.m": ("m180", [(11, "Al Ace"), (12, "Bo Bull"), (13, "Tie")]),
+                     "9.t": ("t180", [(21, "Over"), (22, "Under")])}}
+    sb = {"9.m": {"status": "OPEN", "runners": {(11, 0.0): {"back": 3.0}, (12, 0.0): {"back": 1.6},
+                                                 (13, 0.0): {"back": 9.0}}},
+          "9.t": {"status": "OPEN", "runners": {(21, 5.5): {"back": 1.9}, (22, 5.5): {"back": 1.9}}}}
+    ctx = {"p": 0.6, "src": "market", "dist": dist, "legs": 16, "rates": [None, None], "raw": [0.4, 0.15],
+           "names": ("al ace", "bo bull"), "sets": True, "n": 3}
+    txt = "\n".join(D._breakdown(m, b, s, sb, ctx, ["Bo Bull: only 3 matches with 180s data (need 10)"]))
+    assert "SHAKY" in txt and "EXPECTED 180s: Ace" in txt and "shaky" in txt
+    assert "👉 No tested bet" in txt and "✅" not in txt
+    assert "Over 5.5 180s" in txt and "never back" not in txt  # Overs priced and shown now
+    ctx2 = dict(ctx, rates=[0.4, 0.15])
+    txt2 = "\n".join(D._breakdown(m, b, s, sb, ctx2, []))
+    assert "👉 BET: Most 180s Al Ace" in txt2 and "SHAKY" not in txt2

@@ -425,6 +425,7 @@ def player_stats(db, recent: int = STATS_RECENT) -> dict:
         cos = [x[2] for x in last if x[2]]  # 0 = not recorded, not a 0% night
         out[name] = {"n": len(last), "avg": sum(avgs) / len(avgs) if avgs else None, "n180": n180,
                      "s180_leg": s180 / legs if legs and n180 >= RATE_MIN else None,
+                     "s180_raw": s180 / legs if legs else None,  # same rate with no minimum - display only
                      "co": sum(cos) / len(cos) if cos else None}
     return out
 
