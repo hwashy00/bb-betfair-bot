@@ -340,8 +340,9 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
     books = fetch_books(bf, [m["market_id"] for m in mk])
     sw = SideWatch(bf, db, _Quiet())
     side = fetch_side(bf, sorted({m["event_id"] for m in mk if m.get("event_id")}))
-    out = [f"🧮 SIDE MARKETS NOW · {now:%a %H:%M} UTC · our fair price v best back · ✅ = value by our numbers "
-           f"(tested: Most 180s at 20%+, Total 180s Unders) · ⚪ = other markets, lean only"]
+    out = [f"🧮 MATCH BREAKDOWN · {now:%a %H:%M} UTC",
+           "ours = the price our numbers say is fair · mkt = best back on Betfair now",
+           "✅ BET = tested edge (Most 180s 20%+, Total 180s Unders 10%+) · ⚪ = untested lean"]
     for m in sorted(mk, key=lambda x: x["start"] or now):
         b = books.get(m["market_id"])
         s = side.get(m.get("event_id", ""))
@@ -354,42 +355,102 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
         t = next(((mid, rn) for mid, (k, rn) in s["markets"].items() if k == "t180"), None)
         dg = disagree(ctx, sb.get(t[0]), t[1]) if t else None
         off = dg is not None and abs(dg) > DISAGREE
+        warn = suspect(sw.stats, ctx)
         if off:
             ctx["rates"] = [None, None]
-        lines = []
-        for mid, (kind, runners) in s["markets"].items():
+        out += _breakdown(m, b, s, sb, ctx, warn, off, dg)
+    return "\n".join(out)
+
+
+def _odds(p) -> str:
+    return f"{1 / p:.2f}" if p and p > 0.001 else "-"
+
+
+def _row(label, ours, back, note="") -> str:
+    mk = f"{back:.2f}" if back else "-"
+    return f"  {label[:22]:22} {_odds(ours):>6} {mk:>6}  {note}".rstrip()
+
+
+def _breakdown(m, b, s, sb, ctx, warn, off, dg) -> list[str]:
+    """One match, every market laid out: our fair odds v the market, and a plain verdict at the end."""
+    (s0, n0), (s1, n1) = m["runners"]
+    short = lambda x: x.split()[-1].title() if x else "?"
+    start = m["start"].strftime("%a %H:%M") if m["start"] else ""
+    fmt = f"first to {ctx['n']} {'sets' if ctx['sets'] else 'legs'}"
+    out = ["", "━" * 40, f"🎯 {m['event']} · {start}", f"   {fmt} · about {ctx['legs']:.0f} legs"]
+    if warn:
+        out.append(f"   ⚠️ data looks wrong for {warn} - ignore the 180s numbers")
+    if off:
+        out.append(f"   ⚠️ our 180s are {dg:+.0%} off the market's line - not priced, check data")
+    out += ["", f"  {'WHO WINS':22} {'ours':>6} {'mkt':>6}"]
+    src = "" if ctx["src"] == "model" else " (ours = market, no model rating)"
+    for sel, nm, p in ((s0, n0, ctx["p"]), (s1, n1, 1 - ctx["p"])):
+        r = b["runners"].get(sel) or {}
+        out.append(_row(nm, p, r.get("back") or r.get("ltp")) + (src if sel == s0 else ""))
+    bets, leans = [], []
+    ra, rb = ctx["rates"]
+    for kind in ("m180", "t180", "tsets", "cs"):
+        for mid, (k, runners) in s["markets"].items():
             bk = sb.get(mid)
-            if not bk or bk["status"] != "OPEN":
+            if k != kind or not bk or bk["status"] != "OPEN":
                 continue
             names = dict(runners)
+            rows = []
             for key, r in bk["runners"].items():
                 if not isinstance(key, tuple):
                     continue
                 sel, hc = key
-                back = r.get("back")
                 ours, akind, label = SideWatch.our_p(kind, names.get(sel, ""), hc, ctx)
-                if not ours or not back or not (1.01 < back <= 50):
+                back = r.get("back")
+                e = back * ours if ours and back else None
+                rows.append((key, label, ours, back, akind, e))
+            if not rows:
+                continue
+            if kind == "m180":
+                exp = f" (we expect {short(ctx['names'][0])} {ra * ctx['legs']:.1f}, {short(ctx['names'][1])} " \
+                      f"{rb * ctx['legs']:.1f})" if ra and rb else " (no 180s numbers)"
+                out += ["", "  MOST 180s" + exp]
+                order = {ctx["names"][0]: 0, ctx["names"][1]: 1}
+                rows.sort(key=lambda x: order.get(norm(x[1]), 2))
+            elif kind == "t180":
+                main = market_total(bk, runners)
+                if main is None:
                     continue
-                if akind == "t180_over":
-                    continue  # Overs lost in every test, and the model's wide spread flatters far-out Over lines
-                e = back * ours
-                if e < show_from:
-                    continue
+                exp = f" (we expect {K180 * (ra + rb) * ctx['legs']:.1f})" if ra and rb else ""
+                out += ["", f"  TOTAL 180s{exp}"]
+                rows = [x for x in rows if abs(x[0][1] - main) <= 1.01 or abs(abs(x[0][1]) - main) <= 1.01]
+                rows.sort(key=lambda x: (abs(x[0][1]), x[4] != "t180_under"))
+            elif kind == "tsets":
+                out += ["", "  TOTAL SETS (untested)"]
+                rows.sort(key=lambda x: (abs(x[0][1]), x[1]))
+            else:
+                rows = sorted((x for x in rows if x[3] and x[3] <= CS_HI), key=lambda x: -(x[5] or 0))[:4]
+                out += ["", "  CORRECT SCORE (untested, best 4)"]
+            for key, label, ours, back, akind, e in rows:
+                note = ""
                 tested = akind in ("m180", "t180_under")
-                mark = ("✅" if e >= ALERT.get(akind, 1.10) and tested else "⚪" if e >= 1.05 else "  ")
-                lines.append((e, f"  {mark} {LABEL.get(kind, kind)}: {label} back {back:.2f} (£{r.get('size') or 0:.0f})"
-                                 f" · fair {1 / ours:.2f} · EV {(e - 1) * 100:+.0f}%"))
-        start = m["start"].strftime("%a %H:%M") if m["start"] else ""
-        warn = suspect(sw.stats, ctx)
-        src = "our model" if ctx["src"] == "model" else "market price"
-        out.append(f"\n{m['event']} · {start} · first to {ctx['n']} {'sets' if ctx['sets'] else 'legs'} · "
-                   f"match chance from {src}, ~{ctx['legs']:.0f} legs expected")
-        if warn:
-            out.append(f"  ⚠️ data looks wrong for {warn} - ignore its 180s picks")
-        if off:
-            out.append(f"  ⚠️ our expected 180s are {dg:+.0%} v the market's main line - 180s not priced (check data)")
-        out += [ln for _, ln in sorted(lines, reverse=True)[:10]] or ["  nothing near fair or better"]
-    return "\n".join(out)
+                if akind == "t180_over":
+                    note = "never back Overs"
+                elif e and e >= ALERT.get(akind, 1.10) and tested:
+                    note = f"✅ BET {(e - 1) * 100:+.0f}%"
+                    bets.append((label, back, ours, akind))
+                elif e and e >= ALERT.get(akind, 1.10):
+                    note = f"⚪ {(e - 1) * 100:+.0f}%"
+                    leans.append((LABEL.get(kind, kind), label, back))
+                elif e:
+                    note = f"{(e - 1) * 100:+.0f}%"
+                out.append(_row(label, ours, back, note))
+    out.append("")
+    if bets:
+        for label, back, ours, akind in bets:
+            mkt = "Most 180s" if akind == "m180" else "Total 180s"
+            lowest = ALERT[akind] / ours
+            out.append(f"  👉 BET: {mkt} {label} @ {back:.2f} (still a bet down to {lowest:.2f})")
+    else:
+        out.append("  👉 No tested bet in this match")
+    for mkt, label, back in leans[:2]:
+        out.append(f"  ⚪ lean only: {mkt} {label} @ {back:.2f}")
+    return out
 
 
 def suspect(stats, ctx) -> str | None:

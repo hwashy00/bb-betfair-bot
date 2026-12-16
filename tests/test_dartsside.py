@@ -110,7 +110,7 @@ def test_snapshot():
             mock.patch("bbbot.dartslive.player_stats", return_value={"al ace": {"s180_leg": 0.4},
                                                                      "bo bull": {"s180_leg": 0.15}}):
         txt = D.snapshot(None, db)
-    assert "Al Ace v Bo Bull" in txt and "most 180s: Al Ace back 2.50" in txt and "✅" in txt
+    assert "Al Ace v Bo Bull" in txt and "MOST 180s" in txt and "👉 BET: Most 180s Al Ace @ 2.50" in txt
     assert db.execute("SELECT COUNT(*) FROM ds_pick").fetchone()[0] == 0  # logs nothing
 
 
