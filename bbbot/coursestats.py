@@ -52,11 +52,13 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
         pst = {}
     # each horse's runs (any course) to know: course winner before? days since last run? last run at an Exeter-type track?
     hist_runs: dict = {}
-    for hid, d, crs, pos, nf in db.execute(
-            "SELECT ru.horse_id, ra.date, ra.course, ru.pos, ru.nf FROM runs ru JOIN races2 ra USING(race_id)"
-            " WHERE ra.date >= '2012-01-01' ORDER BY ra.date"):
+    for hid, d, crs, pos, nf, ovr, field in db.execute(
+            "SELECT ru.horse_id, ra.date, ra.course, ru.pos, ru.nf, ru.ovr, ra.field FROM runs ru JOIN races2 ra"
+            " USING(race_id) WHERE ra.date >= '2012-01-01' ORDER BY ra.date"):
         if hid in hids:
-            hist_runs.setdefault(hid, []).append((d[:10], _clean(str(crs or "")), pos == 1 and not nf))
+            hist_runs.setdefault(hid, []).append((d[:10], _clean(str(crs or "")), pos == 1 and not nf,
+                                                  None if (nf or pos is None) else (0.0 if pos == 1 else ovr),
+                                                  pos if not nf else None, field or 0))
     # market chance from Betfair's 30-min price, margin removed race by race (whole races only)
     by_race: dict = {}
     for k, r in enumerate(rows):
@@ -111,6 +113,9 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
     gap = np.full(n, -1)
     last_group = np.zeros(n, bool)
     last_group_won = np.zeros(n, bool)
+    lbtn = np.full(n, np.nan)       # last run: lengths beaten (NaN = didn't finish / unknown)
+    lnf = np.zeros(n, bool)         # last run: pulled up / fell / unseated / refused
+    lback = np.zeros(n, bool)       # last run: finished in the back third of the field
     for k, r in enumerate(rows):
         d = races[r[0]][0]
         prev = [x for x in hist_runs.get(r[1], []) if x[0] < d]
@@ -120,6 +125,13 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
             cw[k] = any(x[1] == want and x[2] for x in prev)
             last_group[k] = prev[-1][1] in EXETER_GROUP
             last_group_won[k] = last_group[k] and prev[-1][2]
+            lp = prev[-1]
+            if lp[4] is None:
+                lnf[k] = True
+            else:
+                if lp[3] is not None:
+                    lbtn[k] = lp[3]
+                lback[k] = lp[5] >= 6 and lp[4] > lp[5] * 2 / 3
     add("COURSE FORM", "won here before", cw)
     add("COURSE FORM", "ran here, never won", ran_here & ~cw)
     add("COURSE FORM", "never run here", ~ran_here & (gap >= 0))
@@ -130,6 +142,16 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
     add("LAST RUN", "at an Exeter-type track, WON", last_group_won)
     add("LAST RUN", "at an Exeter-type track, didn't win", last_group & ~last_group_won)
     add("LAST RUN", "somewhere else", ~last_group & (gap >= 0))
+    lost = last_group & ~last_group_won
+    sec = "LAST RUN at an Exeter-type track, BEATEN - by how far"
+    add(sec, "2nd-ish: within 3 lengths", lost & (lbtn <= 3))
+    add(sec, "3-10 lengths", lost & (lbtn > 3) & (lbtn <= 10))
+    add(sec, "10-25 lengths", lost & (lbtn > 10) & (lbtn <= 25))
+    add(sec, "beaten 25+ lengths", lost & (lbtn > 25))
+    add(sec, "finished but distance unknown", lost & ~lnf & np.isnan(lbtn))
+    add(sec, "PULLED UP / FELL / UNSEATED", lost & lnf)
+    add(sec, "finished in the back third", lost & lback)
+    add(sec, "ALL BEATEN, EXCLUDING non-finishers", lost & ~lnf)
 
     px30 = np.array([r[3] for r in rows])
     pl = np.where(won > 0, (px30 - 1) * 0.98, -1.0)
@@ -139,13 +161,15 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
         if k < 25:
             return f"n{k}"
         w = won[m & ok].sum()
-        return f"{w / k:.0%} won, A/E {w / q[m & ok].sum():.2f}, ROI {pl[m & ok].mean():+.0%} (n{k})"
+        b = m & ok & (px30 >= 4) & (px30 <= 21)
+        roi = f"ROI 3/1-20/1 {pl[b].mean():+.0%}" if b.sum() >= 25 else "ROI n/a"
+        return f"{w / k:.0%} won, A/E {w / q[m & ok].sum():.2f}, {roi} (n{k})"
     nr = len(races)
     gcount = {g: sum(1 for v in races.values() if v[2] == g) for g in ("good", "soft", "heavy")}
     out = [f"COURSE REPORT · {want.upper()} · every jumps race 2016-26: {nr:,} races ({gcount['good']} good, "
            f"{gcount['soft']} soft, {gcount['heavy']} heavy) · {n:,} runners",
            "  each line: GOOD | SOFT | HEAVY - win % · A/E vs BETFAIR 30 min before the off (1.00 = priced right) · "
-           "ROI backing them all at that price (2% comm) · only races where every runner had a 30-min price "
+           "ROI backing the 3/1-20/1 ones at that price (2% comm, big outsiders left out - one 100/1 winner skews it) · only races where every runner had a 30-min price "
            f"({len(set(r[0] for r, o_ in zip(rows, ok) if o_)):,} races)",
            "  ALL RUNNERS: " + " | ".join(f"{g} {cell(goingg == g)}" for g in ("good", "soft", "heavy"))]
     for sec, items in cats.items():
@@ -158,14 +182,16 @@ def run(hist, course: str = "Exeter", trainer_names: dict | None = None, horse_n
     for t in set(tids):
         m = (tids == t) & ok
         if t and m.sum() >= 40:
-            tr.append((won[m].sum() / q[m].sum(), t, int(m.sum()), int(won[m].sum()), pl[m].mean()))
+            bb = m & (px30 >= 4) & (px30 <= 21)
+            tr.append((won[m].sum() / q[m].sum(), t, int(m.sum()), int(won[m].sum()),
+                       pl[bb].mean() if bb.sum() else 0.0))
     tr.sort(reverse=True)
     names = trainer_names or {}
     out.append("  TRAINERS (40+ runners here, all ground) - best and worst A/E:")
     for ae, t, k, w, roi in tr[:8]:
-        out.append(f"    {names.get(t, t)[:28]:28} {w}/{k} won ({w / k:.0%}) · A/E {ae:.2f} · ROI {roi:+.0%}")
+        out.append(f"    {names.get(t, t)[:28]:28} {w}/{k} won ({w / k:.0%}) · A/E {ae:.2f} · ROI 3/1-20/1 {roi:+.0%}")
     out.append("    ...")
     for ae, t, k, w, roi in tr[-4:]:
-        out.append(f"    {names.get(t, t)[:28]:28} {w}/{k} won ({w / k:.0%}) · A/E {ae:.2f} · ROI {roi:+.0%}")
+        out.append(f"    {names.get(t, t)[:28]:28} {w}/{k} won ({w / k:.0%}) · A/E {ae:.2f} · ROI 3/1-20/1 {roi:+.0%}")
     out.append(f"  years covered: {yr.min()}-{yr.max()} · ({time.time() - t0:.0f}s)")
     return "\n".join(out)
