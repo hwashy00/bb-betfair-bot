@@ -578,13 +578,20 @@ def mark_sets(db, rows) -> None:
     attach_rates gives them no format, so every model test leaves them out."""
     from .dartspress import is_sets
     sets = defaultdict(list)
-    for day, h, a, lg in db.execute("SELECT day, home, away, league FROM st_match WHERE day != ''"):
+    for day, h, a, lg, sh, sa, gh, ga, legs in db.execute(
+            "SELECT day, home, away, league, s180_h, s180_a, score_h, score_a, legs FROM st_match WHERE day != ''"):
         if is_sets(lg):
-            sets[frozenset((norm(h), norm(a)))].append(day)
+            sets[frozenset((norm(h), norm(a)))].append((day, norm(h), lg, sh, sa, gh, ga, legs))
     for m in rows:
         d0 = date.fromisoformat(m["day"])
-        m["sets"] = any(abs((date.fromisoformat(d) - d0).days) <= TWIN_DAYS
-                        for d in sets.get(frozenset(m["p"]), []))
+        rec = next((r for r in sets.get(frozenset(m["p"]), [])
+                    if abs((date.fromisoformat(r[0]) - d0).days) <= TWIN_DAYS), None)
+        m["sets"] = rec is not None
+        if rec:
+            day, home, lg, sh, sa, gh, ga, legs = rec
+            flip = home != m["p"][0]
+            m["sets_rec"] = {"league": lg, "first_to": max(gh or 0, ga or 0) or None, "legs": legs,
+                             "s180": (sa, sh) if flip else (sh, sa)}
 
 
 def run(db) -> str:
