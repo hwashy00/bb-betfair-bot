@@ -197,7 +197,7 @@ def ratings(o, target_days: list[int], target_by_day: dict) -> dict:
     return {"ab": out, "eff": eff, "net": net}
 
 
-def run(hist, horse_names: dict, at: int | None = None) -> str:
+def run(hist, horse_names: dict, at: int | None = None, scope: str = "c45") -> str:
     """at=None: Betfair's pre-off average + BSP (free daily files). at=30: the exchange price 30 minutes before the
     off (Betfair historic 1-minute data, bfhist) - picked AND settled at that price, BSP shown alongside."""
     from .bfsp import ensure as bf_ensure
@@ -222,8 +222,11 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
     o = load(db, horse_names)
     _net, claim_msg = claim_is_net(o)
     # target: GB Class 4/5 handicap hurdles from 2023, whole races only (every runner on Betfair, one winner, 4+)
-    tgt = np.flatnonzero((o["date"] >= start) & (o["code"] == "H") & (o["hcap"] == 1) & (o["region"] == "GB")
-                         & np.array([c.startswith(("Class 4", "Class 5")) for c in o["cls"]]))
+    c45 = (o["region"] == "GB") & np.array([c.startswith(("Class 4", "Class 5")) for c in o["cls"]])
+    if scope == "hh":  # every GB/IRE handicap hurdle, any class
+        tgt = np.flatnonzero((o["date"] >= start) & (o["code"] == "H") & (o["hcap"] == 1))
+    else:
+        tgt = np.flatnonzero((o["date"] >= start) & (o["code"] == "H") & (o["hcap"] == 1) & c45)
     bsp = np.zeros(len(o["day"]))
     wap = np.zeros(len(o["day"]))
     for i in tgt:
@@ -271,7 +274,8 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
     yr = rday // 10000
     mon = rday // 100
     rated = ~np.isnan(rel)
-    out = [f"FORM-LINE RATING · GB CLASS 4/5 HANDICAP HURDLES · market = Betfair {px} · {len(keep):,} whole races, {len(rows):,} runners "
+    title = "GB CLASS 4/5 HANDICAP HURDLES" if scope != "hh" else "ALL GB/IRE HANDICAP HURDLES"
+    out = [f"FORM-LINE RATING · {title} · market = Betfair {px} · {len(keep):,} whole races, {len(rows):,} runners "
            f"with Betfair prices {start[:4]}-26 · chain built from {len(o['day']):,} GB/IRE jumps runs",
            f"  {claim_msg}",
            *([cover] if cover else []),
@@ -391,11 +395,16 @@ def run(hist, horse_names: dict, at: int | None = None) -> str:
     if at:
         out += front_runners(db, o, rows, keep, rs_start, rsz, rel, y, wp, bs, yr, mon, band)
         out += steamers(db, o, rows, rel, y, wp, q, yr, mon)
+        if scope == "hh":  # the independent check: races NOT in the first (GB Class 4/5) test
+            fresh = ~c45[rows]
+            out.append(f"  5b. SAME, ONLY THE RACES NOT IN THE FIRST TEST (GB Class 1-3, other GB, Ireland: "
+                       f"{int(fresh.sum()):,} runners)")
+            out += steamers(db, o, rows, rel, y, wp, q, yr, mon, only=fresh)[1:]
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
 
 
-def steamers(db, o, rows, rel, y, p30, q30, yr, mon) -> list[str]:
+def steamers(db, o, rows, rel, y, p30, q30, yr, mon, only=None) -> list[str]:
     """BACKING 30-60 min before the off (Harry's goal). Does the price MOVE so far (10am -> 60 min -> 30 min) tell you
     who'll win more than the 30-min price says? Each bet is struck at the price of the time it's placed."""
     mp = {}
@@ -425,6 +434,8 @@ def steamers(db, o, rows, rel, y, p30, q30, yr, mon) -> list[str]:
                 f"{yrs}/{len(set(yr[m]))} · months {mons}/{len(set(mon[m]))}")
     b30 = (p30 >= 4) & (p30 <= 21)
     b60 = ok60 & (p60 >= 4) & (p60 <= 21)
+    if only is not None:
+        b30, b60 = b30 & only, b60 & only
     well = rel >= 3
     out = [f"  5. BACKING 30-60 MIN OUT - does the price move so far predict the winner? ({nyrs} years; 60-min price "
            f"for {ok60.mean():.0%}, 10am for {ok10.mean():.0%})",
@@ -437,6 +448,10 @@ def steamers(db, o, rows, rel, y, p30, q30, yr, mon) -> list[str]:
            cl(b30 & (s60 >= 1.10) & well, "shortened 10%+ AND 3lb+ well in", p30),
            cl(b30 & ok60 & (s60 <= 1 / 1.10) & well, "drifted 10%+ BUT 3lb+ well in", p30),
            cl(b30 & ok10 & (s10 >= 1.15) & (s60 >= 1.05), "steady steamer (10am->60 AND 60->30)", p30),
+           cl(b30 & (s60 >= 1.20) & well, "shortened 20%+ AND 3lb+ well in", p30),
+           cl(b30 & (s60 >= 1.20) & (rel >= 7), "shortened 20%+ AND 7lb+ well in", p30),
+           cl(b30 & (s60 >= 1.20) & ~(rel >= 0), "shortened 20%+ but NOT well in (0lb or worse)", p30),
+           cl(b30 & ok10 & (s10 >= 1.15) & (s60 >= 1.05) & well, "steady steamer AND 3lb+ well in", p30),
            "   bet at 60 min (move = 10am -> 60 min):",
            cl(b60 & ok10, "every runner with a 10am price", p60),
            cl(b60 & (s10 >= 1.15), "shortened 15%+ since 10am", p60),

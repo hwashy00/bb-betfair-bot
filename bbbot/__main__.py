@@ -1392,7 +1392,8 @@ def cmd_flr(cfg: Config) -> None:
     except Exception:  # noqa: BLE001
         pass
     at = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--at=")), "30"))  # Harry: 20-30 min out
-    print(flr.run(h, horses, at=at or None))
+    scope = "hh" if "--all" in sys.argv else "c45"  # --all: every GB/IRE handicap hurdle (+ the independent check)
+    print(flr.run(h, horses, at=at or None, scope=scope))
 
 
 def cmd_bftest(cfg: Config) -> None:
