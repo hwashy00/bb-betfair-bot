@@ -936,6 +936,28 @@ def _novice_chase_section(d, flat, offs, p_form, sp, bsp, won, race, day, fit_en
         out.append(f"  {lab:29} accuracy 2026: form only {_ll(np.clip(pf[exam_m], 1e-4, 0.98), y):.4f} · "
                    f"form + SP {_ll(res[lab], y):.4f} vs SP alone {_ll(p_sp, y):.4f} · form weight {wb[2]:+.2f}"
                    " (0 or below = adds nothing)")
+    # Harry: accuracy isn't the point - where the MODEL'S OWN price (no SP mixed in) is well shorter than SP, does
+    # backing those make money? Both years (2025 + 2026 - neither model saw them), at SP and BSP.
+    all_m = is_nov
+    out.append("  ROI test - back when the model's OWN price (form only) is X% shorter than SP. 2025 + 2026, at SP · BSP:")
+    for lab, pf in (("general", p_form), ("dedicated", p_ded)):
+        if pf is None:
+            continue
+        q = np.clip(pf, 1e-4, 0.98)
+        for lo, hi, plab in ((1.0, 1000, "any price"), (3.0, 11.0, "2/1-10/1"), (11.0, 51.0, "10/1-50/1")):
+            for gap in (1.25, 1.5, 2.0):
+                m = all_m & (q * sp >= gap) & (sp >= lo) & (sp < hi)
+                k = int(m.sum())
+                if k < 20:
+                    continue
+                r_sp = np.where(won[m] > 0, sp[m] - 1, -1.0)
+                hb = m & (bsp > 1)
+                r_b = np.where(won[hb] > 0, (bsp[hb] - 1) * 0.98, -1.0)
+                yrs = " · ".join(f"{y}: n{int((m & (day // 10000 == y)).sum())} "
+                                 f"{np.where(won[m & (day // 10000 == y)] > 0, sp[m & (day // 10000 == y)] - 1, -1.0).mean():+.0%}"
+                                 for y in (2025, 2026) if (m & (day // 10000 == y)).sum() >= 10)
+                out.append(f"    {lab:9} {plab:10} {gap - 1:>4.0%}+ shorter: n{k:<4} won {int(won[m].sum()):<3} · SP "
+                           f"{r_sp.mean():+.0%} · BSP {r_b.mean() if hb.sum() else float('nan'):+.0%} · by year {yrs}")
     p_ours = res.get("DEDICATED novice chase model", res.get("GENERAL jumps model"))
     spx, bx = sp[exam_m], bsp[exam_m]
     for lo, hi, lab in ((1.0, 1000, "every price"), (5.0, 20.0, "4/1-19/1")):
