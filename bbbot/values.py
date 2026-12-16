@@ -58,6 +58,7 @@ def price_race(hist, model: dict, rc: dict, day: str, plan: dict | None = None) 
     for rn in runners:
         t = _target(rc, rn, len(runners), wts, day)
         t["race_id"] = rc.get("race_id")
+        t["sire"] = rn.get("sire")  # live: the card's sire (backtest: looked up in horsesire)
         targets.append((rn, t, _prev_runs(hist.db, t["horse_id"], t["date"])))
     # the field's usual styles - the pace setup the backtest reads from pstyle (no result exists yet)
     pace = {t["horse_id"]: st for _rn, t, prev in targets if (st := usual_style(prev))}

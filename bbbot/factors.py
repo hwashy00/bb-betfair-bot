@@ -231,10 +231,75 @@ def build_index(hist) -> dict:
             FROM runs r JOIN races2 ra USING(race_id) WHERE r.{who}_id IS NOT NULL GROUP BY 1, 2""")
         db.execute(f"CREATE INDEX {who}_day_i ON {who}_day(id, date)")
     db.commit()
+    _build_sires(hist)
     races = db.execute("SELECT COUNT(*) FROM races2").fetchone()[0]
     runs = db.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
     return {"history_races": hist_n, "race_records": n, "races": races, "runs": runs,
             "career_types": kinds, "unreadable": bad}
+
+
+SIRE_CUTOFF = "2025-03-01"  # sire stats from the training years only, so the 2026 exam stays unseen
+
+
+def _build_sires(hist) -> None:
+    """horsesire: horse -> sire (results history + stored Pro racecards). sirestat: each sire's stock over hurdles
+    vs fences (runs, wins, good runs) before SIRE_CUTOFF - Harry's 'strong jumps pedigree even if hurdle form is
+    modest'."""
+    import json
+    import zlib
+    db = hist.db
+    sires: dict = {}
+    try:
+        for _day, rc in hist.races():
+            for rn in rc.get("runners") or []:
+                if rn.get("horse_id") and rn.get("sire"):
+                    sires[rn["horse_id"]] = rn["sire"]
+    except Exception:  # noqa: BLE001
+        log.exception("sires from history")
+    try:
+        for (raw,) in db.execute("SELECT raw FROM cards"):
+            rc = json.loads(zlib.decompress(raw))
+            for rn in rc.get("runners") or []:
+                if rn.get("horse_id") and rn.get("sire"):
+                    sires.setdefault(rn["horse_id"], rn["sire"])
+    except Exception:  # noqa: BLE001 - no cards table
+        pass
+    db.execute("DROP TABLE IF EXISTS horsesire")
+    db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    db.executemany("INSERT INTO horsesire VALUES (?,?)", list(sires.items()))
+    agg: dict = {}
+    for hid, typ, pos, ovr in db.execute("SELECT r.horse_id, ra.type, r.pos, r.ovr FROM runs r JOIN races2 ra"
+                                         " USING(race_id) WHERE ra.date < ?", (SIRE_CUTOFF,)):
+        sire = sires.get(hid)
+        c = code(typ or "")
+        if not sire or c not in "HC":
+            continue
+        a = agg.setdefault(sire, [0, 0, 0, 0, 0, 0])  # hurdle n/w/good, chase n/w/good
+        k = 0 if c == "H" else 3
+        a[k] += 1
+        a[k + 1] += pos == 1
+        a[k + 2] += (pos is not None and pos <= 3) or (ovr is not None and ovr <= 5)
+    db.execute("DROP TABLE IF EXISTS sirestat")
+    db.execute("CREATE TABLE sirestat (sire TEXT PRIMARY KEY, hn INT, hw INT, hg INT, cn INT, cw INT, cg INT)")
+    db.executemany("INSERT INTO sirestat VALUES (?,?,?,?,?,?,?)", [(k, *v) for k, v in agg.items()])
+    db.commit()
+    log.info("sires: %d horses, %d sires", len(sires), len(agg))
+
+
+def _sire_fences(db, t) -> str:
+    """Is this horse's sire's stock better over fences than hurdles? (good-run rate, 40+ runs each way)"""
+    try:
+        sire = t.get("sire") or (db.execute("SELECT sire FROM horsesire WHERE horse_id=?", (t["horse_id"],))
+                                 .fetchone() or [None])[0]
+        if not sire:
+            return "unknown sire"
+        r = db.execute("SELECT hn, hg, cn, cg FROM sirestat WHERE sire=?", (sire,)).fetchone()
+    except Exception:  # noqa: BLE001 - index not rebuilt yet
+        return "unknown sire"
+    if not r or r[0] < 40 or r[2] < 40:
+        return "sire: too few runs"
+    ratio = (r[3] / r[2]) / max(r[1] / r[0], 1e-6)
+    return "sire better over fences" if ratio >= 1.15 else "sire worse over fences" if ratio <= 0.87 else "sire same"
 
 
 def usual_style(prev: list[dict]) -> str | None:
@@ -876,6 +941,20 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
         setup = "lone front runner" if fronts == 1 and mine == "F" else (
             "pace duel/collapse (3+ F)" if fronts >= 3 else "normal")
         f["pace setup × my style"] = f"{setup}, me {mine}"
+
+    # Harry (16 Dec): novice chasers - sent over fences QUICKLY (trainer sees a chaser), jumps pedigree even if the
+    # hurdle form is modest
+    if c == "C":
+        chase_runs = [p for p in prev if code(p["type"]) == "C"]
+        if len(chase_runs) <= 2:
+            hrd = [p for p in prev if code(p["type"]) == "H"]
+            quick = ("0-3 hurdle runs" if len(hrd) <= 3 else "4-7 hurdle runs" if len(hrd) <= 7 else "8+ hurdle runs")
+            stage = "chase debut" if not chase_runs else "2nd/3rd chase"
+            f["NOVICE CHASER quick switch"] = f"{quick} before fences, {stage}"
+            hform = ("won over hurdles" if any(p["pos"] == 1 for p in hrd) else
+                     "placed over hurdles" if any(_good(p) for p in hrd) else "modest hurdle form")
+            f["NOVICE CHASER pedigree × hurdle form"] = f"{_sire_fences(db, t)}, {hform}"
+            f["NOVICE CHASER quick × pedigree"] = f"{quick}, {_sire_fences(db, t)}"
 
     # Harry (15 Dec): TRACK BIAS - does this track (on this going) favour front-runners or hold-up horses?
     # The model learns a weight per combination from the training years; sparse ones shrink to nothing.

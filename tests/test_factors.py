@@ -108,3 +108,17 @@ def test_usual_style_matches_pstyle_rule():
     assert usual_style([{"style": "F"}, {"style": "F"}, {"style": "P"}]) == "F"
     assert usual_style([{"style": "H"}, {"style": None}, {"style": "M"}, {"style": "H"}]) == "H"
 
+
+
+def test_sire_fences_reads_sirestat(tmp_path):
+    import sqlite3
+    from bbbot import factors
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    db.execute("CREATE TABLE sirestat (sire TEXT PRIMARY KEY, hn INT, hw INT, hg INT, cn INT, cw INT, cg INT)")
+    db.execute("INSERT INTO horsesire VALUES ('h1', 'Chaser Sire')")
+    db.execute("INSERT INTO sirestat VALUES ('Chaser Sire', 200, 20, 50, 100, 15, 40)")  # 25% vs 40% good runs
+    db.execute("INSERT INTO sirestat VALUES ('Thin', 10, 1, 2, 5, 1, 1)")
+    assert factors._sire_fences(db, {"horse_id": "h1"}) == "sire better over fences"
+    assert factors._sire_fences(db, {"horse_id": "x", "sire": "Thin"}) == "sire: too few runs"
+    assert factors._sire_fences(db, {"horse_id": "x"}) == "unknown sire"
