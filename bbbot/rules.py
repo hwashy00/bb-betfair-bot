@@ -177,6 +177,65 @@ def hot_form_v2(races, seqs, o) -> dict:
     return f
 
 
+def track_return(races, seqs, o) -> dict:
+    """RULE 3 (Harry): proven at the track type but not last time out - it has WON at an Exeter-type track before,
+    then been running at OTHER tracks (sharper/flatter), and today it's back at an Exeter-type track."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    f = {k: np.zeros(n, bool) for k in ("known", "won_type", "last_other", "last2_other", "last_sharp",
+                                        "last_type_lost", "last_type_won", "last_other_lost")}
+    gg = np.full(n, "?", dtype="<U5")
+    for hid, sq in seqs.items():
+        for j, (dj, rid_j, _pj, dstr, nm) in enumerate(sq):
+            if dstr < "2016-01-01" or races[rid_j][6] not in EXETER_GROUP or races[rid_j][2] == "F" or j == 0:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            f["known"][i] = True
+            gg[i] = races[rid_j][7]
+            prev = [x for x in sq[:j] if x[0] < dj and races[x[1]][2] != "F"]  # earlier JUMPS runs
+            if not prev:
+                continue
+            at_type = [races[x[1]][6] in EXETER_GROUP for x in prev]
+            f["won_type"][i] = any(t and x[2] == 1 for t, x in zip(at_type, prev))
+            last = prev[-1]
+            f["last_other"][i] = not at_type[-1]
+            f["last2_other"][i] = len(prev) >= 2 and not at_type[-1] and not at_type[-2]
+            f["last_sharp"][i] = races[last[1]][5] == "sharp"
+            f["last_type_lost"][i] = at_type[-1] and last[2] != 1
+            f["last_type_won"][i] = at_type[-1] and last[2] == 1
+            f["last_other_lost"][i] = not at_type[-1] and last[2] != 1
+    f["going"] = gg
+    return f
+
+
+def run3(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    f = track_return(races, seqs, o)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    out = [f"RULE 3 - BACK TO ITS TRACK TYPE · today at an Exeter-type track ({', '.join(sorted(EXETER_GROUP))}) · "
+           "jumps · bet at the 30-min Betfair price, 3/1-20/1, 2016-26"]
+    for g in ("all", "good", "soft", "heavy"):
+        band = (p30 >= 4) & (p30 <= 21) & f["known"] & ((f["going"] == g) if g != "all" else True)
+        w = f["won_type"]
+        out.append(f"  {g.upper()} GROUND:" if g != "all" else "  ALL GROUND:")
+        out.append(ln(band, "(every runner - baseline)"))
+        out.append(ln(band & w & f["last_other"], "WON at this track type before, last run ELSEWHERE", years=g == "all"))
+        out.append(ln(band & w & f["last2_other"], "  ... last TWO runs elsewhere"))
+        out.append(ln(band & w & f["last_sharp"], "  ... last run at a SHARP track"))
+        out.append(ln(band & w & f["last_other_lost"], "  ... and got beaten elsewhere last time"))
+        out.append(ln(band & w & ~f["last_other"], "won at this type before, last run ALSO here-type"))
+        out.append(ln(band & ~w & f["last_other"], "never won at this type, last run elsewhere"))
+        out.append(ln(band & f["last_type_lost"], "(earlier finding) last run here-type, BEATEN", years=g == "all"))
+        out.append(ln(band & f["last_type_won"], "(earlier finding) last run here-type, WON"))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)

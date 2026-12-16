@@ -1396,7 +1396,8 @@ def cmd_rules(cfg: Config) -> None:
         for rn in rc.get("runners") or []:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
-    print(rules.run2(h, horses) if "--two" in sys.argv else rules.run(h, horses))
+    print(rules.run3(h, horses) if "--three" in sys.argv else
+          rules.run2(h, horses) if "--two" in sys.argv else rules.run(h, horses))
 
 
 def cmd_flr(cfg: Config) -> None:
@@ -2544,6 +2545,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--worlds", action="store_true", help="dartsmine: World Championship matches only")
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
+    ap.add_argument("--three", action="store_true", help="rules: rule 3 (back to its track type)")
     ap.add_argument("--two", action="store_true", help="rules: rule 2 (hot form v2 at Exeter-type tracks)")
     ap.add_argument("--all", action="store_true", help="dartslive --card: every darts competition, not just the Worlds")
     ap.add_argument("--lag", default=None, help="dartsavg --combo / dartsover: leak check, days")
