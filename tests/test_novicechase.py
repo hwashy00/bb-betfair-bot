@@ -17,7 +17,7 @@ def _db():
                                    ("c2", 1, 0, 0, 6.0)):
         db.execute("INSERT INTO runs VALUES (?,?,?,?,0,?,?,?,'T')", (rid, "X", pos, ovr, err, sp, sp * 1.1))
     db.execute("CREATE TABLE hotlist (race_id TEXT, horse_id TEXT, ndate TEXT, good INT)")
-    db.execute("INSERT INTO hotlist VALUES ('c1','A','2021-01-30',1), ('c1','B','2021-02-01',1), ('c1','C','2021-03-01',0)")
+    db.execute("INSERT INTO hotlist VALUES ('c1','A','2021-01-30',1), ('c1','B','2021-02-01',1), ('c1','C','2021-03-01',0), ('c1','D','2021-03-02',NULL)")
     return db
 
 

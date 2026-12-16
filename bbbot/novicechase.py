@@ -80,7 +80,7 @@ def collect(db) -> tuple[list[dict], dict]:
                 lc = chs[-1]
                 g = db.execute("SELECT good FROM hotlist WHERE race_id=? AND horse_id<>? AND ndate<?",
                                (lc[13], hid, t[0])).fetchall()
-                if len(g) >= 2 and sum(x[0] for x in g) / len(g) >= 0.5:
+                if len(g) >= 2 and sum(1 for x in g if x[0]) / len(g) >= 0.5:  # NULL = failed to finish next time
                     fl.add(LIKES[7])
                     if lc[7] is not None and lc[7] <= 5:
                         fl.add(LIKES[8])
