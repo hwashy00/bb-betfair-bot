@@ -437,6 +437,19 @@ def run6(hist, horse_names: dict) -> str:
            "  for comparison - any horse backed the same way (no pattern):",
            ln(band & ~f["pattern"] & (s10 >= 1.15), "backed since 10am (15%+)", minn=30),
            ln(band & ~f["pattern"] & (s60 >= 1.10), "backed 60->30 min (10%+)", minn=30)]
+    # Harry: drifting from 30 min to near the off -> bet at the 10-min price (known when you'd bet)
+    pm10 = o["pm10"]
+    s3010 = np.where((pm10 > 1) & (p30 > 1), p30 / np.where(pm10 > 1, pm10, 1), 0.0)
+    b10 = (pm10 >= 4) & (pm10 <= 21) & f["known"]
+    pat10 = b10 & f["pattern"]
+    out.append("  NEAR THE OFF - move from 30 to 10 min before, bet at the 10-MIN price (3/1-20/1 at 10 min):")
+    out.append(ln(b10, "(every runner - baseline, at 10 min)", price=pm10, minn=30))
+    out.append(ln(pat10, "the pattern, bet at 10 min", price=pm10, minn=30))
+    out.append(ln(pat10 & (s3010 > 0) & (s3010 <= 1 / 1.05), "pattern + DRIFTED 5%+ from 30 to 10 min", price=pm10, minn=20))
+    out.append(ln(pat10 & (s3010 > 1 / 1.05) & (s3010 < 1.05), "pattern + steady 30 to 10 min", price=pm10, minn=20))
+    out.append(ln(pat10 & (s3010 >= 1.05), "pattern + BACKED 5%+ from 30 to 10 min", price=pm10, minn=20))
+    out.append(ln(b10 & ~f["pattern"] & (s3010 > 0) & (s3010 <= 1 / 1.05), "(no pattern) drifted 5%+ 30 to 10 min",
+                  price=pm10, minn=30))
     out.append("  CONTROLS - is it the STYLE CHANGE, or just 'won, then beaten'? (won 2 runs ago, beaten last time):")
     out.append(ln(band & f["won_any_beaten"], "won then beaten - ANY styles", minn=30))
     out.append(ln(band & f["won_pace_kept"], "won from the front, raced up there again, beaten", minn=30))
