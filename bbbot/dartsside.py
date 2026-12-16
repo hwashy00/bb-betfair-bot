@@ -355,10 +355,15 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
         t = next(((mid, rn) for mid, (k, rn) in s["markets"].items() if k == "t180"), None)
         dg = disagree(ctx, sb.get(t[0]), t[1]) if t else None
         off = dg is not None and abs(dg) > DISAGREE
-        warn = suspect(sw.stats, ctx)
+        reasons = why_no_180s(sw.stats, ctx["names"])
         if off:
+            ra, rb = ctx["rates"]
+            mline = market_total(sb.get(t[0]), t[1])
+            reasons.append(f"we expect {K180 * (ra + rb) * ctx['legs']:.1f} 180s, the market's line is {mline:g} "
+                           f"({dg:+.0%}) - "
+                           + ", ".join(f"{x.title()} {r:.2f} a leg" for x, r in zip(ctx["names"], (ra, rb))))
             ctx["rates"] = [None, None]
-        out += _breakdown(m, b, s, sb, ctx, warn, off, dg)
+        out += _breakdown(m, b, s, sb, ctx, reasons)
     return "\n".join(out)
 
 
@@ -371,17 +376,16 @@ def _row(label, ours, back, note="") -> str:
     return f"  {label[:22]:22} {_odds(ours):>6} {mk:>6}  {note}".rstrip()
 
 
-def _breakdown(m, b, s, sb, ctx, warn, off, dg) -> list[str]:
+def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
     """One match, every market laid out: our fair odds v the market, and a plain verdict at the end."""
     (s0, n0), (s1, n1) = m["runners"]
     short = lambda x: x.split()[-1].title() if x else "?"
     start = m["start"].strftime("%a %H:%M") if m["start"] else ""
     fmt = f"first to {ctx['n']} {'sets' if ctx['sets'] else 'legs'}"
     out = ["", "━" * 40, f"🎯 {m['event']} · {start}", f"   {fmt} · about {ctx['legs']:.0f} legs"]
-    if warn:
-        out.append(f"   ⚠️ data looks wrong for {warn} - ignore the 180s numbers")
-    if off:
-        out.append(f"   ⚠️ our 180s are {dg:+.0%} off the market's line - not priced, check data")
+    if reasons and None in ctx["rates"]:
+        out.append("   ⚠️ 180s not priced:")
+        out += [f"      · {x}" for x in reasons]
     out += ["", f"  {'WHO WINS':22} {'ours':>6} {'mkt':>6}"]
     src = "" if ctx["src"] == "model" else " (ours = market, no model rating)"
     for sel, nm, p in ((s0, n0, ctx["p"]), (s1, n1, 1 - ctx["p"])):
@@ -401,6 +405,12 @@ def _breakdown(m, b, s, sb, ctx, warn, off, dg) -> list[str]:
                     continue
                 sel, hc = key
                 ours, akind, label = SideWatch.our_p(kind, names.get(sel, ""), hc, ctx)
+                if kind in ("t180", "tsets") and not ours:
+                    side, line = _side_line(names.get(sel, ""), hc)
+                    if side and line is not None:
+                        label = f"{side.title()} {line:g}" + (" 180s" if kind == "t180" else " sets")
+                        if kind == "t180":
+                            akind = f"t180_{side}"
                 back = r.get("back")
                 e = back * ours if ours and back else None
                 rows.append((key, label, ours, back, akind, e))
@@ -450,6 +460,29 @@ def _breakdown(m, b, s, sb, ctx, warn, off, dg) -> list[str]:
         out.append("  👉 No tested bet in this match")
     for mkt, label, back in leans[:2]:
         out.append(f"  ⚪ lean only: {mkt} {label} @ {back:.2f}")
+    return out
+
+
+def why_no_180s(stats, names) -> list[str]:
+    """Plain reasons a player's 180s can't be priced: which number looks wrong, or too little data."""
+    from .dartself import name_map
+    from .darts180 import RATE_MIN
+    nm = name_map(set(names), set(stats))
+    out = []
+    for n in names:
+        st = stats.get(nm.get(n, ""))
+        who = n.title()
+        if not st:
+            out.append(f"{who}: not in our stats at all")
+            continue
+        co, r, av = st.get("co"), st.get("s180_leg"), st.get("avg")
+        if co is not None and co < 15:
+            out.append(f"{who}: checkout {co:.0f}% (can't be real)")
+        if r is not None and av and r > 0.10 + max(0.0, av - 80) * 0.02:
+            out.append(f"{who}: {r:.2f} 180s a leg on a {av:.1f} average (too high for that average)")
+        if r is None:
+            n180 = st.get("n180", 0)
+            out.append(f"{who}: only {n180} matches with 180s data (need {RATE_MIN})")
     return out
 
 

@@ -140,3 +140,11 @@ def test_sets_never_counted_as_legs_and_market_check(monkeypatch):
     assert D.market_total(bk, rn) == 9.5
     assert abs(D.disagree(ctx, bk, rn) - (D.K180 * 0.6 * 16 / 9.5 - 1)) < 1e-9
     assert D.disagree({"rates": [0.05, 0.05], "legs": 16}, bk, rn) < -D.DISAGREE
+
+
+def test_why_no_180s_reasons():
+    st = {"daniel larsson": {"co": 9, "s180_leg": 0.24, "avg": 85.0}, "owen bates": {"co": 35, "s180_leg": None,
+                                                                                         "avg": 88, "n180": 4}}
+    r = D.why_no_180s(st, ("daniel larsson", "owen bates", "nobody here"))
+    assert any("checkout 9%" in x for x in r) and any("too high" in x for x in r)
+    assert any("only 4 matches" in x for x in r) and any("Nobody Here: not in our stats" in x for x in r)
