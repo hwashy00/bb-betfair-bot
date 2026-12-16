@@ -16,6 +16,8 @@ def _db():
     for rid, pos, ovr, err, sp in (("h1", 2, 1.0, 0, 4.0), ("h2", 1, 0, 0, 3.0), ("c1", 2, 3.0, 1, 5.0),
                                    ("c2", 1, 0, 0, 6.0)):
         db.execute("INSERT INTO runs VALUES (?,?,?,?,0,?,?,?,'T')", (rid, "X", pos, ovr, err, sp, sp * 1.1))
+    db.execute("CREATE TABLE hotlist (race_id TEXT, horse_id TEXT, ndate TEXT, good INT)")
+    db.execute("INSERT INTO hotlist VALUES ('c1','A','2021-01-30',1), ('c1','B','2021-02-01',1), ('c1','C','2021-03-01',0)")
     return db
 
 
@@ -27,4 +29,5 @@ def test_flags():
     assert "track match" in by["2021-01-10"]["flags"]
     f2 = by["2021-02-10"]["flags"]
     assert "unlucky last time (2nd/3rd chase)" in f2 and "stepping up / bred to stay" in f2
+    assert "hot AND close last time (2nd/3rd chase)" in f2  # A and B ran well before 10 Feb; C ran after
     assert by["2021-02-10"]["won"] and by["2021-02-10"]["stage"] == 2

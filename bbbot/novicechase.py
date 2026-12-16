@@ -19,7 +19,7 @@ from .factors import code, sire_kind
 log = logging.getLogger(__name__)
 LIKES = ["switched early (chase debut)", "jumps pedigree (chase debut)", "unlucky last time (2nd/3rd chase)",
          "needed the run (2nd/3rd chase)", "stepping up / bred to stay", "yard good with novice chasers",
-         "track match"]
+         "track match", "hot form last time (2nd/3rd chase)", "hot AND close last time (2nd/3rd chase)"]
 DISLIKES = ["lots of hurdle runs (8+)", "too short for it"]
 
 
@@ -40,9 +40,11 @@ def collect(db) -> tuple[list[dict], dict]:
         " '%maiden%') AND r.horse_id IS NOT NULL")]
     sire = dict(db.execute("SELECT horse_id, sire FROM horsesire")) if _has(db, "horsesire") else {}
     out = []
-    # columns: 0 date 1 type 2 rtype 3 hcap 4 dist 5 course 6 pos 7 ovr 8 nf 9 err 10 sp 11 bsp 12 trainer
+    # columns: 0 date 1 type 2 rtype 3 hcap 4 dist 5 course 6 pos 7 ovr 8 nf 9 err 10 sp 11 bsp 12 trainer 13 race_id
     q = ("SELECT ra.date, ra.type, ra.rtype, ra.hcap, ra.dist, ra.course, r.pos, r.ovr, r.nf, r.err, r.sp, r.bsp,"
-         " r.trainer_id FROM runs r JOIN races2 ra USING(race_id) WHERE r.horse_id=? ORDER BY ra.date, ra.off")
+         " r.trainer_id, r.race_id FROM runs r JOIN races2 ra USING(race_id) WHERE r.horse_id=?"
+         " ORDER BY ra.date, ra.off")
+    has_hot = _has(db, "hotlist")
     for k, hid in enumerate(horses):
         runs = db.execute(q, (hid,)).fetchall()
         kind = sire_kind(db, sire.get(hid))
@@ -72,6 +74,16 @@ def collect(db) -> tuple[list[dict], dict]:
             long_form = any(p[4] >= 20 for p in good_h)
             if t[4] and (long_form or kind == "chase sire") and t[4] >= max((p[4] or 0) for p in prev[-1:]) + 2:
                 fl.add(LIKES[4])
+            if stage >= 2 and chs and has_hot:
+                # Harry: hot form - of the first four in its last chase, did half of those that have run since
+                # (before today) run well next time?
+                lc = chs[-1]
+                g = db.execute("SELECT good FROM hotlist WHERE race_id=? AND horse_id<>? AND ndate<?",
+                               (lc[13], hid, t[0])).fetchall()
+                if len(g) >= 2 and sum(x[0] for x in g) / len(g) >= 0.5:
+                    fl.add(LIKES[7])
+                    if lc[7] is not None and lc[7] <= 5:
+                        fl.add(LIKES[8])
             grp = track_group(t[5], t[1])
             if grp != "?" and any(track_group(p[5], p[1]) == grp for p in good_h):
                 fl.add(LIKES[6])
