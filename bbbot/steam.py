@@ -8,6 +8,7 @@ Prices are the last trade at that time, no more than 15 min stale. Commission 2%
 from __future__ import annotations
 
 import time
+from datetime import date
 
 import numpy as np
 
@@ -46,7 +47,21 @@ def load(db, horse_names: dict) -> dict:
                 kind[(d[:10], nm)] = k
     except Exception:  # noqa: BLE001 - factor index not built: no race types
         pass
-    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind")}
+    # Harry: money for a horse with NO FORM can't come from tipsters. Runs before this one (all codes) + days off.
+    form = {}
+    try:
+        q = ("SELECT d, hid, horse, n, pd FROM (SELECT ra.date AS d, ru.horse_id AS hid, ru.horse AS horse,"
+             " ROW_NUMBER() OVER w - 1 AS n, LAG(ra.date) OVER w AS pd FROM runs ru JOIN races2 ra USING(race_id)"
+             " WHERE ru.horse_id IS NOT NULL WINDOW w AS (PARTITION BY ru.horse_id ORDER BY ra.date, ra.off))"
+             " WHERE d >= '2016-01-01'")
+        for d, hid, horse, n_, pd in db.execute(q):
+            nm = horse_names.get(hid) or _norm(horse)
+            if nm:
+                gap = (date.fromisoformat(d[:10]) - date.fromisoformat(pd[:10])).days if pd else -1
+                form[(d[:10], nm)] = (int(n_), gap)
+    except Exception:  # noqa: BLE001
+        pass
+    cols = {k: [] for k in ("mkt", "day", "won", "bsp", "p10", "p60", "p30", "kind", "nrun", "gap")}
     for mid, d, nm, bsp, won, p10, a10, p60, a60, p30, a30 in db.execute(
             "SELECT market_id, day, name, bsp, won, p10am, a10am, p60, a60, p30, a30 FROM bfhist"
             " WHERE day >= '2016-01-01' AND won >= 0 ORDER BY market_id"):
@@ -58,6 +73,9 @@ def load(db, horse_names: dict) -> dict:
         cols["p60"].append(p60 if p60 and a60 is not None and a60 <= 15 else 0.0)
         cols["p30"].append(p30 if p30 and a30 is not None and a30 <= 15 else 0.0)
         cols["kind"].append(kind.get((d, _norm(nm)), "unknown"))
+        f = form.get((d, _norm(nm)), (-1, -1))
+        cols["nrun"].append(f[0])
+        cols["gap"].append(f[1])
     o = {k: np.array(v) for k, v in cols.items()}
     return o
 
@@ -130,6 +148,24 @@ def run(hist, horse_names: dict) -> str:
     out.append(ln(b30 & (s60 > 0) & fresh, "baseline"))
     for th in (1.10, 1.15, 1.20, 1.30):
         out.append(ln(b30 & (s60 >= th) & fresh, f"shortened {th - 1:.0%}+", years=th == 1.20))
+    nr, gap = o["nrun"], o["gap"]
+    wide = (p30 >= 4) & (p30 <= 51)  # unraced horses are often big prices: 3/1-50/1 here
+    out.append(f"  NO FORM - money a tipster can't explain (bet at 30 min, 3/1-50/1; runs known for "
+               f"{np.mean(nr >= 0):.0%}):")
+    for lab, m in (("DEBUT (never run)", nr == 0), ("1-2 runs before", (nr >= 1) & (nr <= 2)),
+                   ("3+ runs (exposed - for contrast)", nr >= 3),
+                   ("back after a year+ off", gap >= 365)):
+        out.append(ln(wide & (s60 > 0) & m, f"{lab} - baseline"))
+        out.append(ln(wide & (s60 >= 1.20) & m, f"{lab} - shortened 20%+"))
+        out.append(ln(wide & (s60 >= 1.40) & m, f"{lab} - shortened 40%+"))
+    out.append("  DEBUT, shortened 20%+, by race type:")
+    for k in sorted(set(o["kind"][nr == 0])):
+        m = (nr == 0) & (o["kind"] == k)
+        out.append(ln(wide & (s60 >= 1.20) & m, f"debut {k}"))
+    out.append("  DEBUT, shortened 20%+, by price at 30 min:")
+    for lo, hi, lab in ((1.5, 4, "evens-3/1"), (4, 8, "3/1-7/1"), (8, 13, "7/1-12/1"), (13, 21, "12/1-20/1"),
+                        (21, 51, "20/1-50/1"), (51, 1001, "50/1+")):
+        out.append(ln((p30 >= lo) & (p30 < hi) & (s60 >= 1.20) & (nr == 0), lab))
     out.append("  SHORTENED 20%+ (60 -> 30), BY PRICE AT 30 MIN:")
     for lo, hi, lab in ((1.5, 4, "evens-3/1"), (4, 8, "3/1-7/1"), (8, 13, "7/1-12/1"), (13, 21, "12/1-20/1"),
                         (21, 51, "20/1-50/1")):
