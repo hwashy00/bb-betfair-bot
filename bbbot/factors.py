@@ -419,6 +419,13 @@ def factors_for(db, t: dict, prev: list[dict]) -> dict:
                 band = "below win mark" if diff < 0 else "on/above win mark"
                 f["SINCE LAST WIN × mark"] = f"{band}, {how}"
                 f["SINCE LAST WIN × runs"] = f"{n} since, {how}"
+                # Harry: is the 'never close since, then wins off a lower mark' pattern the lower-grade fiddle?
+                cb = "Ireland" if str(t.get("region", "")).upper() == "IRE" else _class_band(t.get("cls"))
+                f["SINCE LAST WIN × class"] = f"{how.split(' (')[0]}, {cb}"
+                # ...and how far the mark has come down since
+                f["SINCE LAST WIN × mark drop"] = (f"{how.split(' (')[0]}, mark "
+                                                   + ("dropped 7lb+" if diff <= -7 else "dropped 1-6lb" if diff < 0
+                                                      else "not dropped"))
             ceil = max(p["rating"] for p in wins)
             f["vs ceiling"] = _bucket(t["rating"] - ceil, [-5, 0, 5], ["5+ below", "0-5 below", "1-5 above", "6+ above"])
         else:
