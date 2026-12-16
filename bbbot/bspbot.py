@@ -301,6 +301,12 @@ class Bot:
     def load(self) -> list[dict]:
         markets = self.markets()
         self._markets = markets
+        try:  # LIVE paper test of the two locked rules (17 Dec 2026): 60/30/10-min best-back snapshots
+            from .livetest import LiveTest
+            self.live = LiveTest(self.db, self.note, self.day, markets)
+        except Exception:  # noqa: BLE001
+            log.exception("bspbot: livetest")
+            self.live = None
         picks = [{**p, "kind": "value"} for p in match(picks_for(self.db, self.day), markets)]
         try:  # the Flat list (GB Class 5-7 handicaps) - same bot, own table and tally, from 15 Dec 2026
             have = {norm(p["horse"]) for p in picks}
@@ -376,6 +382,11 @@ class Bot:
                 if sp:
                     p["bsp"] = sp
                     self.save(p)
+        if getattr(self, "live", None):
+            try:
+                self.live.step(now, self.prices)
+            except Exception:  # noqa: BLE001
+                log.exception("bspbot: livetest step")
         more_bsp = self.capture_all_bsp(now)
         return more_bsp or any(p["decision"] is None or p.get("_dirty")
                                or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP) for p in picks)

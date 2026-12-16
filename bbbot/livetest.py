@@ -1,0 +1,182 @@
+"""LIVE paper test of the two LOCKED rules (from 17 Dec 2026). No money moves.
+
+Runs inside the daily paper bot (bspbot, 10:55 until the last race): takes Betfair's BEST BACK price (what you could
+actually get, not the last trade) for every GB/IRE win market 60, 30 and 10 minutes before the off, and logs:
+  A) STEAMER: handicap hurdle (Betfair name has 'Hcap' and 'Hrd'), shortened 20%+ from 60 to 30 min, 3/1-20/1 at
+     30 min -> paper bet at the 30-min best back price
+  B) RULE 6 + money: jumps; won racing up with the pace two runs ago, held up/midfield and beaten last time;
+     shortened 5%+ from 30 to 10 min, 3/1-20/1 at 10 min -> paper bet at the 10-min best back price
+Settled from the results (and Betfair SP) the next day. `bbbot livetest` prints the tally.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timedelta
+
+log = logging.getLogger(__name__)
+PACE, BACK = {"F", "P"}, {"M", "H"}
+JUMPS = re.compile(r"\b(hrd|hurdle|chs|chase)\b", re.I)
+WINDOWS = {"p60": (60, 52), "p30": (30, 24), "p10": (10, 6)}  # take the snapshot once, within (from, to) minutes
+
+
+def norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(name or "").lower()))
+
+
+def ensure(db) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS livepx (day TEXT, market_id TEXT, sel INTEGER, snap TEXT, price REAL,"
+               " PRIMARY KEY (market_id, sel, snap))")
+    db.execute("CREATE TABLE IF NOT EXISTS livetest (day TEXT, rule TEXT, market_id TEXT, sel INTEGER, horse TEXT,"
+               " venue TEXT, race TEXT, start TEXT, p60 REAL, p30 REAL, p10 REAL, taken REAL,"
+               " PRIMARY KEY (rule, market_id, sel))")
+    db.commit()
+
+
+def is_hcap_hurdle(market_name: str) -> bool:
+    n = market_name.lower()
+    return ("hcap" in n or "handicap" in n) and ("hrd" in n or "hurdle" in n)
+
+
+def rule6_names(db, day: str) -> set:
+    """Normalised names of horses whose last two runs (before `day`) fit rule 6."""
+    out = set()
+    last: dict = {}
+    for hid, horse, d, pos, nf, st in db.execute(
+            "SELECT ru.horse_id, ru.horse, ra.date, ru.pos, ru.nf, ru.style FROM runs ru JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= date(?, '-400 days') AND ra.date < ? ORDER BY ra.date, ra.off", (day, day)):
+        sq = last.setdefault(hid, [])
+        sq.append((horse, pos, nf, st))
+        if len(sq) > 2:
+            sq.pop(0)
+    for hid, sq in last.items():
+        if len(sq) < 2:
+            continue
+        (h1, p1, nf1, s1), (h2, p2, nf2, s2) = sq
+        if p1 == 1 and not nf1 and s1 in PACE and s2 in BACK and not nf2 and p2 not in (None, 1):
+            nm = norm(h2 or h1)
+            if nm:
+                out.add(nm)
+    return out
+
+
+class LiveTest:
+    def __init__(self, db, note, day: str, markets: list[dict]):
+        self.db, self.note, self.day = db, note, day
+        ensure(db)
+        self.markets = markets
+        try:
+            self.r6 = rule6_names(db, day)
+        except Exception:  # noqa: BLE001
+            log.exception("livetest: rule 6 list")
+            self.r6 = set()
+        self.snaps: dict = {}
+        for mid, sel, snap, px in db.execute("SELECT market_id, sel, snap, price FROM livepx WHERE day=?", (day,)):
+            self.snaps[(mid, sel, snap)] = px
+        self.done = {(r[0], r[1], r[2]) for r in db.execute("SELECT rule, market_id, sel FROM livetest WHERE day=?",
+                                                            (day,))}
+        self.taken_snap = {(m, s) for (m, _sel, s) in self.snaps}
+
+    def due(self, now: datetime) -> dict:
+        """{snap: [markets]} whose window is open now and not yet snapped."""
+        out: dict = {}
+        for m in self.markets:
+            mins = (m["start"] - now).total_seconds() / 60
+            for snap, (hi, lo) in WINDOWS.items():
+                if lo < mins <= hi and (m["market_id"], snap) not in self.taken_snap:
+                    out.setdefault(snap, []).append(m)
+        return out
+
+    def step(self, now: datetime, prices) -> None:
+        due = self.due(now)
+        if not due:
+            return
+        ids = sorted({m["market_id"] for ms in due.values() for m in ms})
+        books = prices(ids)
+        for snap, ms in due.items():
+            for m in ms:
+                b = books.get(m["market_id"]) or {}
+                if b.get("inplay"):
+                    continue
+                for sel, (px, _size) in (b.get("runners") or {}).items():
+                    self.snaps[(m["market_id"], sel, snap)] = px
+                    self.db.execute("INSERT OR REPLACE INTO livepx VALUES (?,?,?,?,?)",
+                                    (self.day, m["market_id"], sel, snap, px))
+                self.taken_snap.add((m["market_id"], snap))
+                if snap == "p30":
+                    self._rule_a(m)
+                if snap == "p10":
+                    self._rule_b(m)
+        self.db.commit()
+
+    def _log(self, rule: str, m: dict, sel: int, taken: float) -> None:
+        if (rule, m["market_id"], sel) in self.done:
+            return
+        g = lambda s: self.snaps.get((m["market_id"], sel, s))  # noqa: E731
+        horse = m["runners"].get(sel, str(sel))
+        self.db.execute("INSERT OR REPLACE INTO livetest VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (self.day, rule, m["market_id"], sel, horse, m["venue"], m["name"], m["start"].isoformat(),
+                         g("p60"), g("p30"), g("p10"), taken))
+        self.done.add((rule, m["market_id"], sel))
+        lab = "🔥 STEAMER (rule A)" if rule == "A" else "🎯 RULE 6 + money (rule B)"
+        when = m["start"].strftime("%H:%M")
+        try:
+            self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f} "
+                           f"(60m {g('p60') or '-'} → 30m {g('p30') or '-'} → 10m {g('p10') or '-'})")
+        except Exception:  # noqa: BLE001
+            log.exception("livetest note")
+
+    def _rule_a(self, m: dict) -> None:
+        if not is_hcap_hurdle(m["name"]):
+            return
+        for sel in m["runners"]:
+            p60, p30 = self.snaps.get((m["market_id"], sel, "p60")), self.snaps.get((m["market_id"], sel, "p30"))
+            if p60 and p30 and 4 <= p30 <= 21 and p60 / p30 >= 1.20:
+                self._log("A", m, sel, p30)
+
+    def _rule_b(self, m: dict) -> None:
+        if not JUMPS.search(m["name"]) or not self.r6:
+            return
+        for sel, horse in m["runners"].items():
+            if norm(horse) not in self.r6:
+                continue
+            p30, p10 = self.snaps.get((m["market_id"], sel, "p30")), self.snaps.get((m["market_id"], sel, "p10"))
+            if p30 and p10 and 4 <= p10 <= 21 and p30 / p10 >= 1.05:
+                self._log("B", m, sel, p10)
+
+
+def report(hist) -> str:
+    db = hist.db
+    ensure(db)
+    rows = db.execute("SELECT day, rule, horse, venue, start, p60, p30, p10, taken FROM livetest ORDER BY start").fetchall()
+    if not rows:
+        return "🧪 LIVE TEST (locked rules A steamer + B rule 6): no paper bets yet."
+    days = {r[0] for r in rows}
+    winners = set()
+    for d, rc in hist.races():
+        if d in days:
+            for rn in rc.get("runners") or []:
+                if str(rn.get("position") or "").strip() == "1":
+                    winners.add((d, norm(rn.get("horse"))))
+    out = ["🧪 LIVE TEST - locked rules, real best-back prices, no money · A = handicap hurdle steamer, "
+           "B = rule 6 + backed 30->10 min"]
+    tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0]}
+    lines = []
+    for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
+        res = None
+        if any(x == d for x, _ in winners):
+            res = (d, norm(horse)) in winners
+        t = tally[rule]
+        if res is None:
+            t[3] += 1
+            tag = "pending"
+        else:
+            t[0] += 1
+            t[1] += int(res)
+            t[2] += (taken - 1) * 0.98 if res else -1.0
+            tag = "WON" if res else "lost"
+        lines.append(f"  {rule} {start[:16].replace('T', ' ')} {venue} {horse} @ {taken:.2f} -> {tag}")
+    for r, (n, w, pl, pend) in tally.items():
+        roi = f"{pl / n:+.1%}" if n else "-"
+        out.append(f"  rule {r}: {n} settled, {w} won, {pl:+.1f} pts (ROI {roi}){f' · {pend} pending' if pend else ''}")
+    return "\n".join(out + lines)
