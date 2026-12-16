@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 COMM = 0.02
 START = 20230101
 TEST_FROM = 20250101
+RIDGES = (20, 50, 100, 200, 500, 1000, 3000)
+MIN_COUNTS = (60, 150, 300)
 INTENT = ("STABLE JOCKEY", "CLAIMER", "jockey change", "travelled × yard runners", "headgear", "wind op run",
           "first run for new yard", "INTENT", "class vs last run", "yard form", "yard ran well 14d",
           "claimer × near winning mark", "days since run")
@@ -107,27 +109,65 @@ def run(hist, horse_names: dict, min_count: int = 60) -> str:
     T = len(keep)
     out = [f"CLASS 4/5 HANDICAP HURDLES (GB) - market-error model · {len(rs):,} whole races, {len(rows):,} runners "
            f"with Betfair prices 2023-26 · {T} factors from your two angles (trainer intent, well handicapped)"]
-    # walk-forward by month
+    race_of_row = np.repeat(np.arange(len(rs)), rsz)
+
+    def sub(races, XR, XC):
+        m = np.isin(race_of_row, races)
+        ii = np.flatnonzero(m)
+        remap = np.full(len(rows), -1)
+        remap[ii] = np.arange(len(ii))
+        mm = m[XR]
+        starts = np.flatnonzero(np.r_[True, race_of_row[ii][1:] != race_of_row[ii][:-1]])
+        return ii, remap[XR[mm]], XC[mm], starts
+
+    def cols(mc):
+        kcols = np.flatnonzero(cnt[keep] >= mc)
+        cmap = np.full(T, -1)
+        cmap[kcols] = np.arange(len(kcols))
+        mk = cmap[Xc] >= 0
+        return kcols, Xr[mk], cmap[Xc[mk]]
+    # choose shrink + factor count on 2023 -> 2024 only, then lock (2025-26 never looked at)
+    tr0 = np.flatnonzero(rday[rs] < 20240101)
+    va0 = np.flatnonzero((rday[rs] >= 20240101) & (rday[rs] < TEST_FROM))
+    best = None
+    grid = []
+    for mc in (min_count, min_count * 5 // 2, min_count * 5):
+        kcols, XR, XC = cols(mc)
+        if not len(kcols):
+            continue
+        ii, rr, cc, sts = sub(tr0, XR, XC)
+        jj, rr2, cc2, sts2 = sub(va0, XR, XC)
+        for rg in RIDGES:
+            w = fit_offset(rr, cc, len(ii), len(kcols), y[ii], off[ii], sts, ridge=rg)
+            ll = vt._ll(vt._softmax_by_race(off[jj] + vt._scores(rr2, cc2, len(jj), w), sts2), y[jj])
+            grid.append((mc, rg, len(kcols), ll))
+            if best is None or ll < best[3]:
+                best = (mc, rg, len(kcols), ll)
+    mkt24 = vt._ll(q[np.isin(race_of_row, va0)], y[np.isin(race_of_row, va0)])
+    out.append(f"  TUNING (train 2023, check 2024, {len(va0):,} races) · Betfair near-off alone {mkt24:.5f}:")
+    for mc in (min_count, min_count * 5 // 2, min_count * 5):
+        row = [g for g in grid if g[0] == mc]
+        if row:
+            out.append(f"    factors seen {mc}+ times ({row[0][2]}): " +
+                       " · ".join(f"shrink {g[1]:g} {g[3]:.5f}" for g in row))
+    mc_b, rg_b, T_b, ll_b = best
+    out.append(f"  LOCKED: factors seen {mc_b}+ times ({T_b}), shrink {rg_b:g} · 2024 {ll_b:.5f} vs Betfair {mkt24:.5f} "
+               f"({'BEATS' if ll_b < mkt24 else 'does NOT beat'} Betfair)")
+    kcols, XRb, XCb = cols(mc_b)
+    keep = keep[kcols]
+    T = len(kcols)
+    Xr, Xc = XRb, XCb
+    # walk-forward by month with the locked setting
     months = sorted({int(x) // 100 for x in rday if x >= TEST_FROM})
     p_wf = np.full(len(rows), np.nan)
-    race_of_row = np.repeat(np.arange(len(rs)), rsz)
     for mth in months:
         tr_r = np.flatnonzero(rday[rs] < mth * 100 + 1)
         te_r = np.flatnonzero(rday[rs] // 100 == mth)
         if len(tr_r) < 300 or not len(te_r):
             continue
-
-        def sub(races):
-            m = np.isin(race_of_row, races)
-            ii = np.flatnonzero(m)
-            remap = np.full(len(rows), -1)
-            remap[ii] = np.arange(len(ii))
-            mm = m[Xr]
-            starts = np.flatnonzero(np.r_[True, race_of_row[ii][1:] != race_of_row[ii][:-1]])
-            return ii, remap[Xr[mm]], Xc[mm], starts
-        ii, rr, cc, sts = sub(tr_r)
-        w = fit_offset(rr, cc, len(ii), T, y[ii], off[ii], sts)
-        jj, rr2, cc2, sts2 = sub(te_r)
+        ii, rr, cc, sts = sub(tr_r, Xr, Xc)
+        w = fit_offset(rr, cc, len(ii), T, y[ii], off[ii], sts, ridge=rg_b)
+        jj, rr2, cc2, sts2 = sub(te_r, Xr, Xc)
         p_wf[jj] = vt._softmax_by_race(off[jj] + vt._scores(rr2, cc2, len(jj), w), sts2)
     test = ~np.isnan(p_wf)
     yt = y[test]
@@ -136,7 +176,7 @@ def run(hist, horse_names: dict, min_count: int = 60) -> str:
                f"BSP {vt._ll(np.clip(1 / bsp[rows][test], 1e-6, .99), yt):.5f} · OURS {vt._ll(p_wf[test], yt):.5f}")
     # final weights (everything to date) - what the model thinks the market gets wrong
     all_st = np.flatnonzero(np.r_[True, race_of_row[1:] != race_of_row[:-1]])
-    w_all = fit_offset(Xr, Xc, len(rows), T, y, off, all_st)
+    w_all = fit_offset(Xr, Xc, len(rows), T, y, off, all_st, ridge=rg_b)
     cnt_k = np.bincount(Xc, minlength=T)
     out.append("  what the market gets wrong, per your factors (×chance on top of Betfair's price; ~1.00 = priced right):")
     for j in sorted(range(T), key=lambda j: -abs(w_all[j]))[:20]:
