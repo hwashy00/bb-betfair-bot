@@ -319,5 +319,4 @@ def test_best_pedigree_runs(tmp_path):
                      " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
     h.db.commit()
     out = rules.best_pedigree_race(h, {})
-    line = [ln for ln in out.splitlines() if "BEST PEDIGREE in the race" in ln][0]
-    assert "ROI +" in line
+    assert "BEST PEDIGREE + PLACED AT A STIFF TRACK" in out

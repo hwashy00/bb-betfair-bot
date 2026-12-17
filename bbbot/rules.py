@@ -998,6 +998,15 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -
             names[(rid, hid)] = (dstr, nm)
     pick = np.zeros(n, bool)
     scope = np.zeros(n, bool)
+    stiffp = np.zeros(n, bool)  # Harry: + placed before (top 3, jumps) at one of the 10 stiff tracks
+    for hid, sq in seqs.items():
+        for k, (dj, rid, _p, dstr, nm) in enumerate(sq):
+            if races[rid][6] not in tracks:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is not None and any(x[0] < dj and races[x[1]][6] in EXETER_GROUP and races[x[1]][2] in "HCB"
+                                     and x[2] is not None and x[2] <= 3 for x in sq[:k]):
+                stiffp[i] = True
     agg: dict = {}  # (sire, code, band, going) -> [runs, wins, expected]
     order = sorted((r[0], rid) for rid, r in races.items() if r[2] in "HCB")
     races_scored = 0
@@ -1053,8 +1062,7 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -
            f"· races with the full racecard (2023+) · {races_scored} races had a pedigree pick · bet at the 30-min "
            "Betfair price",
            ln(band & scope, "(every runner 3/1-20/1 - baseline)", minn=20),
-           ln(band & pick, "BEST PEDIGREE in the race, 3/1-20/1", years=True, minn=20),
-           ln(pick & (p30 > 1), "best pedigree, any price", minn=20),
+           ln(band & pick & stiffp, "BEST PEDIGREE + PLACED AT A STIFF TRACK", years=True, minn=20),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(out)
 
