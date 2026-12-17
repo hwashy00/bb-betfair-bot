@@ -118,6 +118,8 @@ def test_rule_e_best_pedigree_novice_hurdle(tmp_path):
     got = [r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='E'")]
     assert got == ["Horse S6"] and any("BEST PEDIGREE NOVICE HURDLE" in s for s in note.sent)
     assert any("RULE E today" in s and "Horse S6" in s for s in note.sent)
+    assert h.db.execute("SELECT score FROM livetest WHERE rule='E'").fetchone()[0] > 1.5
+    assert any("sire score" in s and "above 1.5" in s for s in note.sent)
     lst = livetest.rule_e_list(lt.ped)
     assert len(lst) == 1 and "Exeter" in lst[0] and "Horse S6" in lst[0]
 

@@ -41,6 +41,8 @@ def ensure(db) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS livetest (day TEXT, rule TEXT, market_id TEXT, sel INTEGER, horse TEXT,"
                " venue TEXT, race TEXT, start TEXT, p60 REAL, p30 REAL, p10 REAL, taken REAL,"
                " PRIMARY KEY (rule, market_id, sel))")
+    if "score" not in {r[1] for r in db.execute("PRAGMA table_info(livetest)")}:  # 17 Dec: sire score (D/E/F)
+        db.execute("ALTER TABLE livetest ADD COLUMN score REAL")
     db.commit()
 
 
@@ -300,14 +302,15 @@ class LiveTest:
                     self._rule_b(m)
         self.db.commit()
 
-    def _log(self, rule: str, m: dict, sel: int, taken: float) -> None:
+    def _log(self, rule: str, m: dict, sel: int, taken: float, score: float | None = None) -> None:
         if (rule, m["market_id"], sel) in self.done:
             return
         g = lambda s: self.snaps.get((m["market_id"], sel, s))  # noqa: E731
         horse = m["runners"].get(sel, str(sel))
-        self.db.execute("INSERT OR REPLACE INTO livetest VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        self.db.execute("INSERT OR REPLACE INTO livetest (day, rule, market_id, sel, horse, venue, race, start, p60,"
+                        " p30, p10, taken, score) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (self.day, rule, m["market_id"], sel, horse, m["venue"], m["name"], m["start"].isoformat(),
-                         g("p60"), g("p30"), g("p10"), taken))
+                         g("p60"), g("p30"), g("p10"), taken, score))
         self.done.add((rule, m["market_id"], sel))
         lab = {"A": "🔥 STEAMER (rule A)", "B": "🎯 RULE 6 + money (rule B)",
                "C": "⛰️ STIFF-TRACK NOVICE (rule C)", "D": "🧬 PEDIGREE SAYS SHORTER (rule D)",
@@ -315,7 +318,12 @@ class LiveTest:
                "F": "🏁 BEST PEDIGREE NOVICE HURDLE, GALLOPING (rule F)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
-            self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f} "
+            sc = ""
+            if score is not None:
+                sc = f" · sire score {score:.2f}{' (above 1.5)' if score > 1.5 else ''}"
+                if 4 <= taken <= 11:
+                    sc += " · in 3/1-10/1"
+            self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f}{sc} "
                            f"(60m {g('p60') or '-'} → 30m {g('p30') or '-'} → 10m {g('p10') or '-'})")
         except Exception:  # noqa: BLE001
             log.exception("livetest note")
@@ -361,9 +369,9 @@ class LiveTest:
             return
         ped_rank = {sel: k for k, (sel, _s, _p) in enumerate(sorted(rows, key=lambda x: -x[1]), 1)}
         mkt_rank = {sel: k for k, (sel, _s, _p) in enumerate(sorted(rows, key=lambda x: x[2]), 1)}
-        for sel, _sc, p30 in rows:
+        for sel, sc_, p30 in rows:
             if 4 <= p30 <= 21 and mkt_rank[sel] - ped_rank[sel] >= 3:
-                self._log("D", m, sel, p30)
+                self._log("D", m, sel, p30, sc_)
 
     def _rule_e(self, m: dict, galloping: bool = False) -> None:
         if not self.ped:
@@ -378,13 +386,13 @@ class LiveTest:
                 rows.append((sc, sel))
         if not rows:
             return
-        _sc, sel = max(rows)
+        best_sc, sel = max(rows)
         p30 = self.snaps.get((m["market_id"], sel, "p30"))
         if galloping:
             if p30 and 4 <= p30 <= 9:
-                self._log("F", m, sel, p30)
+                self._log("F", m, sel, p30, best_sc)
         elif p30 and 4 <= p30 <= 21:
-            self._log("E", m, sel, p30)
+            self._log("E", m, sel, p30, best_sc)
 
     def _rule_b(self, m: dict) -> None:
         if not JUMPS.search(m["name"]) or not self.r6:
@@ -444,6 +452,24 @@ def report(hist) -> str:
         t[0] += 1
         t[1] += int(won)
         t[2] += (taken - 1) * 0.98 if won else -1.0
+    # Harry 17 Dec: rule E split - sire score above 1.5, and score above 1.5 at 3/1-10/1 (backtest +32.5% / +33.4%)
+    esplit = {"score above 1.5": [0, 0, 0.0], "score 1.5 or below": [0, 0, 0.0], "above 1.5 + 3/1-10/1": [0, 0, 0.0]}
+    for d, rule, horse, venue, start, sc, taken in db.execute(
+            "SELECT day, rule, horse, venue, start, score, taken FROM livetest WHERE rule='E'"):
+        if sc is None or not any(x == d for x, _ in winners):
+            continue
+        won = (d, norm(horse)) in winners
+        keys = ["score above 1.5" if sc > 1.5 else "score 1.5 or below"]
+        if sc > 1.5 and taken <= 11:
+            keys.append("above 1.5 + 3/1-10/1")
+        for k in keys:
+            t = esplit[k]
+            t[0] += 1
+            t[1] += int(won)
+            t[2] += (taken - 1) * 0.98 if won else -1.0
+    if any(v[0] for v in esplit.values()):
+        out.append("  RULE E BY SIRE SCORE: " + " · ".join(
+            f"{k} {n} bets {w} won {pl:+.1f}pts" for k, (n, w, pl) in esplit.items()))
     if band:
         out.append("  PEDIGREE RULES BY PRICE: " + " · ".join(
             f"{r} {b} {n} bets {w} won {pl:+.1f}pts" for (r, b), (n, w, pl) in sorted(band.items())))
