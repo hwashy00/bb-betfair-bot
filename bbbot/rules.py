@@ -1547,3 +1547,54 @@ def novice_chase_switch(hist, horse_names: dict, tracks=tuple(sorted(NCH_TEST)),
            ln((p30 > 9) & (p30 <= 21) & scope & quick & ped, "  the rule at 8/1-20/1", years=True, minn=10),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(x for x in out if x)
+
+
+def chase_debut(hist, horse_names: dict, holdout: bool = False) -> str:
+    """Harry 17 Dec: FIRST TIME OVER FENCES - non-handicap novice / beginners chase, the horse's first ever chase run.
+    On the NON-stiff tracks (galloping + sharp): test = the 9 galloping + 14 sharp test tracks, kept back = Ffos Las,
+    Wetherby, Uttoxeter + Taunton, Stratford, Catterick (never used for chases). All years 2016+, 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    gal = GALLOP_HOLDOUT if holdout else GALLOP_TEST
+    shp = SHARP_HOLDOUT if holdout else SHARP_TEST
+    tracks = gal | shp
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    scope = np.zeros(n, bool)
+    debut = np.zeros(n, bool)
+    second = np.zeros(n, bool)
+    isgal = np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        runs = sorted((races[rid][0], rid, dstr, nm) for _dd, rid, _p, dstr, nm in sq if rid in races)
+        nch = 0
+        for _ord, rid, dstr, nm in runs:
+            r = races[rid]
+            if r[2] != "C":
+                continue
+            if r[6] in tracks and len(r[4]) >= 4 and is_novice_race(r):
+                i = idx.get((int(dstr.replace("-", "")), nm))
+                if i is not None:
+                    scope[i] = True
+                    debut[i] = nch == 0
+                    second[i] = nch == 1
+                    isgal[i] = r[6] in gal
+            nch += 1
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    out = [f"ONE RULE - FIRST TIME OVER FENCES (chase debut) in non-handicap novice / beginners chases · "
+           f"{'KEPT-BACK' if holdout else 'TEST'} tracks: {' + '.join(sorted(tracks))} · all years 2016+ · "
+           "bet at the 30-min Betfair price",
+           ln(band & scope, "(every novice-chase runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & scope & debut, "CHASE DEBUT (first ever chase run)", years=True, minn=20),
+           ln(band & scope & second, "  second chase run - compare", minn=20),
+           ln(band & scope & ~debut & ~second, "  3+ chase runs - compare", minn=20),
+           ln((p30 >= 4) & (p30 <= 9) & scope & debut, "  chase debut 3/1-8/1", years=True, minn=20),
+           ln((p30 > 9) & (p30 <= 21) & scope & debut, "  chase debut 8/1-20/1", minn=20),
+           ln((p30 > 1) & (p30 < 4) & scope & debut, "  chase debut under 3/1", minn=20),
+           ln(band & scope & debut & isgal, "  chase debut, galloping tracks", minn=20),
+           ln(band & scope & debut & ~isgal, "  chase debut, sharp tracks", minn=20),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(x for x in out if x)
