@@ -44,18 +44,18 @@ def _career(db, horse_names: dict):
     from .courses import group
     from .courses import _clean
     q = ("SELECT ra.race_id, ra.date, ra.cls, ra.grade, ra.region, ra.type, ra.hcap, ru.horse_id, ru.horse, ru.pos, ru.nf,"
-         " ra.course, ra.going, ru.ovr, ru.style, ra.dist"
+         " ra.course, ra.going, ru.ovr, ru.style, ra.dist, ra.rtype"
          " FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2014-06-01' AND ru.horse_id IS NOT NULL"
          " ORDER BY ru.horse_id, ra.date, ra.off")
     ords: dict = {}
-    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr, style, dist in db.execute(q):
+    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr, style, dist, rtype in db.execute(q):
         d = d[:10]
         if d not in ords:
             ords[d] = date.fromisoformat(d).toordinal()
         if rid not in races:
             races[rid] = (ords[d], level(cls, grade, str(region or "").upper()), code(str(typ or "")), int(hcap or 0),
                           [], group(str(course or ""), str(typ or "")), _clean(str(course or "")),
-                          going_group(going), dist or 0.0)
+                          going_group(going), dist or 0.0, str(rtype or ""))
         p = pos if pos is not None and not nf else None
         races[rid][4].append((hid, p, 0.0 if p == 1 else ovr, style or ""))
         seqs.setdefault(hid, []).append((ords[d], rid, p, d, horse_names.get(hid) or _norm(horse)))
@@ -726,6 +726,84 @@ def run8(hist, horse_names: dict) -> str:
             "  5. PEDIGREE SAYS IMPROVE - today's track type / ground suits the sire, last two runs poor:",
             *two(band & f["improve"], "conditions suit the sire + poor last two"),
             f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(out)
+
+
+def novice_profiles(hist, horse_names: dict) -> str:
+    """Harry (17 Dec): Exeter-type tracks, NOVICE / MAIDEN / BUMPER races, split by the ground ON THE DAY.
+    What kind of horse wins - and is the market wrong about it? Pedigree from what the sire's stock has produced
+    (as-of), own record before the race. Bet at the 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    ped = pedigree(db, races, seqs, o)
+    from .factors import sire_kind
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    keys = ("in_scope", "exeter", "flat_sire", "jumps_sire", "exflat", "step_up", "stiff_placed", "going_placed",
+            "first_stiff", "dropping")
+    f = {k: np.zeros(n, bool) for k in keys}
+    rt = np.full(n, "", dtype="<U8")
+    gg = np.full(n, "", dtype="<U5")
+    for hid, sq in seqs.items():
+        kind = sire_kind(db, sire.get(hid))
+        for k, (dj, rid, _p, dstr, nm) in enumerate(sq):
+            r = races[rid]
+            if dstr < "2016-01-01" or r[6] not in EXETER_GROUP or r[2] not in "HCB":
+                continue
+            t = r[9].lower()
+            typ = ("bumper" if r[2] == "B" or "bumper" in t else "maiden" if "maiden" in t
+                   else "novice" if ("novice" in t or "beginner" in t) and not r[3] else "")
+            if not typ:
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            f["in_scope"][i] = True
+            f["exeter"][i] = r[6] == "Exeter"
+            rt[i] = typ + ("-C" if r[2] == "C" else "")
+            gg[i] = r[7]
+            f["flat_sire"][i] = kind == "flat sire"
+            f["jumps_sire"][i] = kind in ("jumps sire", "chase sire")
+            prev = [x for x in sq[:k] if x[0] < dj]
+            f["exflat"][i] = sum(1 for x in prev if races[x[1]][2] == "F") >= 3
+            jp = [x for x in prev if races[x[1]][2] != "F"]
+            if jp and r[8] and races[jp[-1][1]][8]:
+                f["step_up"][i] = r[8] - races[jp[-1][1]][8] >= 3
+                f["dropping"][i] = races[jp[-1][1]][8] - r[8] >= 3
+            placed = lambda x: x[2] is not None and x[2] <= 3  # noqa: E731
+            f["stiff_placed"][i] = any(races[x[1]][6] in EXETER_GROUP and placed(x) for x in jp)
+            f["first_stiff"][i] = bool(jp) and not any(races[x[1]][6] in EXETER_GROUP for x in jp)
+            f["going_placed"][i] = any(races[x[1]][7] == r[7] and placed(x) for x in jp)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    out = ["NOVICES / MAIDENS / BUMPERS at Exeter-type tracks (Harry) · split by the ground ON THE DAY · bet at the "
+           "30-min Betfair price, 3/1-20/1 · A/E 1.00 = priced right · pedigree as-of (sires known mostly 2023+, "
+           "older years flattered - compare each line with its baseline)"]
+    for typ, lab in (("novice", "NOVICE HURDLES"), ("novice-C", "NOVICE CHASES"), ("maiden", "MAIDEN HURDLES"),
+                     ("bumper", "BUMPERS (2m NH Flat)")):
+        for g, glab in (("good", "GOOD"), ("soft|heavy", "SOFT / HEAVY")):
+            gm = np.isin(gg, g.split("|"))
+            m = band & f["in_scope"] & (rt == typ) & gm
+            out.append(f"  {lab} · {glab} GROUND (Exeter itself: {int((m & f['exeter']).sum())} of these):")
+            out.append(ln(m, "(every runner - baseline)", minn=30))
+            if typ != "bumper":
+                out.append(ln(m & f["exflat"], "ex-Flat (3+ Flat runs)", minn=30))
+                out.append(ln(m & f["stiff_placed"], "placed before at a stiff track", minn=30))
+                out.append(ln(m & f["first_stiff"], "never run at a stiff track before", minn=30))
+                out.append(ln(m & f["going_placed"], "placed before on this ground", minn=30))
+                out.append(ln(m & f["step_up"], "stepping up 3f+ in trip", minn=30))
+                out.append(ln(m & f["step_up"] & ped["stay_sire"], "stepping up + stayer's sire", minn=20))
+                out.append(ln(m & f["dropping"], "dropping back 3f+ in trip", minn=30))
+            out.append(ln(m & f["flat_sire"], "FLAT sire", minn=30))
+            out.append(ln(m & f["jumps_sire"], "JUMPS sire", minn=30))
+            out.append(ln(m & ped["speed_sire"], "speed sire (stock win at 2m2f or less)", minn=30))
+            out.append(ln(m & ped["stay_sire"], "stayer's sire (stock win at 2m6f+)", minn=30))
+            out.append(ln(m & ped["top_sire"], "top sire (stock win 30%+ more)", minn=30))
+    out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
 
 

@@ -242,3 +242,28 @@ def test_pedigree_runs(tmp_path):
     out = rules.run8(h, {})
     line = [ln for ln in out.splitlines() if "sire's stock 30%+ better at stiff tracks" in ln][0]
     assert "ROI +" in line
+
+
+def test_novice_profiles_runs(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    bf = []
+    for r in range(80):
+        d = f"{2017 + r // 20}-{1 + r % 12:02d}-{1 + r % 28:02d}"
+        h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going, dist, rtype)"
+                     " VALUES (?,?,?,?,?,?,?,?,?,?,?)", (f"R{r}", d, d, "Hurdle", 0, "Class 4", "GB", "Exeter",
+                                                         "Good", 17, "novices'"))
+        for pos in range(1, 7):
+            hid = f"H{r}_{pos}"
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,0,1)",
+                         (f"R{r}", hid, hid.lower(), pos))
+            bf.append((f"R{r}", pos, d, "Exeter", d, hid.lower(), 6.0, int(pos == 1), 6.0, 5, 6.0, 1, 6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.novice_profiles(h, {})
+    base = out.split("NOVICE HURDLES · GOOD GROUND")[1].splitlines()[1]
+    assert "n480" in base
