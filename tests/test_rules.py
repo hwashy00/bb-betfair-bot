@@ -324,6 +324,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "NOVICE-TYPE RACES ONLY" in rules.best_pedigree_race(h, {}, novices=True)
     assert "NOVICE HURDLES ONLY" in rules.best_pedigree_race(h, {}, novices=True, hurdles_only=True)
     assert "FLAT-BRED" in rules.flat_bred(h, {}, tracks=("Exeter",))
+    assert "NOVICE CHASE" in rules.novice_chase_switch(h, {}, tracks=("Exeter",))
 
 
 def test_young_pedigree_runs(tmp_path):

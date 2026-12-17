@@ -1452,3 +1452,96 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
            ln(band & fb & (np.nan_to_num(pace, nan=0) >= 2.5), "  flat-bred + midfield / held up - compare", minn=10),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(o_ for o_ in out if o_)
+
+
+# Harry 17 Dec 19:58: NOVICE CHASES at the stiff tracks - 5 to test, 5 kept back (drawn at random, seed 1712)
+NCH_TEST = {"Carlisle", "Cheltenham", "Exeter", "Sandown", "Towcester"}
+NCH_HOLDOUT = {"Ascot", "Chepstow", "Hexham", "Leicester", "Warwick"}
+
+
+def novice_chase_switch(hist, horse_names: dict, tracks=tuple(sorted(NCH_TEST))) -> str:
+    """Harry 17 Dec: non-handicap novice / beginners chase at a stiff track. Rule = QUICK SWITCH (only 1-6 hurdle runs
+    before its first chase) + PEDIGREE SUITS (sire's stock in chases at this trip band and ground score above 1.5, as
+    rule E: (wins+1)/(expected+1), before that day, 20+ runs). 2023+ racecards, 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    carded = {r[0] for r in db.execute("SELECT race_id FROM cards")}
+    names, first_c, hrd_before = {}, {}, {}
+    for hid, sq in seqs.items():
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+        runs = sorted((races[rid][0], races[rid][2]) for _dd, rid, *_ in sq if rid in races)
+        fc = next((dd for dd, c in runs if c == "C"), None)
+        if fc is not None:
+            first_c[hid] = fc
+            hrd_before[hid] = sum(1 for dd, c in runs if c == "H" and dd < fc)
+    scope = np.zeros(n, bool)
+    quick = np.zeros(n, bool)
+    slow = np.zeros(n, bool)
+    pscore = np.full(n, np.nan)
+    agg: dict = {}
+    order = sorted((r[0], rid) for rid, r in races.items())
+    i0 = 0
+    while i0 < len(order):
+        day = order[i0][0]
+        j0 = i0
+        while j0 < len(order) and order[j0][0] == day:
+            j0 += 1
+        todays = [rid for _d, rid in order[i0:j0]]
+        for rid in todays:
+            r = races[rid]
+            if r[6] not in tracks or rid not in carded or len(r[4]) < 4 or r[2] != "C" or not is_novice_race(r):
+                continue
+            key = (r[2], _band(r[8]), r[7])
+            for hid, *_ in r[4]:
+                dn = names.get((rid, hid))
+                if not dn:
+                    continue
+                i = idx.get((int(dn[0].replace("-", "")), dn[1]))
+                if i is None:
+                    continue
+                scope[i] = True
+                hb = hrd_before.get(hid)
+                if hb is not None:
+                    quick[i] = 1 <= hb <= 6
+                    slow[i] = hb >= 7
+                a = agg.get((sire.get(hid),) + key)
+                if a and a[0] >= 20:
+                    pscore[i] = (a[1] + 1) / (a[2] + 1)
+        for rid in todays:
+            r = races[rid]
+            if r[2] not in ("H", "C", "B"):
+                continue
+            fld = len(r[4])
+            if fld < 2:
+                continue
+            key = (r[2], _band(r[8]), r[7])
+            for hid, p_, *_ in r[4]:
+                s_ = sire.get(hid)
+                if s_:
+                    a = agg.setdefault((s_,) + key, [0, 0, 0.0])
+                    a[0] += 1
+                    a[1] += 1 if p_ == 1 else 0
+                    a[2] += 1 / fld
+        i0 = j0
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    ped = np.nan_to_num(pscore) > 1.5
+    out = [f"ONE RULE - NOVICE CHASE: QUICK SWITCH (1-6 hurdle runs before chasing) + PEDIGREE SUITS (sire's chase "
+           f"score above 1.5 at this trip and ground) · {' + '.join(tracks)} · non-handicap novice / beginners chases · "
+           "2023+ racecards · bet at the 30-min Betfair price",
+           ln(band & scope, "(every novice-chase runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & scope & quick, "  quick switch only (1-6 hurdle runs)", minn=20),
+           ln(band & scope & slow, "  slow switch (7+ hurdle runs) - compare", minn=20),
+           ln(band & scope & ped, "  pedigree suits only (score above 1.5)", minn=20),
+           ln(band & scope & quick & ped, "QUICK SWITCH + PEDIGREE SUITS (the rule)", years=True, minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & scope & quick & ped, "  the rule at 3/1-8/1", years=True, minn=10),
+           ln((p30 > 9) & (p30 <= 21) & scope & quick & ped, "  the rule at 8/1-20/1", years=True, minn=10),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(x for x in out if x)

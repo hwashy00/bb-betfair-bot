@@ -1441,6 +1441,10 @@ def cmd_rules(cfg: Config) -> None:
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return
+    if "--nchase" in sys.argv:  # Harry 17 Dec: novice chases at stiff tracks, quick switch + pedigree
+        tr = rules.NCH_HOLDOUT if "--holdout" in sys.argv else rules.NCH_TEST
+        print(rules.novice_chase_switch(h, horses, tracks=tuple(sorted(tr))))
+        return
     if "--flatbred" in sys.argv:  # Harry 17 Dec: flat-bred horses in novice hurdles (sharp tracks by default)
         tr = (rules.SHARP_HOLDOUT if "--holdout" in sys.argv else
               rules.EXETER_GROUP if "--stiff10" in sys.argv else rules.SHARP_TEST)
@@ -2636,6 +2640,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--nchase", action="store_true", help="rules: novice chase quick switch + pedigree (stiff, 5/5)")
     ap.add_argument("--flatbred", action="store_true", help="rules: flat-bred horses in novice hurdles (sharp tracks)")
     ap.add_argument("--sharp", action="store_true", help="rules --bestped: sharp/tight jumps tracks (14 test / 3 kept back)")
     ap.add_argument("--gallop", action="store_true", help="rules --bestped: galloping flat jumps tracks (9 test / 3 kept back)")
