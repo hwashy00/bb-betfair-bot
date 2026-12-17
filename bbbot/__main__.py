@@ -1387,9 +1387,10 @@ def cmd_livetest(cfg: Config) -> None:
         from .pace import RacingApi
         day = _d.today().isoformat()
         cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day)
-        ped = livetest.pedigree_races(h.db, cards, livetest.sire_table(h.db, day))
+        ped = livetest.pedigree_races(h.db, cards, livetest.sire_table(h.db, day), livetest.sire_flat(h.db, day))
         print(day)
-        print(livetest.today_text(livetest.rule_e_list(ped), livetest.rule_e_list(ped, stiff=False)))
+        print(livetest.today_text(livetest.rule_e_list(ped), livetest.rule_e_list(ped, stiff=False),
+                                  livetest.rule_g_list(ped)))
         return
     print(livetest.report(h))
 

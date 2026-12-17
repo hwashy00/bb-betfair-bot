@@ -154,3 +154,33 @@ def test_rule_f_galloping_3_to_8(tmp_path):
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     rules = [r[0] for r in h.db.execute("SELECT rule FROM livetest")]
     assert rules == ["F"] and any("RULE F today" in s and "Horse S6" in s for s in note.sent)
+
+
+def test_rule_g_flat_bred_sharp(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    for hid, s in (("oldF", "SF"), ("oldJ", "SJ"), ("newF", "SF"), ("newJ", "SJ"), ("x1", "SJ"), ("x2", "SJ")):
+        h.db.execute("INSERT INTO horsesire VALUES (?,?)", (hid, s))
+    for k in range(25):
+        for hid, typ in (("oldF", "Flat"), ("oldJ", "Hurdle")):
+            rid = f"{hid}{k}"
+            h.db.execute("INSERT INTO races2 (race_id, date, off, course, type, dist, going) VALUES "
+                         "(?,'2025-01-01','2025-01-01','Wolverhampton',?,16.0,'Good')", (rid, typ))
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,?,1,0)", (rid, hid, hid))
+    h.db.commit()
+    start = datetime(2026, 12, 17, 14, 20, tzinfo=timezone.utc)
+    card = {"course": "Taunton", "race_name": "Taunton Maiden Hurdle", "type": "Hurdle", "distance_f": "16.0",
+            "going": "Good", "off_dt": start.isoformat(),
+            "runners": [{"horse_id": hid, "horse": nm} for hid, nm in
+                        (("newF", "Speedy (FR)"), ("newJ", "Stout"), ("x1", "Other One"), ("x2", "Other Two"))]}
+    m = {"market_id": "1.7", "name": "2m Mdn Hrd", "venue": "Taunton", "start": start,
+         "runners": {1: "Speedy", 2: "Stout", 3: "Other One", 4: "Other Two"}}
+    note = Note()
+    lt = livetest.LiveTest(h.db, note, "2026-12-17", [m], [card])
+    assert any("RULE G today" in s and "Speedy (100% Flat)" in s for s in note.sent)
+    book = {"1.7": {"inplay": False, "runners": {1: (6.0, 9), 2: (5.0, 9), 3: (3.0, 9), 4: (8.0, 9)}}}
+    lt.step(start - timedelta(minutes=28), lambda ids: book)
+    assert [r[0] for r in h.db.execute("SELECT horse FROM livetest")] == ["Speedy"]
+    assert any("FLAT-BRED, SHARP TRACK" in s and "100% on the Flat" in s for s in note.sent)
