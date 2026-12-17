@@ -1420,6 +1420,9 @@ def cmd_rules(cfg: Config) -> None:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
     since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), None)
+    if "--proven" in sys.argv:
+        print(rules.track_proven_novices(h, horses))
+        return
     if "--novices" in sys.argv:
         print(rules.novice_profiles(h, horses))
         return
@@ -2581,6 +2584,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--winners", action="store_true", help="course: list the winners behind the main finding")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
+    ap.add_argument("--proven", action="store_true", help="rules: novices proven on this type of track")
     ap.add_argument("--novices", action="store_true", help="rules: novice/maiden/bumper profiles at Exeter-type tracks")
     ap.add_argument("--pedigree", action="store_true", help="rules: pedigree tests (what the sire has produced)")
     ap.add_argument("--locked", action="store_true", help="rules: the two locked rules, races from 17 Dec 2026 only")

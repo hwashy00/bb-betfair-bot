@@ -267,3 +267,29 @@ def test_novice_profiles_runs(tmp_path):
     out = rules.novice_profiles(h, {})
     base = out.split("NOVICE HURDLES · GOOD GROUND")[1].splitlines()[1]
     assert "n480" in base
+
+
+def test_track_proven_runs(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    bf = []
+    for r in range(100):
+        y0 = 2017 + r // 20
+        for rid, d, course, field in ((f"A{r}", f"{y0}-01-{1 + r % 9:02d}", "Chepstow", [("X", 2), ("Y", 1)]),
+                                      (f"B{r}", f"{y0}-03-{1 + r % 9:02d}", "Exeter", [("X", 1), ("Y", 2)])):
+            h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going, dist, rtype)"
+                         " VALUES (?,?,?,?,?,?,?,?,?,?,?)", (rid, d, d, "Hurdle", 0, "Class 4", "GB", course, "Good",
+                                                             17, "novices'"))
+            for hx, pos in field:
+                hid = f"{hx}{r}"
+                h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,0,1)",
+                             (rid, hid, hid.lower(), pos))
+                bf.append((rid, pos, d, course, d, hid.lower(), 6.0, int(pos == 1), 6.0, 5, 6.0, 1, 6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.track_proven_novices(h, {})
+    line = [ln for ln in out.splitlines() if "PLACED before at this type of track" in ln][0]
+    assert "n200" in line

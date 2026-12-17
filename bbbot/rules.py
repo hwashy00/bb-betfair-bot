@@ -651,8 +651,8 @@ def pedigree(db, races, seqs, o) -> dict:
                 wd = windist.get(s_)
                 if wd and wd[1] >= 10:
                     avg = wd[0] / wd[1]
-                    f["stay_sire"][i] = avg >= 22
-                    f["speed_sire"][i] = avg <= 18
+                    f["stay_sire"][i] = avg >= 21    # stock's wins average 2m5f+ (top ~quarter of sires)
+                    f["speed_sire"][i] = avg <= 18.5  # 2m2f or shorter
                 sq = seqs[hid]
                 if k >= 1 and r[8] and races[sq[k - 1][1]][8]:
                     f["step_up"][i] = r[8] - races[sq[k - 1][1]][8] >= 3
@@ -720,7 +720,7 @@ def run8(hist, horse_names: dict) -> str:
            *two(band & f["ground_suits"], "sire's stock 30%+ better on today's ground"),
            *two(band & f["ground_hates"], "sire's stock 23%+ worse on today's ground")]
     out += ["  4. SIRE STAMINA vs TRIP (stock's average winning trip; 'step up' = 3f+ further than last run):",
-            *two(band & f["stay_sire"] & f["step_up"], "stayer's sire (wins 2m6f+ on average), stepping up"),
+            *two(band & f["stay_sire"] & f["step_up"], "stayer's sire (wins 2m5f+ on average), stepping up"),
             *two(band & f["speed_sire"] & f["step_up"], "speed sire (wins 2m2f or shorter), stepping up"),
             ln(band & f["step_up"], "(every horse stepping up 3f+ - baseline)"),
             "  5. PEDIGREE SAYS IMPROVE - today's track type / ground suits the sire, last two runs poor:",
@@ -801,8 +801,75 @@ def novice_profiles(hist, horse_names: dict) -> str:
             out.append(ln(m & f["flat_sire"], "FLAT sire", minn=30))
             out.append(ln(m & f["jumps_sire"], "JUMPS sire", minn=30))
             out.append(ln(m & ped["speed_sire"], "speed sire (stock win at 2m2f or less)", minn=30))
-            out.append(ln(m & ped["stay_sire"], "stayer's sire (stock win at 2m6f+)", minn=30))
+            out.append(ln(m & ped["stay_sire"], "stayer's sire (stock win at 2m5f+)", minn=30))
             out.append(ln(m & ped["top_sire"], "top sire (stock win 30%+ more)", minn=30))
+    out.append(f"  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
+
+
+def track_proven_novices(hist, horse_names: dict) -> str:
+    """Harry (17 Dec): in NOVICE / MAIDEN races (non-handicap hurdles & chases), is a horse that has already PLACED
+    at the same TYPE of track as today underrated? Checked at stiff (Exeter-type), sharp and galloping/other tracks -
+    if it works beyond the stiff tracks where it was spotted, it's a general edge."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+
+    def ttype(r):
+        return "stiff" if r[6] in EXETER_GROUP else ("sharp" if r[5] == "sharp" else "other")
+    f = {k: np.zeros(n, bool) for k in ("scope", "placed", "ran_unplaced", "never", "won_there", "chase")}
+    tt = np.full(n, "", dtype="<U5")
+    gg = np.full(n, "", dtype="<U5")
+    for hid, sq in seqs.items():
+        for k, (dj, rid, _p, dstr, nm) in enumerate(sq):
+            r = races[rid]
+            t = r[9].lower()
+            if dstr < "2016-01-01" or r[2] not in "HC" or r[3] or not ("novice" in t or "beginner" in t
+                                                                      or "maiden" in t):
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            jp = [x for x in sq[:k] if x[0] < dj and races[x[1]][2] in "HCB"]
+            if not jp:
+                continue
+            ty = ttype(r)
+            f["scope"][i] = True
+            f["chase"][i] = r[2] == "C"
+            tt[i] = ty
+            gg[i] = r[7]
+            same = [x for x in jp if ttype(races[x[1]]) == ty]
+            if not same:
+                f["never"][i] = True
+            elif any(x[2] is not None and x[2] <= 3 for x in same):
+                f["placed"][i] = True
+                f["won_there"][i] = any(x[2] == 1 for x in same)
+            else:
+                f["ran_unplaced"][i] = True
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    yr = o["day"] // 10000
+    band = (p30 >= 4) & (p30 <= 21) & f["scope"]
+    out = ["NOVICE / MAIDEN RACES - PROVEN ON THIS TYPE OF TRACK? (Harry) · non-handicap hurdles & chases, GB/IRE "
+           "2016-26 · horses with a previous jumps run · bet at the 30-min Betfair price, 3/1-20/1"]
+    for ty, lab in (("stiff", "STIFF (Exeter-type) - where it was spotted"), ("sharp", "SHARP - the independent check"),
+                    ("other", "GALLOPING / OTHER - the independent check")):
+        m = band & (tt == ty)
+        out.append(f"  TODAY AT A {lab}:")
+        out.append(ln(m, "(every runner - baseline)"))
+        out.append(ln(m & f["placed"], "PLACED before at this type of track", years=True))
+        out.append(ln(m & f["placed"] & (yr <= 2023), "    ... 2016-23"))
+        out.append(ln(m & f["placed"] & (yr >= 2024), "    ... 2024-26"))
+        out.append(ln(m & f["won_there"], "    ... WON before at this type"))
+        out.append(ln(m & f["ran_unplaced"], "ran at this type, never placed"))
+        out.append(ln(m & f["never"], "NEVER run at this type of track"))
+        for g, gl in (("good", "good"), ("soft", "soft"), ("heavy", "heavy")):
+            out.append(ln(m & f["placed"] & (gg == g), f"    placed before · today {gl}", minn=50))
+        out.append(ln(m & f["placed"] & ~f["chase"], "    placed before · hurdles"))
+        out.append(ln(m & f["placed"] & f["chase"], "    placed before · chases"))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
 
