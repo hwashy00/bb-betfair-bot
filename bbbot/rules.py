@@ -995,7 +995,7 @@ def is_novice_race(r) -> bool:
 
 
 def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), swing: bool = False,
-                       novices: bool = False) -> str:
+                       novices: bool = False, hurdles_only: bool = False) -> str:
     """Harry (17 Dec), ONE rule: in each race, the runner whose SIRE'S STOCK has the best record for THIS kind of
     race - same code (hurdle/chase/bumper), same trip band, same ground on the day - is backed. Sire records are
     as-of (races before that day, all tracks). Tested only at Exeter + Chepstow, races with the full racecard stored
@@ -1039,6 +1039,8 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
             if r[6] not in tracks or rid not in carded or len(r[4]) < 4:
                 continue
             if novices and not is_novice_race(r):
+                continue
+            if hurdles_only and r[2] != "H":  # Harry 17 Dec: novice HURDLES only (no bumpers, no chases)
                 continue
             key = (r[2], _band(r[8]), r[7])
             best, best_i = None, None
@@ -1104,7 +1106,9 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
     p30 = o["p30"]
     band = (p30 >= 4) & (p30 <= 21)
     if novices:
-        out = [f"PEDIGREE IN NOVICE-TYPE RACES ONLY (novice / maiden / beginners / juvenile / bumper, no handicaps) · "
+        what = ("NOVICE HURDLES ONLY (novice / maiden / juvenile hurdles, no handicaps)" if hurdles_only else
+                "NOVICE-TYPE RACES ONLY (novice / maiden / beginners / juvenile / bumper, no handicaps)")
+        out = [f"PEDIGREE IN {what} · "
                f"{' + '.join(tracks)} · 2023+ racecards · {races_scored} races scored · sire's stock in this code, "
                "trip band, ground · bet at the 30-min Betfair price",
                ln(band & scope, "(every novice-race runner 3/1-20/1 - baseline)", minn=20),
