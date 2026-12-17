@@ -213,3 +213,32 @@ def test_locked_report_runs(tmp_path):
     h.db.commit()
     out = rules.run_locked(h, {})
     assert out.startswith("LOCKED RULES") or "no Betfair" in out or "A)" in out
+
+
+def test_pedigree_runs(tmp_path):
+    random.seed(4)
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    bf = []
+    for r in range(400):
+        d = f"{2016 + r // 50}-{1 + r % 12:02d}-{1 + r % 28:02d}"
+        course = "Exeter" if r % 2 else "Kempton"
+        field = [f"S{r}_{k}" for k in range(3)] + [f"N{r}_{k}" for k in range(3)]
+        # Stiffy's stock win at Exeter, never at Kempton
+        winner = field[r % 3] if course == "Exeter" else (field[3 + r % 3] if r % 5 else field[0])
+        h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going, dist)"
+                     " VALUES (?,?,?,?,?,?,?,?,?,?)", (f"R{r}", d, d, "Hurdle", 1, "Class 4", "GB", course, "Good", 20))
+        for pos, hid in enumerate([winner] + [x for x in field if x != winner], 1):
+            h.db.execute("INSERT OR IGNORE INTO horsesire VALUES (?,?)", (hid, "Stiffy" if hid[0] == "S" else "Flatty"))
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,0,?)",
+                         (f"R{r}", hid, hid.lower(), pos, pos * 2.0))
+            bf.append((f"R{r}", pos, d, course, d, hid.lower(), 6.0, int(pos == 1), 6.0, 5, 6.0, 1, 6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.run8(h, {})
+    line = [ln for ln in out.splitlines() if "sire's stock 30%+ better at stiff tracks" in ln][0]
+    assert "ROI +" in line

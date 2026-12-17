@@ -44,18 +44,18 @@ def _career(db, horse_names: dict):
     from .courses import group
     from .courses import _clean
     q = ("SELECT ra.race_id, ra.date, ra.cls, ra.grade, ra.region, ra.type, ra.hcap, ru.horse_id, ru.horse, ru.pos, ru.nf,"
-         " ra.course, ra.going, ru.ovr, ru.style"
+         " ra.course, ra.going, ru.ovr, ru.style, ra.dist"
          " FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2014-06-01' AND ru.horse_id IS NOT NULL"
          " ORDER BY ru.horse_id, ra.date, ra.off")
     ords: dict = {}
-    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr, style in db.execute(q):
+    for rid, d, cls, grade, region, typ, hcap, hid, horse, pos, nf, course, going, ovr, style, dist in db.execute(q):
         d = d[:10]
         if d not in ords:
             ords[d] = date.fromisoformat(d).toordinal()
         if rid not in races:
             races[rid] = (ords[d], level(cls, grade, str(region or "").upper()), code(str(typ or "")), int(hcap or 0),
                           [], group(str(course or ""), str(typ or "")), _clean(str(course or "")),
-                          going_group(going))
+                          going_group(going), dist or 0.0)
         p = pos if pos is not None and not nf else None
         races[rid][4].append((hid, p, 0.0 if p == 1 else ovr, style or ""))
         seqs.setdefault(hid, []).append((ords[d], rid, p, d, horse_names.get(hid) or _norm(horse)))
@@ -586,6 +586,146 @@ def run_locked(hist, horse_names: dict, since: int | None = None) -> str:
         for i in np.flatnonzero(m):
             d = str(int(o["day"][i]))
             out.append(f"    {lab} {d[:4]}-{d[4:6]}-{d[6:]} {names[i]} @ {px[i]:.2f} -> {'WON' if o['won'][i] else 'lost'}")
+    return "\n".join(out)
+
+
+def _iv(a) -> float | None:
+    """impact value: wins / wins expected by field size (1/field per run)."""
+    return a[1] / a[2] if a[2] > 0 else None
+
+
+def pedigree(db, races, seqs, o) -> dict:
+    """Harry's pedigree tests (17 Dec 2026). For each sire, what its stock has PRODUCED - over jumps, before each race
+    day only: overall, at Exeter-type (stiff) tracks vs others, on good / soft / heavy, and the trip its winners win
+    at. Impact value = wins / wins expected from field sizes (1.00 = average)."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    who: dict = {}
+    for hid, sq in seqs.items():
+        for k, (dd, rid, pos, dstr, nm) in enumerate(sq):
+            who.setdefault(rid, []).append((hid, nm, dstr, k))
+    f = {k: np.zeros(n, bool) for k in ("known", "stiff_today", "stiff_suits", "stiff_hates", "ground_suits",
+                                        "ground_hates", "stay_sire", "speed_sire", "step_up", "improve",
+                                        "top_sire", "weak_sire")}
+    agg: dict = {}  # sire -> {key: [runs, wins, expected]}
+    windist: dict = {}  # sire -> [sum of winning distances, wins]
+    order = sorted((r[0], rid) for rid, r in races.items() if r[2] in "HCB")
+    i0 = 0
+    while i0 < len(order):
+        day = order[i0][0]
+        j0 = i0
+        while j0 < len(order) and order[j0][0] == day:
+            j0 += 1
+        todays = [rid for _d, rid in order[i0:j0]]
+        # 1) features for today's runners from stats BEFORE today
+        for rid in todays:
+            r = races[rid]
+            stiff = r[6] in EXETER_GROUP
+            for hid, nm, dstr, k in who.get(rid, ()):
+                if dstr < "2016-01-01":
+                    continue
+                i = idx.get((int(dstr.replace("-", "")), nm))
+                s_ = sire.get(hid)
+                if i is None or not s_ or s_ not in agg:
+                    continue
+                a = agg[s_]
+                tot = a.get("all")
+                if not tot or tot[0] < 30:
+                    continue
+                f["known"][i] = True
+                base = _iv(tot)
+                f["top_sire"][i] = tot[0] >= 100 and base >= 1.3
+                f["weak_sire"][i] = tot[0] >= 100 and base <= 0.77
+                f["stiff_today"][i] = stiff
+                st_, ot_ = a.get("stiff"), a.get("other")
+                if st_ and ot_ and st_[0] >= 30 and ot_[0] >= 30 and _iv(ot_):
+                    ratio = (_iv(st_) or 0) / _iv(ot_)
+                    f["stiff_suits"][i] = ratio >= 1.3
+                    f["stiff_hates"][i] = ratio <= 0.77
+                g = a.get("g_" + r[7])
+                if g and g[0] >= 30 and base:
+                    gr = (_iv(g) or 0) / base
+                    f["ground_suits"][i] = gr >= 1.3
+                    f["ground_hates"][i] = gr <= 0.77
+                wd = windist.get(s_)
+                if wd and wd[1] >= 10:
+                    avg = wd[0] / wd[1]
+                    f["stay_sire"][i] = avg >= 22
+                    f["speed_sire"][i] = avg <= 18
+                sq = seqs[hid]
+                if k >= 1 and r[8] and races[sq[k - 1][1]][8]:
+                    f["step_up"][i] = r[8] - races[sq[k - 1][1]][8] >= 3
+                # pedigree says improve: today's conditions suit the sire (track type or ground), last 2 runs poor
+                suits_now = f["stiff_suits"][i] if stiff else False
+                suits_now = suits_now or f["ground_suits"][i]
+                if suits_now and k >= 2:
+                    poor = 0
+                    for pk in (k - 1, k - 2):
+                        me = next((x for x in races[sq[pk][1]][4] if x[0] == hid), None)
+                        if me and (me[1] is None or (me[1] > 3 and (me[2] is None or me[2] > 10))):
+                            poor += 1
+                    f["improve"][i] = poor == 2
+        # 2) add today's results to each sire's record
+        for rid in todays:
+            r = races[rid]
+            fld = len(r[4])
+            if fld < 2:
+                continue
+            for hid, p_, _o, *_ in r[4]:
+                s_ = sire.get(hid)
+                if not s_:
+                    continue
+                a = agg.setdefault(s_, {})
+                won = 1 if p_ == 1 else 0
+                for key in ("all", "stiff" if r[6] in EXETER_GROUP else "other", "g_" + r[7]):
+                    v = a.setdefault(key, [0, 0, 0.0])
+                    v[0] += 1
+                    v[1] += won
+                    v[2] += 1 / fld
+                if won and r[8]:
+                    w = windist.setdefault(s_, [0.0, 0])
+                    w[0] += r[8]
+                    w[1] += 1
+        i0 = j0
+    return f
+
+
+def run8(hist, horse_names: dict) -> str:
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    races, seqs = _career(hist.db, horse_names)
+    f = pedigree(hist.db, races, seqs, o)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    yr = o["day"] // 10000
+    band = (p30 >= 4) & (p30 <= 21) & f["known"]
+    old, new = yr <= 2023, yr >= 2024
+
+    def two(m, lab):
+        return [ln(m, lab), ln(m & old, "    ... 2016-23"), ln(m & new, "    ... 2024-26")]
+    st = band & f["stiff_today"]
+    out = ["PEDIGREE (Harry) - what each sire's stock has produced over jumps BEFORE the race (impact value = wins vs "
+           "field-size expectation) · all GB/IRE jumps 2016-26 · bet at the 30-min Betfair price, 3/1-20/1 · sires "
+           "with 30+ runs",
+           ln(band, "(every runner with a known sire - baseline)"),
+           "  1. WHAT THE SIRE HAS PRODUCED (quality):",
+           *two(band & f["top_sire"], "top sire (stock win 30%+ more than expected, 100+ runs)"),
+           *two(band & f["weak_sire"], "weak sire (23%+ fewer, 100+ runs)"),
+           "  2. SIRE SUITS STIFF TRACKS - today at an Exeter-type track:",
+           ln(st, "(baseline at Exeter-type tracks)"),
+           *two(st & f["stiff_suits"], "sire's stock 30%+ better at stiff tracks"),
+           *two(st & f["stiff_hates"], "sire's stock 23%+ worse at stiff tracks"),
+           "  3. SIRE SUITS TODAY'S GROUND (good / soft / heavy):",
+           *two(band & f["ground_suits"], "sire's stock 30%+ better on today's ground"),
+           *two(band & f["ground_hates"], "sire's stock 23%+ worse on today's ground")]
+    out += ["  4. SIRE STAMINA vs TRIP (stock's average winning trip; 'step up' = 3f+ further than last run):",
+            *two(band & f["stay_sire"] & f["step_up"], "stayer's sire (wins 2m6f+ on average), stepping up"),
+            *two(band & f["speed_sire"] & f["step_up"], "speed sire (wins 2m2f or shorter), stepping up"),
+            ln(band & f["step_up"], "(every horse stepping up 3f+ - baseline)"),
+            "  5. PEDIGREE SAYS IMPROVE - today's track type / ground suits the sire, last two runs poor:",
+            *two(band & f["improve"], "conditions suit the sire + poor last two"),
+            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(out)
 
 

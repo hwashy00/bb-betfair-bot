@@ -1420,6 +1420,9 @@ def cmd_rules(cfg: Config) -> None:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
     since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), None)
+    if "--pedigree" in sys.argv:
+        print(rules.run8(h, horses))
+        return
     print(rules.run_locked(h, horses, int(since.replace("-", "")) if since else None) if "--locked" in sys.argv else
           rules.run7(h, horses) if "--seven" in sys.argv else
           rules.run6(h, horses) if "--six" in sys.argv else
@@ -2575,6 +2578,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--winners", action="store_true", help="course: list the winners behind the main finding")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
+    ap.add_argument("--pedigree", action="store_true", help="rules: pedigree tests (what the sire has produced)")
     ap.add_argument("--locked", action="store_true", help="rules: the two locked rules, races from 17 Dec 2026 only")
     ap.add_argument("--seven", action="store_true", help="rules: rule 7 (won two runs ago, beaten last time)")
     ap.add_argument("--six", action="store_true", help="rules: rule 6 (won from the front, held up and beaten, backed)")
