@@ -1381,7 +1381,18 @@ def cmd_livetest(cfg: Config) -> None:
     from . import livetest
     from .history import History
     base = Path(cfg.db_path).resolve().parent
-    print(livetest.report(History(str(base / "history.sqlite"))))
+    h = History(str(base / "history.sqlite"))
+    if "--today" in sys.argv:  # Harry: which horse has the best pedigree in today's rule E races
+        from datetime import date as _d
+        from .pace import RacingApi
+        day = _d.today().isoformat()
+        cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day)
+        ped = livetest.pedigree_races(h.db, cards, livetest.sire_table(h.db, day))
+        e = livetest.rule_e_list(ped)
+        print(f"🌱 RULE E {day} - best pedigree in each novice hurdle at the stiff tracks (paper bet only if 3/1-20/1 "
+              "at 30 min):\n" + ("\n".join(e) if e else "  no novice hurdles at the stiff tracks today"))
+        return
+    print(livetest.report(h))
 
 
 def cmd_cardnotes(cfg: Config) -> None:
@@ -2611,6 +2622,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
     ap.add_argument("--blind5", action="store_true", help="rules --bestped: run on the 5 blind stiff tracks")
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
+    ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--gallop", action="store_true", help="rules --bestped: galloping flat jumps tracks (9 test / 3 kept back)")
     ap.add_argument("--holdout", action="store_true", help="rules --bestped: final check on the 3 held-back tracks")

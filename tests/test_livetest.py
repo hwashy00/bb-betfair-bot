@@ -85,3 +85,38 @@ def test_rule_d_pedigree_says_shorter(tmp_path):
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     got = [r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='D'")]
     assert got == ["Horse S6"] and any("PEDIGREE SAYS SHORTER" in s for s in note.sent)
+
+
+def test_rule_e_best_pedigree_novice_hurdle(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    sires = ["S1", "S2", "S3", "S6"]
+    for s in sires:
+        h.db.execute("INSERT INTO horsesire VALUES (?,?)", ("old" + s, s))
+        h.db.execute("INSERT INTO horsesire VALUES (?,?)", ("new" + s, s))
+    wins = ["S6"] * 15 + ["S1"] * 6 + ["S2"] * 3 + ["S3"]
+    for k, w in enumerate(wins):
+        rid = f"R{k}"
+        h.db.execute("INSERT INTO races2 (race_id, date, off, course, type, dist, going) VALUES "
+                     "(?,'2025-01-01','2025-01-01','Wincanton','Hurdle',16.0,'Good')", (rid,))
+        for s in sires:
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,?,?,0)",
+                         (rid, "old" + s, "Old " + s, 1 if s == w else 2))
+    h.db.commit()
+    start = datetime(2026, 12, 17, 13, 50, tzinfo=timezone.utc)
+    card = {"course": "Exeter", "race_name": "Exeter Novices' Hurdle", "off_time": "1:50", "type": "Hurdle", "distance_f": "16.0", "going": "Good To Soft",
+            "off_dt": start.isoformat(),
+            "runners": [{"horse_id": "new" + s, "horse": f"Horse {s} (IRE)"} for s in sires]}
+    m = {"market_id": "1.4", "name": "2m1f Nov Hrd", "venue": "Exeter", "start": start,
+         "runners": {1: "Horse S1", 2: "Horse S2", 3: "Horse S3", 6: "Horse S6"}}
+    note = Note()
+    lt = livetest.LiveTest(h.db, note, "2026-12-17", [m], [card])
+    book = {"1.4": {"inplay": False, "runners": {1: (2.0, 9), 2: (3.0, 9), 3: (5.0, 9), 6: (10.0, 9)}}}
+    lt.step(start - timedelta(minutes=28), lambda ids: book)
+    got = [r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='E'")]
+    assert got == ["Horse S6"] and any("BEST PEDIGREE NOVICE HURDLE" in s for s in note.sent)
+    assert any("RULE E today" in s and "Horse S6" in s for s in note.sent)
+    lst = livetest.rule_e_list(lt.ped)
+    assert len(lst) == 1 and "Exeter" in lst[0] and "Horse S6" in lst[0]

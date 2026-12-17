@@ -12,6 +12,8 @@ actually get, not the last trade) for every GB/IRE win market 60, 30 and 10 minu
      at one of the 10 stiff tracks; each runner's SIRE scored on its stock's record (wins vs expected, all tracks,
      before today, 20+ runs) in the same code, trip band and going group; rank the scored runners (4+) on that score
      and on the 30-min price; back any ranked 3+ places higher on pedigree than in the market, 3/1-20/1 at 30 min
+  E) BEST PEDIGREE, NOVICE HURDLE (added 17 Dec): non-handicap novice / maiden / juvenile hurdle (4+ runners) at one
+     of the 10 stiff tracks; back the runner with the best sire score (same scoring as D), 3/1-20/1 at 30 min
 Settled from the results (and Betfair SP) the next day. `bbbot livetest` prints the tally.
 """
 from __future__ import annotations
@@ -159,6 +161,8 @@ def pedigree_races(db, cards: list[dict], agg: dict) -> list[dict]:
     from .courses import _clean
     from .factors import code
     from .rules import _band, going_group
+    from .factors import race_type
+    from .rules import NOVICE_TYPES
     out = []
     for rc in cards or []:
         crs = _clean(str(rc.get("course") or ""))
@@ -166,6 +170,10 @@ def pedigree_races(db, cards: list[dict], agg: dict) -> list[dict]:
         if crs not in STIFF or c not in ("H", "C", "B"):
             continue
         key = (c, _band(card_dist(rc)), going_group(rc.get("going")))
+        rname = str(rc.get("race_name") or "")
+        hcap = "handicap" in rname.lower() or "h'cap" in rname.lower()
+        nov_hrd = c == "H" and not hcap and race_type(rname.lower(), hcap) in NOVICE_TYPES
+        shown = {}
         scores = {}
         for rn in rc.get("runners") or []:
             s_ = None
@@ -176,13 +184,29 @@ def pedigree_races(db, cards: list[dict], agg: dict) -> list[dict]:
             a = agg.get((s_,) + key) if s_ else None
             if a and a[0] >= 20:
                 scores[norm(rn.get("horse"))] = (a[1] + 1) / (a[2] + 1)
+                shown[norm(rn.get("horse"))] = re.sub(r"\s*\(.*?\)", "", str(rn.get("horse") or "")).strip()
         off = None
         try:
             off = datetime.fromisoformat(str(rc.get("off_dt")))
         except (TypeError, ValueError):
             pass
-        out.append({"course": crs, "off": off, "scores": scores})
+        out.append({"course": crs, "off": off, "scores": scores, "shown": shown, "nov_hrd": nov_hrd,
+                    "field": len(rc.get("runners") or []), "name": rname, "time": str(rc.get("off_time") or "")})
     return out
+
+
+def rule_e_list(ped: list) -> list[str]:
+    """Today's best-pedigree runner in each rule E race (before prices - the bet needs 3/1-20/1 at 30 min)."""
+    lines = []
+    for r in sorted((r for r in ped if r.get("nov_hrd") and r.get("field", 0) >= 4 and r["scores"]),
+                    key=lambda r: (r["off"] is None, r["off"] or 0)):
+        ranked = sorted(r["scores"].items(), key=lambda kv: -kv[1])
+        when = r["off"].strftime("%H:%M") if r["off"] else r.get("time") or "?"
+        best = r["shown"].get(ranked[0][0], ranked[0][0])
+        nxt = (f" (next {r['shown'].get(ranked[1][0], ranked[1][0])} {ranked[1][1]:.2f})" if len(ranked) > 1 else "")
+        lines.append(f"  {r['course']} {when} · {best} - sire score {ranked[0][1]:.2f}{nxt}"
+                     f" · {len(ranked)}/{r['field']} runners scored")
+    return lines
 
 
 class LiveTest:
@@ -207,6 +231,13 @@ class LiveTest:
                 log.info("livetest: rule D - %d stiff-track jumps races with pedigree scores", len(self.ped))
             except Exception:  # noqa: BLE001
                 log.exception("livetest: rule D pedigree")
+            e = rule_e_list(self.ped)
+            if e and not db.execute("SELECT 1 FROM livepx WHERE day=? LIMIT 1", (day,)).fetchone():
+                try:  # once a day (not again if the bot is restarted mid-day)
+                    self.note.send("🌱 RULE E today - best pedigree in each novice hurdle at the stiff tracks "
+                                   "(paper bet only if 3/1-20/1 at 30 min):\n" + "\n".join(e))
+                except Exception:  # noqa: BLE001
+                    log.exception("livetest: rule E list")
         self.snaps: dict = {}
         for mid, sel, snap, px in db.execute("SELECT market_id, sel, snap, price FROM livepx WHERE day=?", (day,)):
             self.snaps[(mid, sel, snap)] = px
@@ -244,6 +275,7 @@ class LiveTest:
                     self._rule_a(m)
                     self._rule_c(m)
                     self._rule_d(m)
+                    self._rule_e(m)
                 if snap == "p10":
                     self._rule_b(m)
         self.db.commit()
@@ -258,7 +290,8 @@ class LiveTest:
                          g("p60"), g("p30"), g("p10"), taken))
         self.done.add((rule, m["market_id"], sel))
         lab = {"A": "🔥 STEAMER (rule A)", "B": "🎯 RULE 6 + money (rule B)",
-               "C": "⛰️ STIFF-TRACK NOVICE (rule C)", "D": "🧬 PEDIGREE SAYS SHORTER (rule D)"}[rule]
+               "C": "⛰️ STIFF-TRACK NOVICE (rule C)", "D": "🧬 PEDIGREE SAYS SHORTER (rule D)",
+               "E": "🌱 BEST PEDIGREE NOVICE HURDLE (rule E)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
             self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f} "
@@ -311,6 +344,24 @@ class LiveTest:
             if 4 <= p30 <= 21 and mkt_rank[sel] - ped_rank[sel] >= 3:
                 self._log("D", m, sel, p30)
 
+    def _rule_e(self, m: dict) -> None:
+        if not self.ped:
+            return
+        r = self._race_ped(m)
+        if not r or not r.get("nov_hrd") or r.get("field", 0) < 4:
+            return
+        rows = []
+        for sel, horse in m["runners"].items():
+            sc = r["scores"].get(norm(horse))
+            if sc is not None:
+                rows.append((sc, sel))
+        if not rows:
+            return
+        _sc, sel = max(rows)
+        p30 = self.snaps.get((m["market_id"], sel, "p30"))
+        if p30 and 4 <= p30 <= 21:
+            self._log("E", m, sel, p30)
+
     def _rule_b(self, m: dict) -> None:
         if not JUMPS.search(m["name"]) or not self.r6:
             return
@@ -327,7 +378,7 @@ def report(hist) -> str:
     ensure(db)
     rows = db.execute("SELECT day, rule, horse, venue, start, p60, p30, p10, taken FROM livetest ORDER BY start").fetchall()
     if not rows:
-        return ("🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice, D pedigree says shorter): "
+        return ("🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice, D pedigree says shorter, E best pedigree novice hurdle): "
                 "no paper bets yet.")
     days = {r[0] for r in rows}
     winners = set()
@@ -337,8 +388,10 @@ def report(hist) -> str:
                 if str(rn.get("position") or "").strip() == "1":
                     winners.add((d, norm(rn.get("horse"))))
     out = ["🧪 LIVE TEST - locked rules, real best-back prices, no money · A = handicap hurdle steamer, "
-           "B = rule 6 + backed 30->10 min, C = stiff-track novice placed at a stiff track, D = pedigree says shorter"]
-    tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0], "C": [0, 0, 0.0, 0], "D": [0, 0, 0.0, 0]}
+           "B = rule 6 + backed 30->10 min, C = stiff-track novice placed at a stiff track, D = pedigree says shorter, "
+           "E = best pedigree novice hurdle"]
+    tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0], "C": [0, 0, 0.0, 0], "D": [0, 0, 0.0, 0],
+             "E": [0, 0, 0.0, 0]}
     lines = []
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         res = None
@@ -358,7 +411,7 @@ def report(hist) -> str:
         roi = f"{pl / n:+.1%}" if n else "-"
         out.append(f"  rule {r}: {n} settled, {w} won, {pl:+.1f} pts (ROI {roi}){f' · {pend} pending' if pend else ''}")
     # Harry: also the tally at Exeter + Chepstow only
-    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0]}
+    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0]}
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         if str(venue or "") not in ("Exeter", "Chepstow") or not any(x == d for x, _ in winners):
             continue
