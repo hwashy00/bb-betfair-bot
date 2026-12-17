@@ -1110,7 +1110,16 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
                ln(band & scope, "(every novice-race runner 3/1-20/1 - baseline)", minn=20),
                ln(band & pick, "BEST PEDIGREE IN THE RACE", years=True, minn=20),
                ln(band & pick_sw, "PEDIGREE RANK 3+ ABOVE MARKET RANK (swing)", years=True, minn=20),
-               f"  ({time.time() - t0:.0f}s)"]
+               "  BEST PEDIGREE BY 30-MIN PRICE (each with every novice-race runner at that price to compare):"]
+        for lo, hi, lab in ((1.01, 4, "under 3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1"), (21, 1001, "over 20/1")):
+            b = (p30 >= lo) & (p30 < hi) if hi < 1001 else (p30 >= lo)
+            if lab == "8/1-20/1":
+                b = (p30 >= lo) & (p30 <= hi)
+            if lab == "over 20/1":
+                b = p30 > 21
+            out.append(ln(b & scope, f"  {lab}: every runner", minn=10))
+            out.append(ln(b & pick, f"  {lab}: BEST PEDIGREE", years=True, minn=10))
+        out.append(f"  ({time.time() - t0:.0f}s)")
         return "\n".join(out)
     if swing:
         out = [f"ONE RULE - PEDIGREE SAYS SHORTER: ranked 3+ places higher on pedigree (sire's stock in this code, trip "
