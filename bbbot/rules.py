@@ -1324,6 +1324,15 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
             names[(rid, hid)] = (dstr, nm)
     scope = np.zeros(n, bool)
     share = np.full(n, np.nan)
+    # Harry 17 Dec: + PROMINENT racers - usual position from earlier runs' comments (led / prominent = 1-2, midfield 3,
+    # held up 4), 2+ earlier runs with a style, any code. Style is only on file from 2024
+    STY = {"F": 1, "P": 2, "M": 3, "H": 4}
+    pace = np.full(n, np.nan)
+    hstyles: dict = {}  # hid -> [(ord, style score)]
+    for rid, r in races.items():
+        for hid, _p, _o, st in r[4]:
+            if st in STY:
+                hstyles.setdefault(hid, []).append((r[0], STY[st]))
     agg: dict = {}  # sire -> [runs, flat runs]
     order = sorted((r[0], rid) for rid, r in races.items())
     i0 = 0
@@ -1345,6 +1354,9 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
                 if i is None:
                     continue
                 scope[i] = True
+                prev = [v for dd, v in hstyles.get(hid, ()) if dd < r[0]]
+                if len(prev) >= 2:
+                    pace[i] = sum(prev[-6:]) / len(prev[-6:])
                 a = agg.get(sire.get(hid))
                 if a and a[0] >= 20:
                     share[i] = a[1] / a[0]
@@ -1371,5 +1383,13 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
            ln((p30 >= 4) & (p30 <= 9) & fb, "  flat-bred 3/1-8/1", years=True, minn=10),
            ln((p30 > 9) & (p30 <= 21) & fb, "  flat-bred 8/1-20/1", years=True, minn=10),
            ln((p30 > 1) & (p30 < 4) & fb, "  flat-bred under 3/1", minn=10),
+           "  + RUNNING STYLE (usual position over its last runs - style on file from 2024 only):",
+           ln(band & scope & ~np.isnan(pace), "  (every runner with a known style 3/1-20/1 - baseline)", minn=20),
+           ln(band & scope & (np.nan_to_num(pace, nan=9) < 2.5), "  every PROMINENT runner (leads / races prominently)",
+              minn=20),
+           ln(band & fb & (np.nan_to_num(pace, nan=9) < 2.5), "FLAT-BRED + PROMINENT", years=True, minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & fb & (np.nan_to_num(pace, nan=9) < 2.5), "  flat-bred + prominent 3/1-8/1",
+              years=True, minn=10),
+           ln(band & fb & (np.nan_to_num(pace, nan=0) >= 2.5), "  flat-bred + midfield / held up - compare", minn=10),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(o_ for o_ in out if o_)
