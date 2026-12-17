@@ -1441,6 +1441,20 @@ def cmd_rules(cfg: Config) -> None:
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return
+    if "--tsrcheck" in sys.argv:  # Harry 17 Dec: is Topspeed (tsr) in our stored results? share filled per month
+        import collections
+        import json as _json
+        c = collections.defaultdict(lambda: [0, 0, 0])
+        for day, raw in h.db.execute("SELECT day, raw FROM races WHERE day >= '2024-01-01'"):
+            for r_ in _json.loads(raw).get("runners", []):
+                k = c[day[:7]]
+                k[0] += 1
+                k[1] += str(r_.get("tsr") or "").strip() not in ("", "-")
+                k[2] += str(r_.get("rpr") or "").strip() not in ("", "-")
+        for m in sorted(c):
+            n_, t_, p_ = c[m]
+            print(f"{m}  {n_:6d} runners  tsr {t_ / n_:4.0%}  rpr {p_ / n_:4.0%}")
+        return
     if "--hotg3" in sys.argv:  # Harry 17 Dec: hot form, Grade 3 hurdles at stiff tracks
         print(rules.hot_g3(h, horses))
         return
@@ -2649,6 +2663,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--tsrcheck", action="store_true", help="rules: how many stored results have Topspeed / RPR")
     ap.add_argument("--hotg3", action="store_true", help="rules: hot form, Grade 3 hurdles at stiff tracks")
     ap.add_argument("--byhurdles", action="store_true", help="rules --chsuits: chase debutants by hurdle runs")
     ap.add_argument("--chsuits", action="store_true", help="rules: chase debut + suits chasing (7 stiff tracks)")
