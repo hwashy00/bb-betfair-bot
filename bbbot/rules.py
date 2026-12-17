@@ -1067,6 +1067,90 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -
     return "\n".join(out)
 
 
+def best_pedigree_young(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), early: int = 5) -> str:
+    """Harry (17 Dec), ONE rule: score each sire only on its stock's runs at the 10 STIFF tracks, made EARLY in
+    their careers (within their first 5 jumps runs) - same code + trip band, any ground. Some sires' stock need a few
+    years; this finds sires whose stock handle stiff tracks young. In each race at Exeter/Chepstow (2023+ racecards)
+    back the early-career runner (first 5 jumps runs) with the best-scoring sire. 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    carded = {r[0] for r in db.execute("SELECT race_id FROM cards")}
+    runno: dict = {}  # (race, horse) -> how many jumps runs the horse had before this one
+    names: dict = {}
+    for hid, sq in seqs.items():
+        c = 0
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+            if races[rid][2] in "HCB":
+                runno[(rid, hid)] = c
+                c += 1
+    pick = np.zeros(n, bool)
+    young = np.zeros(n, bool)
+    agg: dict = {}  # (sire, code, band) -> [runs, wins, expected] - stiff tracks, early-career runs only
+    order = sorted((r[0], rid) for rid, r in races.items() if r[2] in "HCB")
+    picked = 0
+    i0 = 0
+    while i0 < len(order):
+        day = order[i0][0]
+        j0 = i0
+        while j0 < len(order) and order[j0][0] == day:
+            j0 += 1
+        todays = [rid for _d, rid in order[i0:j0]]
+        for rid in todays:
+            r = races[rid]
+            if r[6] not in tracks or rid not in carded or len(r[4]) < 4:
+                continue
+            key = (r[2], _band(r[8]))
+            best, best_i = None, None
+            for hid, *_ in r[4]:
+                dn = names.get((rid, hid))
+                if not dn or runno.get((rid, hid), 99) >= early:
+                    continue
+                i = idx.get((int(dn[0].replace("-", "")), dn[1]))
+                if i is None:
+                    continue
+                young[i] = True
+                a = agg.get((sire.get(hid),) + key)
+                if not a or a[0] < 15:
+                    continue
+                score = (a[1] + 1) / (a[2] + 1)
+                if best is None or score > best:
+                    best, best_i = score, i
+            if best_i is not None:
+                pick[best_i] = True
+                picked += 1
+        for rid in todays:
+            r = races[rid]
+            fld = len(r[4])
+            if fld < 2 or r[6] not in EXETER_GROUP:
+                continue
+            key = (r[2], _band(r[8]))
+            for hid, p_, *_ in r[4]:
+                s_ = sire.get(hid)
+                if not s_ or runno.get((rid, hid), 99) >= early:
+                    continue
+                a = agg.setdefault((s_,) + key, [0, 0, 0.0])
+                a[0] += 1
+                a[1] += 1 if p_ == 1 else 0
+                a[2] += 1 / fld
+        i0 = j0
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    out = [f"ONE RULE - SIRE'S STOCK GOOD AT STIFF TRACKS EARLY IN THEIR CAREERS (first {early} jumps runs; same code "
+           f"+ trip band, any ground) · {' + '.join(tracks)} · 2023+ racecards · {picked} races had a pick · bet at "
+           "the 30-min Betfair price, 3/1-20/1",
+           ln(band & young, f"(every runner in its first {early} jumps runs - baseline)", minn=20),
+           ln(band & pick, "BEST SIRE for young horses at stiff tracks", years=True, minn=20),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)

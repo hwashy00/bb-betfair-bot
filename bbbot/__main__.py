@@ -1420,6 +1420,9 @@ def cmd_rules(cfg: Config) -> None:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
     since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), None)
+    if "--youngped" in sys.argv:
+        print(rules.best_pedigree_young(h, horses))
+        return
     if "--bestped" in sys.argv:
         print(rules.best_pedigree_race(h, horses))
         return
@@ -2592,6 +2595,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--card", action="store_true", help="dartslive: match card with our prices and EV to Telegram")
     ap.add_argument("--winners", action="store_true", help="course: list the winners behind the main finding")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
+    ap.add_argument("--youngped", action="store_true", help="rules: sire's stock good at stiff tracks early on")
     ap.add_argument("--bestped", action="store_true", help="rules: best pedigree in the race (Exeter + Chepstow)")
     ap.add_argument("--irish", action="store_true", help="rules --blind: the Irish tracks")
     ap.add_argument("--blind", action="store_true", help="rules: blind test at Kelso + Uttoxeter on soft")

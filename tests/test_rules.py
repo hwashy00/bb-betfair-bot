@@ -320,3 +320,31 @@ def test_best_pedigree_runs(tmp_path):
     h.db.commit()
     out = rules.best_pedigree_race(h, {})
     assert "BEST PEDIGREE + PLACED AT A STIFF TRACK" in out
+
+
+def test_young_pedigree_runs(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    h.db.execute("CREATE TABLE cards (race_id TEXT PRIMARY KEY, date TEXT, raw BLOB)")
+    bf = []
+    for r in range(200):
+        d = f"{2023 + r // 60}-{1 + r % 12:02d}-{1 + r % 28:02d}"
+        h.db.execute("INSERT INTO races2 (race_id, date, off, type, hcap, cls, region, course, going, dist, rtype)"
+                     " VALUES (?,?,?,?,?,?,?,?,?,?,?)", (f"R{r}", d, d, "Hurdle", 0, "Class 4", "GB", "Exeter", "Good",
+                                                         17, "maiden"))
+        h.db.execute("INSERT INTO cards VALUES (?,?,?)", (f"R{r}", d, b""))
+        for k in range(5):
+            hid = f"H{r}_{k}"
+            h.db.execute("INSERT INTO horsesire VALUES (?,?)", (hid, "Young" if k == 0 else f"S{k}"))
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,0,1)",
+                         (f"R{r}", hid, hid.lower(), k + 1))
+            bf.append((f"R{r}", k, d, "Exeter", d, hid.lower(), 6.0, int(k == 0), 6.0, 5, 6.0, 1, 6.0, 1))
+    h.db.executemany("INSERT OR IGNORE INTO bfhist (market_id, sel, day, venue, off, name, bsp, won, p10am, a10am,"
+                     " p60, a60, p30, a30) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bf)
+    h.db.commit()
+    out = rules.best_pedigree_young(h, {})
+    line = [ln for ln in out.splitlines() if "BEST SIRE for young horses" in ln][0]
+    assert "ROI +" in line
