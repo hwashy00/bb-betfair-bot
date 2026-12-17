@@ -303,7 +303,7 @@ class Bot:
         self._markets = markets
         try:  # LIVE paper test of the two locked rules (17 Dec 2026): 60/30/10-min best-back snapshots
             from .livetest import LiveTest
-            self.live = LiveTest(self.db, self.note, self.day, markets)
+            self.live = LiveTest(self.db, self.note, self.day, markets, getattr(self, "cards", None))
         except Exception:  # noqa: BLE001
             log.exception("bspbot: livetest")
             self.live = None

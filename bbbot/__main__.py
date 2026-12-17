@@ -1326,7 +1326,14 @@ def cmd_bspbot(cfg: Config) -> None:
                           _d.today().isoformat(), "morning")
     except Exception:  # noqa: BLE001
         log.exception("morning price snapshot")
-    Bot(_bf(cfg), hist.db, Notifier(cfg.telegram_token, cfg.telegram_chat_id), _d.today().isoformat()).run()
+    bot = Bot(_bf(cfg), hist.db, Notifier(cfg.telegram_token, cfg.telegram_chat_id), _d.today().isoformat())
+    try:  # live test rule D needs today's full racecards (sires, trip, going)
+        from .livetest import fetch_cards
+        from .pace import RacingApi
+        bot.cards = fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), _d.today().isoformat())
+    except Exception:  # noqa: BLE001
+        log.exception("racecards for live test")
+    bot.run()
 
 
 def cmd_c45(cfg: Config) -> None:
