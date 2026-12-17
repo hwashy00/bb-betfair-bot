@@ -1118,6 +1118,9 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
                ln(band & pick & (pscore > 1.5), "  best pedigree, sire score ABOVE 1.5", years=True, minn=10),
                ln(band & pick & (pscore <= 1.5), "  best pedigree, sire score 1.5 or below", years=True, minn=10),
                ln(band & scope & (pscore > 1.5), "ANY RUNNER with sire score above 1.5", years=True, minn=10),
+               ln((p30 >= 4) & (p30 <= 11) & pick & (pscore > 1.5), "BEST PEDIGREE, SCORE ABOVE 1.5, 3/1-10/1 ONLY",
+                  years=True, minn=10),
+               ln((p30 >= 4) & (p30 <= 11) & scope, "  (every runner 3/1-10/1 - compare)", minn=10),
                ln(band & pick_sw, "PEDIGREE RANK 3+ ABOVE MARKET RANK (swing)", years=True, minn=20),
                "  BEST PEDIGREE BY 30-MIN PRICE (each with every novice-race runner at that price to compare):"]
         for lo, hi, lab in ((1.01, 4, "under 3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1"), (21, 1001, "over 20/1")):
