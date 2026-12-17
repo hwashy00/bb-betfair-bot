@@ -67,7 +67,15 @@ def test_cli_sheet():
     with mock.patch.object(m, "Config"), mock.patch.object(m, "_bf"), mock.patch("bbbot.darts.connect"), \
             mock.patch("bbbot.darts.db_file"), mock.patch("bbbot.notify.Notifier"), \
             mock.patch("bbbot.dartssheet.send_sheet", return_value="📋 sheet") as ss, \
+            mock.patch("bbbot.dartslive.Model"), \
+            mock.patch("bbbot.dartsside.snapshot", return_value="🧮 MATCH BREAKDOWN") as snap, \
             mock.patch.object(sys, "argv", ["x", "dartslive", "--sheet"]):
+        m.main(["dartslive", "--sheet"])
+    assert snap.called and snap.call_args.kwargs["hours"] == 36 and not ss.called  # the sheet is the breakdown now
+    with mock.patch.object(m, "Config"), mock.patch.object(m, "_bf"), mock.patch("bbbot.darts.connect"), \
+            mock.patch("bbbot.darts.db_file"), mock.patch("bbbot.notify.Notifier"), \
+            mock.patch("bbbot.dartssheet.send_sheet", return_value="📋 sheet") as ss, \
+            mock.patch.object(sys, "argv", ["x", "dartslive", "--sheet", "--old"]):
         m.main(["dartslive", "--sheet"])
     assert ss.called
 

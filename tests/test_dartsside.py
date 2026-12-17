@@ -171,3 +171,27 @@ def test_breakdown_shaky_shows_numbers_but_never_bets():
     ctx2 = dict(ctx, rates=[0.4, 0.15])
     txt2 = "\n".join(D._breakdown(m, b, s, sb, ctx2, []))
     assert "👉 BET: Most 180s Al Ace" in txt2 and "SHAKY" not in txt2
+
+
+def test_extra_kinds_and_handicap_hco_prices():
+    assert D.kind_of("Highest Checkout", True) == "hco" and D.kind_of("Highest Checkout") is None
+    assert D.kind_of("Set Handicap", True) == "shcap" and D.kind_of("Handicap", True) == "hcap"
+    assert D.kind_of("Most 180s, Highest Checkout and Win Match", True) is None
+    from bbbot import dartssim
+    hA, hB = dartssim.hold_for_match(0.7, 3, True)
+    ctx = {"rates": [None, None], "dist": dartssim.match_dist(hA, hB, 3, True), "sets": True,
+           "names": ("al ace", "bo bull"), "hco": (0.6, 0.02, 0.38), "legs": 15}
+    p, _, label = D.SideWatch.our_p("shcap", "Al Ace", -1.5, ctx)
+    assert 0 < p < 0.7 and label == "Al Ace -1.5"
+    assert D.SideWatch.our_p("hcap", "Al Ace", -1.5, ctx)[0] is None  # legs handicap not priced in a sets match
+    assert D.SideWatch.our_p("hco", "Bo Bull", 0.0, ctx)[0] == 0.38
+
+
+def test_send_blocks_keeps_matches_whole():
+    sent = []
+    note = type("N", (), {"send": lambda self, t: sent.append(t)})()
+    sep = "\n\n" + "━" * 40
+    txt = "HEAD" + "".join(f"{sep}\n🎯 match {i}\n" + "x" * 1500 for i in range(4))
+    n = D.send_blocks(txt, note)
+    assert n == len(sent) >= 2 and all(len(t) <= 3800 for t in sent)
+    assert all(t.count("🎯") == t.count("━" * 40) for t in sent)  # no match split across messages

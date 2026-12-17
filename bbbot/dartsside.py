@@ -22,7 +22,7 @@ from datetime import datetime
 
 from .dartself import name_map, norm
 from .darts180 import most_d, p_over_d
-from .dartssim import hold_for_match, match_dist, p_over, p_win
+from .dartssim import hold_for_match, match_dist, p_cover, p_over, p_win
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +33,8 @@ LEGS_PER_SET = 4.1
 LO, HI, CS_HI = 1.3, 10.0, 30.0
 _CS = re.compile(r"^(.*\S)\s+(\d+)\s*-\s*(\d+)$")
 _NUM = re.compile(r"(\d+(?:\.\d+)?)")
-LABEL = {"cs": "correct score", "tsets": "total sets", "m180": "most 180s", "t180": "total 180s"}
+LABEL = {"cs": "correct score", "tsets": "total sets", "m180": "most 180s", "t180": "total 180s",
+         "hco": "highest checkout", "hcap": "legs handicap", "shcap": "set handicap"}
 DISAGREE = 0.30   # our expected match 180s this far from the market's main line -> distrust our 180s numbers
 
 
@@ -77,8 +78,17 @@ def ensure(db) -> None:
     db.commit()
 
 
-def kind_of(name: str) -> str | None:
+def kind_of(name: str, extra: bool = False) -> str | None:
+    """Side-market kind. extra=True (the on-demand breakdown only, not the paper-logging loop) also takes highest
+    checkout and the legs / set handicaps."""
     ml = (name or "").strip().lower()
+    if extra and "&" not in ml and " and " not in ml and "win" not in ml:
+        if ml.startswith("highest checkout"):
+            return "hco"
+        if ml == "set handicap":
+            return "shcap"
+        if ml == "handicap":
+            return "hcap"
     if "checkout" in ml or "win" in ml or "&" in ml:
         return None
     if ml == "correct score":
@@ -92,7 +102,7 @@ def kind_of(name: str) -> str | None:
     return None
 
 
-def fetch_side(bf, event_ids):
+def fetch_side(bf, event_ids, extra: bool = False):
     """event id -> {"markets": {market_id: (kind, [(sel, runner name)])}, "n": first-to, "sets": bool}."""
     out = {}
     f = bf.filters
@@ -108,7 +118,7 @@ def fetch_side(bf, event_ids):
             ml = (c.market_name or "").lower()
             if "set" in ml:
                 d["sets"] = True
-            k = kind_of(c.market_name)
+            k = kind_of(c.market_name, extra)
             if not k:
                 continue
             d["markets"][c.market_id] = (k, [(r.selection_id, r.runner_name) for r in c.runners])
@@ -229,6 +239,17 @@ class SideWatch:
                 po = p_over(ctx["dist"], line)
                 ours = po if side == "over" else 1 - po
                 label = f"{side.title()} {line:g} sets"
+        elif kind in ("hcap", "shcap"):
+            nn = norm(name)
+            if (kind == "shcap") == bool(ctx["sets"]) and nn in ctx["names"] and hc is not None:
+                ours = p_cover(ctx["dist"], hc, nn == ctx["names"][0])
+                label = f"{name} {hc:+g}"
+        elif kind == "hco":
+            h = ctx.get("hco")
+            nn = norm(name)
+            if h:
+                ours = (h[1] if nn in ("tie", "draw", "the draw") else h[0] if nn == ctx["names"][0] else
+                        h[2] if nn == ctx["names"][1] else None)
         elif kind in ("m180", "t180") and ra and rb:
             la, lb = ra * ctx["legs"], rb * ctx["legs"]
             if kind == "m180":
@@ -339,7 +360,13 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
         return "No upcoming darts matches."
     books = fetch_books(bf, [m["market_id"] for m in mk])
     sw = SideWatch(bf, db, _Quiet())
-    side = fetch_side(bf, sorted({m["event_id"] for m in mk if m.get("event_id")}))
+    side = fetch_side(bf, sorted({m["event_id"] for m in mk if m.get("event_id")}), extra=True)
+    hcm = None
+    try:
+        from .dartshco import live_hc
+        hcm = live_hc(db)[0]
+    except Exception:  # noqa: BLE001 - highest checkout is optional
+        pass
     out = [f"🧮 MATCH BREAKDOWN · {now:%a %H:%M} UTC",
            "ours = the price our numbers say is fair · mkt = best back on Betfair now",
            "✅ BET = tested edge (Most 180s 20%+, Total 180s Unders 10%+) · ⚪ = untested lean",
@@ -358,6 +385,7 @@ def snapshot(bf, db, model=None, hours: float = 12, show_from: float = 0.95) -> 
         off = dg is not None and abs(dg) > DISAGREE
         reasons = why_no_180s(sw.stats, ctx["names"])
         ctx["raw"] = raw_rates(sw.stats, ctx["names"])
+        ctx["hco"] = hco_probs(hcm, m, b)
         if off:
             ra, rb = ctx["rates"]
             mline = market_total(sb.get(t[0]), t[1])
@@ -404,7 +432,7 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
         out += ["", f"  EXPECTED 180s: {short(ctx['names'][0])} {ea:.1f} · {short(ctx['names'][1])} {eb:.1f} · "
                     f"total {ea + eb:.1f}" + (" (shaky)" if shaky else ""),
                 f"     ({ra:.2f} and {rb:.2f} a leg x about {ctx['legs']:.0f} legs)"]
-    for kind in ("m180", "t180", "tsets", "cs"):
+    for kind in ("m180", "t180", "hco", "shcap", "hcap", "tsets", "cs"):
         for mid, (k, runners) in s["markets"].items():
             bk = sb.get(mid)
             if k != kind or not bk or bk["status"] != "OPEN":
@@ -438,6 +466,16 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
                 out += ["", f"  TOTAL 180s (market's main line {main:g})"]
                 rows = [x for x in rows if abs(x[0][1] - main) <= 1.01 or abs(abs(x[0][1]) - main) <= 1.01]
                 rows.sort(key=lambda x: (abs(x[0][1]), x[4] != "t180_under"))
+            elif kind == "hco":
+                out += ["", "  HIGHEST CHECKOUT (ours from match odds - tested, about a coin flip)"]
+                order = {ctx["names"][0]: 0, ctx["names"][1]: 1}
+                rows.sort(key=lambda x: order.get(norm(x[1]), 2))
+            elif kind in ("hcap", "shcap"):
+                rows = [x for x in rows if x[2] is not None and x[3] and 1.25 <= x[3] <= 5.0]
+                if not rows:
+                    continue
+                rows.sort(key=lambda x: (abs(x[0][1]), x[1]))
+                out += ["", f"  {'SET' if kind == 'shcap' else 'LEGS'} HANDICAP (untested)"]
             elif kind == "tsets":
                 out += ["", "  TOTAL SETS (untested)"]
                 rows.sort(key=lambda x: (abs(x[0][1]), x[1]))
@@ -474,6 +512,36 @@ def _breakdown(m, b, s, sb, ctx, reasons) -> list[str]:
     for mkt, label, back in leans[:2]:
         out.append(f"  ⚪ lean only: {mkt} {label} @ {back:.2f}")
     return out
+
+
+def send_blocks(txt: str, note, limit: int = 3800) -> int:
+    """Telegram: one message per match where possible (never cut a match in half unless it alone is too long)."""
+    sep = "\n\n" + "━" * 40
+    parts = txt.split(sep)
+    blocks = [parts[0]] + [sep.lstrip("\n") + p for p in parts[1:]]
+    sent, msg = 0, ""
+    for bl in blocks:
+        if msg and len(msg) + len(bl) + 2 > limit:
+            note.send(msg)
+            sent, msg = sent + 1, ""
+        msg = f"{msg}\n\n{bl}" if msg else bl
+        while len(msg) > limit:
+            note.send(msg[:limit])
+            sent, msg = sent + 1, msg[limit:]
+    if msg:
+        note.send(msg)
+        sent += 1
+    return sent
+
+
+def hco_probs(hcm, m, b):
+    """(A higher checkout, tie, B) from the match-odds price - dartshco's tested 'match odds only' fit."""
+    from .dartshco import hc_prob
+    (s0, _), (s1, _) = m["runners"]
+    b0, b1 = ((b["runners"].get(x) or {}).get("back") for x in (s0, s1))
+    if not hcm or not b0 or not b1:
+        return None
+    return hc_prob(hcm, None, None, (1 / b0) / (1 / b0 + 1 / b1))
 
 
 def raw_rates(stats, names) -> list:

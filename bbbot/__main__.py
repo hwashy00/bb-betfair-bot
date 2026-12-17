@@ -2383,12 +2383,17 @@ def cmd_dartslive(cfg: Config) -> None:
         from . import dartsside
         txt = dartsside.snapshot(_bf(cfg), db, dartslive.Model.build(db, refit=False))
         print(txt)
-        for i in range(0, len(txt), 3800):
-            note.send(txt[i:i + 3800])
+        dartsside.send_blocks(txt, note)
         return
-    if "--sheet" in sys.argv:  # Worlds cheat sheet: every upcoming Worlds match, all our numbers, tested v info
-        from . import dartssheet
-        print(dartssheet.send_sheet(_bf(cfg), db, note))
+    if "--sheet" in sys.argv:  # cheat sheet (cron 12:10 / 18:40): the match breakdown for the next 36 hours
+        from . import dartsside
+        if "--old" in sys.argv:  # the previous Worlds cheat sheet (form, stage, shrinks)
+            from . import dartssheet
+            print(dartssheet.send_sheet(_bf(cfg), db, note))
+            return
+        txt = dartsside.snapshot(_bf(cfg), db, dartslive.Model.build(db, refit=False), hours=36)
+        print(txt)
+        dartsside.send_blocks(txt, note)
         return
     if "--card" in sys.argv:  # every upcoming match with our price and EV (default: World Championship only)
         print(dartslive.send_card(_bf(cfg), db, note, None if "--all" in sys.argv else "world championship"))
