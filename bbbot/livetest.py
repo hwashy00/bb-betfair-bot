@@ -14,6 +14,9 @@ actually get, not the last trade) for every GB/IRE win market 60, 30 and 10 minu
      and on the 30-min price; back any ranked 3+ places higher on pedigree than in the market, 3/1-20/1 at 30 min
   E) BEST PEDIGREE, NOVICE HURDLE (added 17 Dec): non-handicap novice / maiden / juvenile hurdle (4+ runners) at one
      of the 10 stiff tracks; back the runner with the best sire score (same scoring as D), 3/1-20/1 at 30 min
+  F) SAME AS E AT THE 12 GALLOPING FLAT TRACKS (Ffos Las type), but only 3/1-8/1 at 30 min (Harry 17 Dec: bigger
+     than 8/1 = connections don't fancy it). NOT proven: the galloping blind check of 3/1-20/1 failed; the 3/1-8/1
+     band was picked after seeing it was the best band in all three tests - live is its only honest test
 Settled from the results (and Betfair SP) the next day. `bbbot livetest` prints the tally.
 """
 from __future__ import annotations
@@ -49,6 +52,10 @@ def is_hcap_hurdle(market_name: str) -> bool:
 STIFF = {"Exeter", "Chepstow", "Carlisle", "Sandown", "Cheltenham", "Hexham", "Towcester", "Ascot", "Warwick",
          "Leicester"}
 NOVICE = re.compile(r"\b(nov|novice|novices|mdn|maiden|beg|beginners?)\b", re.I)
+
+
+GALLOP = {"Aintree", "Ayr", "Doncaster", "Haydock", "Huntingdon", "Newbury", "Newcastle", "Wincanton", "Worcester",
+          "Ffos Las", "Wetherby", "Uttoxeter"}
 
 
 def is_stiff_novice(market_name: str, venue: str) -> bool:
@@ -167,7 +174,7 @@ def pedigree_races(db, cards: list[dict], agg: dict) -> list[dict]:
     for rc in cards or []:
         crs = _clean(str(rc.get("course") or ""))
         c = code(str(rc.get("type") or ""))
-        if crs not in STIFF or c not in ("H", "C", "B"):
+        if crs not in STIFF | GALLOP or c not in ("H", "C", "B"):
             continue
         key = (c, _band(card_dist(rc)), going_group(rc.get("going")))
         rname = str(rc.get("race_name") or "")
@@ -191,14 +198,16 @@ def pedigree_races(db, cards: list[dict], agg: dict) -> list[dict]:
         except (TypeError, ValueError):
             pass
         out.append({"course": crs, "off": off, "scores": scores, "shown": shown, "nov_hrd": nov_hrd,
+                    "stiff": crs in STIFF,
                     "field": len(rc.get("runners") or []), "name": rname, "time": str(rc.get("off_time") or "")})
     return out
 
 
-def rule_e_list(ped: list) -> list[str]:
-    """Today's best-pedigree runner in each rule E race (before prices - the bet needs 3/1-20/1 at 30 min)."""
+def rule_e_list(ped: list, stiff: bool = True) -> list[str]:
+    """Today's best-pedigree runner in each rule E (stiff) or rule F (galloping) race - before prices."""
     lines = []
-    for r in sorted((r for r in ped if r.get("nov_hrd") and r.get("field", 0) >= 4 and r["scores"]),
+    for r in sorted((r for r in ped if r.get("nov_hrd") and r.get("field", 0) >= 4 and r["scores"]
+                     and r.get("stiff", True) == stiff),
                     key=lambda r: (r["off"] is None, r["off"] or 0)):
         ranked = sorted(r["scores"].items(), key=lambda kv: -kv[1])
         when = r["off"].strftime("%H:%M") if r["off"] else r.get("time") or "?"
@@ -207,6 +216,17 @@ def rule_e_list(ped: list) -> list[str]:
         lines.append(f"  {r['course']} {when} · {best} - sire score {ranked[0][1]:.2f}{nxt}"
                      f" · {len(ranked)}/{r['field']} runners scored")
     return lines
+
+
+def today_text(e: list, f: list) -> str:
+    out = []
+    if e:
+        out.append("🌱 RULE E today - best pedigree, novice hurdles, STIFF tracks (paper bet if 3/1-20/1 at 30 min):")
+        out += e
+    if f:
+        out.append("🏁 RULE F today - best pedigree, novice hurdles, GALLOPING tracks (paper bet if 3/1-8/1 at 30 min):")
+        out += f
+    return "\n".join(out) if out else "No novice hurdles at the stiff or galloping tracks today."
 
 
 class LiveTest:
@@ -231,11 +251,10 @@ class LiveTest:
                 log.info("livetest: rule D - %d stiff-track jumps races with pedigree scores", len(self.ped))
             except Exception:  # noqa: BLE001
                 log.exception("livetest: rule D pedigree")
-            e = rule_e_list(self.ped)
-            if e and not db.execute("SELECT 1 FROM livepx WHERE day=? LIMIT 1", (day,)).fetchone():
+            e, f = rule_e_list(self.ped), rule_e_list(self.ped, stiff=False)
+            if (e or f) and not db.execute("SELECT 1 FROM livepx WHERE day=? LIMIT 1", (day,)).fetchone():
                 try:  # once a day (not again if the bot is restarted mid-day)
-                    self.note.send("🌱 RULE E today - best pedigree in each novice hurdle at the stiff tracks "
-                                   "(paper bet only if 3/1-20/1 at 30 min):\n" + "\n".join(e))
+                    self.note.send(today_text(e, f))
                 except Exception:  # noqa: BLE001
                     log.exception("livetest: rule E list")
         self.snaps: dict = {}
@@ -276,6 +295,7 @@ class LiveTest:
                     self._rule_c(m)
                     self._rule_d(m)
                     self._rule_e(m)
+                    self._rule_e(m, galloping=True)
                 if snap == "p10":
                     self._rule_b(m)
         self.db.commit()
@@ -291,7 +311,8 @@ class LiveTest:
         self.done.add((rule, m["market_id"], sel))
         lab = {"A": "🔥 STEAMER (rule A)", "B": "🎯 RULE 6 + money (rule B)",
                "C": "⛰️ STIFF-TRACK NOVICE (rule C)", "D": "🧬 PEDIGREE SAYS SHORTER (rule D)",
-               "E": "🌱 BEST PEDIGREE NOVICE HURDLE (rule E)"}[rule]
+               "E": "🌱 BEST PEDIGREE NOVICE HURDLE (rule E)",
+               "F": "🏁 BEST PEDIGREE NOVICE HURDLE, GALLOPING (rule F)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
             self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f} "
@@ -328,7 +349,7 @@ class LiveTest:
         if not self.ped:
             return
         r = self._race_ped(m)
-        if not r:
+        if not r or not r.get("stiff", True):  # rule D: the 10 stiff tracks only (blind-tested there)
             return
         rows = []
         for sel, horse in m["runners"].items():
@@ -344,11 +365,11 @@ class LiveTest:
             if 4 <= p30 <= 21 and mkt_rank[sel] - ped_rank[sel] >= 3:
                 self._log("D", m, sel, p30)
 
-    def _rule_e(self, m: dict) -> None:
+    def _rule_e(self, m: dict, galloping: bool = False) -> None:
         if not self.ped:
             return
         r = self._race_ped(m)
-        if not r or not r.get("nov_hrd") or r.get("field", 0) < 4:
+        if not r or not r.get("nov_hrd") or r.get("field", 0) < 4 or r.get("stiff", True) == galloping:
             return
         rows = []
         for sel, horse in m["runners"].items():
@@ -359,7 +380,10 @@ class LiveTest:
             return
         _sc, sel = max(rows)
         p30 = self.snaps.get((m["market_id"], sel, "p30"))
-        if p30 and 4 <= p30 <= 21:
+        if galloping:
+            if p30 and 4 <= p30 <= 9:
+                self._log("F", m, sel, p30)
+        elif p30 and 4 <= p30 <= 21:
             self._log("E", m, sel, p30)
 
     def _rule_b(self, m: dict) -> None:
@@ -378,7 +402,7 @@ def report(hist) -> str:
     ensure(db)
     rows = db.execute("SELECT day, rule, horse, venue, start, p60, p30, p10, taken FROM livetest ORDER BY start").fetchall()
     if not rows:
-        return ("🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice, D pedigree says shorter, E best pedigree novice hurdle): "
+        return ("🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice, D pedigree says shorter, E best pedigree novice hurdle, F same at galloping tracks 3/1-8/1): "
                 "no paper bets yet.")
     days = {r[0] for r in rows}
     winners = set()
@@ -389,9 +413,9 @@ def report(hist) -> str:
                     winners.add((d, norm(rn.get("horse"))))
     out = ["🧪 LIVE TEST - locked rules, real best-back prices, no money · A = handicap hurdle steamer, "
            "B = rule 6 + backed 30->10 min, C = stiff-track novice placed at a stiff track, D = pedigree says shorter, "
-           "E = best pedigree novice hurdle"]
+           "E = best pedigree novice hurdle (stiff), F = same at galloping tracks, 3/1-8/1 only"]
     tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0], "C": [0, 0, 0.0, 0], "D": [0, 0, 0.0, 0],
-             "E": [0, 0, 0.0, 0]}
+             "E": [0, 0, 0.0, 0], "F": [0, 0, 0.0, 0]}
     lines = []
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         res = None
@@ -410,8 +434,21 @@ def report(hist) -> str:
     for r, (n, w, pl, pend) in tally.items():
         roi = f"{pl / n:+.1%}" if n else "-"
         out.append(f"  rule {r}: {n} settled, {w} won, {pl:+.1f} pts (ROI {roi}){f' · {pend} pending' if pend else ''}")
+    # Harry 17 Dec: pedigree bets split 3/1-8/1 vs 8/1-20/1 (is "over 8/1 = connections don't fancy it" right?)
+    band = {}
+    for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
+        if rule not in ("D", "E", "F") or not any(x == d for x, _ in winners):
+            continue
+        won = (d, norm(horse)) in winners
+        t = band.setdefault((rule, "3/1-8/1" if taken <= 9 else "8/1-20/1"), [0, 0, 0.0])
+        t[0] += 1
+        t[1] += int(won)
+        t[2] += (taken - 1) * 0.98 if won else -1.0
+    if band:
+        out.append("  PEDIGREE RULES BY PRICE: " + " · ".join(
+            f"{r} {b} {n} bets {w} won {pl:+.1f}pts" for (r, b), (n, w, pl) in sorted(band.items())))
     # Harry: also the tally at Exeter + Chepstow only
-    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0]}
+    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0], "F": [0, 0, 0.0]}
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         if str(venue or "") not in ("Exeter", "Chepstow") or not any(x == d for x, _ in winners):
             continue

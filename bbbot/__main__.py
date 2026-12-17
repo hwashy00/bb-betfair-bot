@@ -1388,9 +1388,8 @@ def cmd_livetest(cfg: Config) -> None:
         day = _d.today().isoformat()
         cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day)
         ped = livetest.pedigree_races(h.db, cards, livetest.sire_table(h.db, day))
-        e = livetest.rule_e_list(ped)
-        print(f"🌱 RULE E {day} - best pedigree in each novice hurdle at the stiff tracks (paper bet only if 3/1-20/1 "
-              "at 30 min):\n" + ("\n".join(e) if e else "  no novice hurdles at the stiff tracks today"))
+        print(day)
+        print(livetest.today_text(livetest.rule_e_list(ped), livetest.rule_e_list(ped, stiff=False)))
         return
     print(livetest.report(h))
 
