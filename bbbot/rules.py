@@ -1598,3 +1598,85 @@ def chase_debut(hist, horse_names: dict, holdout: bool = False) -> str:
            ln(band & scope & debut & ~isgal, "  chase debut, sharp tracks", minn=20),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(x for x in out if x)
+
+
+# Harry 17 Dec 20:50: chase debutants that should suit chasing - 7 stiff tracks to test, 3 kept for the LIVE test only
+CHD_TEST = {"Ascot", "Carlisle", "Chepstow", "Exeter", "Hexham", "Leicester", "Warwick"}
+CHD_LIVE = {"Cheltenham", "Sandown", "Towcester"}
+
+
+def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST))) -> str:
+    """Harry 17 Dec: FIRST TIME OVER FENCES + SHOULD SUIT CHASING = the sire's stock do well over fences AT THIS TRIP
+    (chases in the same trip band, any ground, all tracks, before that day, 20+ runs; score = (wins+1)/(expected+1),
+    above 1.5 as rule E). Non-handicap novice / beginners chase at a stiff track, all years 2016+, 30-min price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    names, nch_before = {}, {}
+    for hid, sq in seqs.items():
+        runs = sorted((races[rid][0], rid, dstr, nm) for _dd, rid, _p, dstr, nm in sq if rid in races)
+        k = 0
+        for _o, rid, dstr, nm in runs:
+            names[(rid, hid)] = (dstr, nm)
+            if races[rid][2] == "C":
+                nch_before[(rid, hid)] = k
+                k += 1
+    scope = np.zeros(n, bool)
+    debut = np.zeros(n, bool)
+    pscore = np.full(n, np.nan)
+    agg: dict = {}  # (sire, trip band) -> [chase runs, wins, expected]
+    order = sorted((r[0], rid) for rid, r in races.items())
+    i0 = 0
+    while i0 < len(order):
+        day = order[i0][0]
+        j0 = i0
+        while j0 < len(order) and order[j0][0] == day:
+            j0 += 1
+        todays = [rid for _d, rid in order[i0:j0]]
+        for rid in todays:
+            r = races[rid]
+            if r[6] not in tracks or len(r[4]) < 4 or r[2] != "C" or not is_novice_race(r):
+                continue
+            for hid, *_ in r[4]:
+                dn = names.get((rid, hid))
+                i = idx.get((int(dn[0].replace("-", "")), dn[1])) if dn else None
+                if i is None:
+                    continue
+                scope[i] = True
+                debut[i] = nch_before.get((rid, hid)) == 0
+                a = agg.get((sire.get(hid), _band(r[8])))
+                if a and a[0] >= 20:
+                    pscore[i] = (a[1] + 1) / (a[2] + 1)
+        for rid in todays:
+            r = races[rid]
+            fld = len(r[4])
+            if r[2] != "C" or fld < 2:
+                continue
+            for hid, p_, *_ in r[4]:
+                s_ = sire.get(hid)
+                if s_:
+                    a = agg.setdefault((s_, _band(r[8])), [0, 0, 0.0])
+                    a[0] += 1
+                    a[1] += 1 if p_ == 1 else 0
+                    a[2] += 1 / fld
+        i0 = j0
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    known = ~np.isnan(pscore)
+    suits = np.nan_to_num(pscore) > 1.5
+    out = [f"ONE RULE - CHASE DEBUT + SHOULD SUIT CHASING (sire's stock score above 1.5 over fences at this trip) · "
+           f"{' + '.join(tracks)} · non-handicap novice / beginners chases · all years 2016+ · 30-min Betfair price",
+           ln(band & scope, "(every novice-chase runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & scope & debut, "  every chase debutant", minn=20),
+           ln(band & scope & debut & suits, "CHASE DEBUT + SUITS CHASING AT THE TRIP (the rule)", years=True, minn=10),
+           ln(band & scope & debut & known & ~suits, "  chase debut, sire score 1.5 or below - compare", minn=10),
+           ln(band & scope & ~debut & suits, "  NOT a debut but suits chasing - compare", minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & scope & debut & suits, "  the rule at 3/1-8/1", minn=10),
+           ln((p30 > 9) & (p30 <= 21) & scope & debut & suits, "  the rule at 8/1-20/1", minn=10),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(x for x in out if x)
