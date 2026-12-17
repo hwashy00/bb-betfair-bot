@@ -986,7 +986,16 @@ def _band(dist) -> str:
     return "2m-2m1f" if d <= 17.5 else "2m2f-2m4f" if d <= 20.5 else "2m5f-2m7f" if d <= 23.5 else "3m+"
 
 
-def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), swing: bool = False) -> str:
+NOVICE_TYPES = {"novices'", "maiden", "beginners'", "bumper", "juvenile"}
+
+
+def is_novice_race(r) -> bool:
+    """Harry 17 Dec: novice-type jumps race - novice / maiden / beginners / juvenile / bumper, NOT a handicap."""
+    return not r[3] and (r[9] in NOVICE_TYPES or r[2] == "B")
+
+
+def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), swing: bool = False,
+                       novices: bool = False) -> str:
     """Harry (17 Dec), ONE rule: in each race, the runner whose SIRE'S STOCK has the best record for THIS kind of
     race - same code (hurdle/chase/bumper), same trip band, same ground on the day - is backed. Sire records are
     as-of (races before that day, all tracks). Tested only at Exeter + Chepstow, races with the full racecard stored
@@ -1004,6 +1013,7 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
         for _dd, rid, _p, dstr, nm in sq:
             names[(rid, hid)] = (dstr, nm)
     pick = np.zeros(n, bool)
+    pick_sw = np.zeros(n, bool)
     scope = np.zeros(n, bool)
     stiffp = np.zeros(n, bool)  # Harry: + placed before (top 3, jumps) at one of the 10 stiff tracks
     for hid, sq in seqs.items():
@@ -1028,6 +1038,8 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
             r = races[rid]
             if r[6] not in tracks or rid not in carded or len(r[4]) < 4:
                 continue
+            if novices and not is_novice_race(r):
+                continue
             key = (r[2], _band(r[8]), r[7])
             best, best_i = None, None
             scored = []  # (pedigree score, row) for the swing rule
@@ -1046,7 +1058,19 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
                 scored.append((score, i))
                 if best is None or score > best:
                     best, best_i = score, i
-            if swing:
+            if novices:  # novices mode reports both rules side by side
+                rows = [i for _s, i in scored if o["p30"][i] > 1]
+                if len(rows) >= 4:
+                    ped_rank = {i: k for k, (_s, i) in enumerate(sorted(((sc, i) for sc, i in scored if i in rows),
+                                                                         reverse=True), 1)}
+                    mkt_rank = {i: k for k, i in enumerate(sorted(rows, key=lambda i: o["p30"][i]), 1)}
+                    for i in rows:
+                        if mkt_rank[i] - ped_rank[i] >= 3:
+                            pick_sw[i] = True
+                if best_i is not None:
+                    pick[best_i] = True
+                    races_scored += 1
+            elif swing:
                 # Harry: rank the runners on pedigree and on the 30-min market - back the ones pedigree ranks
                 # 3+ places higher than the market does ('should be shorter')
                 rows = [i for _s, i in scored if o["p30"][i] > 1]
@@ -1079,6 +1103,15 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 >= 4) & (p30 <= 21)
+    if novices:
+        out = [f"PEDIGREE IN NOVICE-TYPE RACES ONLY (novice / maiden / beginners / juvenile / bumper, no handicaps) · "
+               f"{' + '.join(tracks)} · 2023+ racecards · {races_scored} races scored · sire's stock in this code, "
+               "trip band, ground · bet at the 30-min Betfair price",
+               ln(band & scope, "(every novice-race runner 3/1-20/1 - baseline)", minn=20),
+               ln(band & pick, "BEST PEDIGREE IN THE RACE", years=True, minn=20),
+               ln(band & pick_sw, "PEDIGREE RANK 3+ ABOVE MARKET RANK (swing)", years=True, minn=20),
+               f"  ({time.time() - t0:.0f}s)"]
+        return "\n".join(out)
     if swing:
         out = [f"ONE RULE - PEDIGREE SAYS SHORTER: ranked 3+ places higher on pedigree (sire's stock in this code, trip "
                f"band, ground) than in the 30-min market · {' + '.join(tracks)} · 2023+ racecards · {races_scored} "

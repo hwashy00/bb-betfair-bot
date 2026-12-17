@@ -321,6 +321,7 @@ def test_best_pedigree_runs(tmp_path):
     out = rules.best_pedigree_race(h, {})
     assert "BEST PEDIGREE + PLACED AT A STIFF TRACK" in out
     assert "PEDIGREE RANK 3+ ABOVE MARKET RANK" in rules.best_pedigree_race(h, {}, swing=True)
+    assert "NOVICE-TYPE RACES ONLY" in rules.best_pedigree_race(h, {}, novices=True)
 
 
 def test_young_pedigree_runs(tmp_path):

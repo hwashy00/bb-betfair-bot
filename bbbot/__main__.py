@@ -1435,7 +1435,10 @@ def cmd_rules(cfg: Config) -> None:
             tracks = tuple(sorted(rules.GALLOP_HOLDOUT if "--holdout" in sys.argv else rules.GALLOP_TEST))
         else:
             tracks = tuple(sorted(rules.HOLDOUT)) if "--holdout" in sys.argv else (tuple(sorted(rules.SWING_TEST)) if "--blind5" in sys.argv else ("Exeter", "Chepstow"))
-        print(rules.best_pedigree_race(h, horses, tracks=tracks, swing="--swing" in sys.argv))
+        if "--stiff10" in sys.argv:  # Harry: split of the stiff-track result (all 10 - already used, not blind)
+            tracks = tuple(sorted(rules.EXETER_GROUP))
+        print(rules.best_pedigree_race(h, horses, tracks=tracks, swing="--swing" in sys.argv,
+                                       novices="--novonly" in sys.argv))
         return
     if "--blind" in sys.argv:
         print(rules.blind_test(h, horses, irish="--irish" in sys.argv))
@@ -2607,6 +2610,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--winners", action="store_true", help="course: list the winners behind the main finding")
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
     ap.add_argument("--blind5", action="store_true", help="rules --bestped: run on the 5 blind stiff tracks")
+    ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
+    ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--gallop", action="store_true", help="rules --bestped: galloping flat jumps tracks (9 test / 3 kept back)")
     ap.add_argument("--holdout", action="store_true", help="rules --bestped: final check on the 3 held-back tracks")
     ap.add_argument("--swing", action="store_true", help="rules --bestped: pedigree rank vs market rank")
