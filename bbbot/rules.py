@@ -1091,6 +1091,7 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
            f"· races with the full racecard (2023+) · {races_scored} races had a pedigree pick · bet at the 30-min "
            "Betfair price",
            ln(band & scope, "(every runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & pick, "BEST PEDIGREE IN THE RACE", years=True, minn=20),
            ln(band & pick & stiffp, "BEST PEDIGREE + PLACED AT A STIFF TRACK", years=True, minn=20),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(out)
