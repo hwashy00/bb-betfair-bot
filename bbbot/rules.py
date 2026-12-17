@@ -910,10 +910,12 @@ def blind_test(hist, horse_names: dict) -> str:
                 f["placed"][i] = True
             else:
                 f["ran_unplaced"][i] = True
+    ped = pedigree(db, races, seqs, o)  # Harry: also 'pedigree suits the ground' - added before looking
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 >= 4) & (p30 <= 21) & f["scope"]
     soft = band & ~f["heavy"]
+    sk = soft & ped["known"]
     out = ["BLIND TEST - novice/maiden hurdles & chases at KELSO + UTTOXETER on SOFT (picked before looking) · rule "
            "unchanged: placed before at an Exeter-type track · bet at the 30-min Betfair price, 3/1-20/1, 2016-26",
            "  SOFT (the test):",
@@ -921,6 +923,12 @@ def blind_test(hist, horse_names: dict) -> str:
            ln(soft & f["placed"], "PLACED before at an Exeter-type track", years=True, minn=20),
            ln(soft & f["ran_unplaced"], "ran at one, never placed", minn=20),
            ln(soft & f["never"], "never run at an Exeter-type track", minn=20),
+           "  PEDIGREE on the same races (sire known; compare with its own baseline - sire data flatters old years):",
+           ln(sk, "(sire known - baseline)", minn=20),
+           ln(sk & ped["ground_suits"], "sire's stock 30%+ better on soft", years=True, minn=20),
+           ln(sk & ped["ground_hates"], "sire's stock 23%+ worse on soft", minn=20),
+           ln(sk & ped["stay_sire"], "stayer's sire (stock win at 2m5f+)", minn=20),
+           ln(sk & ped["ground_suits"] & f["placed"], "sire suits soft AND placed at an Exeter-type track", minn=10),
            "  HEAVY (extra, not part of the pick):",
            ln(band & f["heavy"], "(baseline)", minn=20),
            ln(band & f["heavy"] & f["placed"], "placed before at an Exeter-type track", minn=20),
