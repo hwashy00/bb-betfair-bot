@@ -1430,7 +1430,7 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.novice_profiles(h, horses))
         return
     if "--pedigree" in sys.argv:
-        print(rules.run8(h, horses))
+        print(rules.run8(h, horses, clean="--clean" in sys.argv))
         return
     print(rules.run_locked(h, horses, int(since.replace("-", "")) if since else None) if "--locked" in sys.argv else
           rules.run7(h, horses) if "--seven" in sys.argv else
@@ -2591,6 +2591,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--blind", action="store_true", help="rules: blind test at Kelso + Uttoxeter on soft")
     ap.add_argument("--proven", action="store_true", help="rules: novices proven on this type of track")
     ap.add_argument("--novices", action="store_true", help="rules: novice/maiden/bumper profiles at Exeter-type tracks")
+    ap.add_argument("--clean", action="store_true", help="rules --pedigree: only races with stored racecards (2023+)")
     ap.add_argument("--pedigree", action="store_true", help="rules: pedigree tests (what the sire has produced)")
     ap.add_argument("--locked", action="store_true", help="rules: the two locked rules, races from 17 Dec 2026 only")
     ap.add_argument("--seven", action="store_true", help="rules: rule 7 (won two runs ago, beaten last time)")

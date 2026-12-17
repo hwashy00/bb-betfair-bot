@@ -594,13 +594,19 @@ def _iv(a) -> float | None:
     return a[1] / a[2] if a[2] > 0 else None
 
 
-def pedigree(db, races, seqs, o) -> dict:
+def pedigree(db, races, seqs, o, clean: bool = False) -> dict:
     """Harry's pedigree tests (17 Dec 2026). For each sire, what its stock has PRODUCED - over jumps, before each race
     day only: overall, at Exeter-type (stiff) tracks vs others, on good / soft / heavy, and the trip its winners win
     at. Impact value = wins / wins expected from field sizes (1.00 = average)."""
     n = len(o["won"])
     idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
     sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    carded = set()
+    if clean:  # only races whose full racecard we stored (2023+): every runner's sire known on the day, no survivors
+        try:
+            carded = {r[0] for r in db.execute("SELECT race_id FROM cards")}
+        except Exception:  # noqa: BLE001
+            carded = set()
     who: dict = {}
     for hid, sq in seqs.items():
         for k, (dd, rid, pos, dstr, nm) in enumerate(sq):
@@ -622,6 +628,8 @@ def pedigree(db, races, seqs, o) -> dict:
         for rid in todays:
             r = races[rid]
             stiff = r[6] in EXETER_GROUP
+            if clean and rid not in carded:
+                continue
             for hid, nm, dstr, k in who.get(rid, ()):
                 if dstr < "2016-01-01":
                     continue
@@ -691,11 +699,11 @@ def pedigree(db, races, seqs, o) -> dict:
     return f
 
 
-def run8(hist, horse_names: dict) -> str:
+def run8(hist, horse_names: dict, clean: bool = False) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)
     races, seqs = _career(hist.db, horse_names)
-    f = pedigree(hist.db, races, seqs, o)
+    f = pedigree(hist.db, races, seqs, o, clean=clean)
     ln = steam.reporter(o)
     p30 = o["p30"]
     yr = o["day"] // 10000
@@ -705,7 +713,8 @@ def run8(hist, horse_names: dict) -> str:
     def two(m, lab):
         return [ln(m, lab), ln(m & old, "    ... 2016-23"), ln(m & new, "    ... 2024-26")]
     st = band & f["stiff_today"]
-    out = ["PEDIGREE (Harry) - what each sire's stock has produced over jumps BEFORE the race (impact value = wins vs "
+    out = [("CLEAN RUN: only races with the full racecard stored (2023+) - every runner's sire known on the day, no "
+            "survivorship. " if clean else "") + "PEDIGREE (Harry) - what each sire's stock has produced over jumps BEFORE the race (impact value = wins vs "
            "field-size expectation) · all GB/IRE jumps 2016-26 · bet at the 30-min Betfair price, 3/1-20/1 · sires "
            "with 30+ runs",
            ln(band, "(every runner with a known sire - baseline)"),
