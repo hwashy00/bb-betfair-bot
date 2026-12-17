@@ -1605,7 +1605,7 @@ CHD_TEST = {"Ascot", "Carlisle", "Chepstow", "Exeter", "Hexham", "Leicester", "W
 CHD_LIVE = {"Cheltenham", "Sandown", "Towcester"}
 
 
-def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST))) -> str:
+def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST)), by_hurdles: bool = False) -> str:
     """Harry 17 Dec: FIRST TIME OVER FENCES + SHOULD SUIT CHASING = the sire's stock do well over fences AT THIS TRIP
     (chases in the same trip band, any ground, all tracks, before that day, 20+ runs; score = (wins+1)/(expected+1),
     above 1.5 as rule E). Non-handicap novice / beginners chase at a stiff track, all years 2016+, 30-min price."""
@@ -1616,17 +1616,21 @@ def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST))) -
     n = len(o["won"])
     idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
     sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
-    names, nch_before = {}, {}
+    names, nch_before, nh_before = {}, {}, {}
     for hid, sq in seqs.items():
         runs = sorted((races[rid][0], rid, dstr, nm) for _dd, rid, _p, dstr, nm in sq if rid in races)
-        k = 0
+        k = kh = 0
         for _o, rid, dstr, nm in runs:
             names[(rid, hid)] = (dstr, nm)
             if races[rid][2] == "C":
                 nch_before[(rid, hid)] = k
+                nh_before[(rid, hid)] = kh  # Harry 17 Dec: hurdle runs before this chase
                 k += 1
+            elif races[rid][2] == "H":
+                kh += 1
     scope = np.zeros(n, bool)
     debut = np.zeros(n, bool)
+    nhb = np.full(n, -1)
     pscore = np.full(n, np.nan)
     agg: dict = {}  # (sire, trip band) -> [chase runs, wins, expected]
     order = sorted((r[0], rid) for rid, r in races.items())
@@ -1648,6 +1652,7 @@ def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST))) -
                     continue
                 scope[i] = True
                 debut[i] = nch_before.get((rid, hid)) == 0
+                nhb[i] = nh_before.get((rid, hid), -1)
                 a = agg.get((sire.get(hid), _band(r[8])))
                 if a and a[0] >= 20:
                     pscore[i] = (a[1] + 1) / (a[2] + 1)
@@ -1669,6 +1674,18 @@ def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST))) -
     band = (p30 >= 4) & (p30 <= 21)
     known = ~np.isnan(pscore)
     suits = np.nan_to_num(pscore) > 1.5
+    if by_hurdles:
+        out = [f"CHASE DEBUTANTS BY HOW MANY HURDLE RUNS BEFORE SWITCHING (looking for the big negatives) · "
+               f"{' + '.join(tracks)} · non-handicap novice / beginners chases · all years 2016+ (hurdle runs counted "
+               "from June 2014) · 30-min Betfair price, 3/1-20/1",
+               ln(band & scope, "(every novice-chase runner - baseline)", minn=20),
+               ln(band & scope & debut, "  every chase debutant", minn=20)]
+        for lo, hi, lab in ((0, 0, "0 (no hurdle runs)"), (1, 2, "1-2"), (3, 4, "3-4"), (5, 6, "5-6"), (7, 9, "7-9"),
+                            (10, 14, "10-14"), (15, 999, "15+")):
+            out.append(ln(band & scope & debut & (nhb >= lo) & (nhb <= hi), f"  debut after {lab} hurdle runs",
+                          years=True, minn=10))
+        out.append(f"  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     out = [f"ONE RULE - CHASE DEBUT + SHOULD SUIT CHASING (sire's stock score above 1.5 over fences at this trip) · "
            f"{' + '.join(tracks)} · non-handicap novice / beginners chases · all years 2016+ · 30-min Betfair price",
            ln(band & scope, "(every novice-chase runner 3/1-20/1 - baseline)", minn=20),

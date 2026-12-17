@@ -1442,7 +1442,7 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.best_pedigree_young(h, horses))
         return
     if "--chsuits" in sys.argv:  # Harry 17 Dec: chase debut + suits chasing at the trip, 7 stiff test tracks
-        print(rules.chase_debut_suits(h, horses))
+        print(rules.chase_debut_suits(h, horses, by_hurdles="--byhurdles" in sys.argv))
         return
     if "--chdebut" in sys.argv:  # Harry 17 Dec: first time over fences, non-stiff tracks
         print(rules.chase_debut(h, horses, holdout="--holdout" in sys.argv))
@@ -2646,6 +2646,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--byhurdles", action="store_true", help="rules --chsuits: chase debutants by hurdle runs")
     ap.add_argument("--chsuits", action="store_true", help="rules: chase debut + suits chasing (7 stiff tracks)")
     ap.add_argument("--chdebut", action="store_true", help="rules: first time over fences (galloping + sharp tracks)")
     ap.add_argument("--allyears", action="store_true", help="rules --nchase: every year 2016+, not just 2023+ racecards")

@@ -327,6 +327,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "NOVICE CHASE" in rules.novice_chase_switch(h, {}, tracks=("Exeter",))
     assert "FIRST TIME OVER FENCES" in rules.chase_debut(h, {})
     assert "SHOULD SUIT CHASING" in rules.chase_debut_suits(h, {})
+    assert "HURDLE RUNS BEFORE SWITCHING" in rules.chase_debut_suits(h, {}, by_hurdles=True)
 
 
 def test_young_pedigree_runs(tmp_path):
