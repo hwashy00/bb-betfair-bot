@@ -1333,6 +1333,8 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
         for hid, _p, _o, st in r[4]:
             if st in STY:
                 hstyles.setdefault(hid, []).append((r[0], STY[st]))
+    for v in hstyles.values():
+        v.sort()
     agg: dict = {}  # sire -> [runs, flat runs]
     order = sorted((r[0], rid) for rid, r in races.items())
     i0 = 0
