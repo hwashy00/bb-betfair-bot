@@ -974,6 +974,91 @@ def blind_test(hist, horse_names: dict, irish: bool = False) -> str:
     return "\n".join(out)
 
 
+def _band(dist) -> str:
+    d = dist or 0
+    return "2m-2m1f" if d <= 17.5 else "2m2f-2m4f" if d <= 20.5 else "2m5f-2m7f" if d <= 23.5 else "3m+"
+
+
+def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -> str:
+    """Harry (17 Dec), ONE rule: in each race, the runner whose SIRE'S STOCK has the best record for THIS kind of
+    race - same code (hurdle/chase/bumper), same trip band, same ground on the day - is backed. Sire records are
+    as-of (races before that day, all tracks). Tested only at Exeter + Chepstow, races with the full racecard stored
+    (2023+). Bet at the 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    carded = {r[0] for r in db.execute("SELECT race_id FROM cards")}
+    names = {}
+    for hid, sq in seqs.items():
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+    pick = np.zeros(n, bool)
+    scope = np.zeros(n, bool)
+    agg: dict = {}  # (sire, code, band, going) -> [runs, wins, expected]
+    order = sorted((r[0], rid) for rid, r in races.items() if r[2] in "HCB")
+    races_scored = 0
+    i0 = 0
+    while i0 < len(order):
+        day = order[i0][0]
+        j0 = i0
+        while j0 < len(order) and order[j0][0] == day:
+            j0 += 1
+        todays = [rid for _d, rid in order[i0:j0]]
+        for rid in todays:
+            r = races[rid]
+            if r[6] not in tracks or rid not in carded or len(r[4]) < 4:
+                continue
+            key = (r[2], _band(r[8]), r[7])
+            best, best_i = None, None
+            for hid, *_ in r[4]:
+                dn = names.get((rid, hid))
+                if not dn:
+                    continue
+                i = idx.get((int(dn[0].replace("-", "")), dn[1]))
+                if i is None:
+                    continue
+                scope[i] = True
+                a = agg.get((sire.get(hid),) + key)
+                if not a or a[0] < 20:
+                    continue
+                score = (a[1] + 1) / (a[2] + 1)  # wins vs expected, gently shrunk to 1.00
+                if best is None or score > best:
+                    best, best_i = score, i
+            if best_i is not None:
+                pick[best_i] = True
+                races_scored += 1
+        for rid in todays:
+            r = races[rid]
+            fld = len(r[4])
+            if fld < 2:
+                continue
+            key = (r[2], _band(r[8]), r[7])
+            for hid, p_, *_ in r[4]:
+                s_ = sire.get(hid)
+                if not s_:
+                    continue
+                a = agg.setdefault((s_,) + key, [0, 0, 0.0])
+                a[0] += 1
+                a[1] += 1 if p_ == 1 else 0
+                a[2] += 1 / fld
+        i0 = j0
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    out = [f"ONE RULE - BEST PEDIGREE FOR THIS RACE (same code, trip band, ground on the day) · {' + '.join(tracks)} "
+           f"· races with the full racecard (2023+) · {races_scored} races had a pedigree pick · bet at the 30-min "
+           "Betfair price",
+           ln(band & scope, "(every runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & pick, "BEST PEDIGREE in the race, 3/1-20/1", years=True, minn=20),
+           ln(pick & (p30 > 1), "best pedigree, any price", minn=20),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)
