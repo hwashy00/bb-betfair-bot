@@ -1441,7 +1441,9 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.best_pedigree_young(h, horses))
         return
     if "--bestped" in sys.argv:
-        if "--gallop" in sys.argv:
+        if "--sharp" in sys.argv:
+            tracks = tuple(sorted(rules.SHARP_HOLDOUT if "--holdout" in sys.argv else rules.SHARP_TEST))
+        elif "--gallop" in sys.argv:
             tracks = tuple(sorted(rules.GALLOP_HOLDOUT if "--holdout" in sys.argv else rules.GALLOP_TEST))
         else:
             tracks = tuple(sorted(rules.HOLDOUT)) if "--holdout" in sys.argv else (tuple(sorted(rules.SWING_TEST)) if "--blind5" in sys.argv else ("Exeter", "Chepstow"))
@@ -2628,6 +2630,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--sharp", action="store_true", help="rules --bestped: sharp/tight jumps tracks (14 test / 3 kept back)")
     ap.add_argument("--gallop", action="store_true", help="rules --bestped: galloping flat jumps tracks (9 test / 3 kept back)")
     ap.add_argument("--holdout", action="store_true", help="rules --bestped: final check on the 3 held-back tracks")
     ap.add_argument("--swing", action="store_true", help="rules --bestped: pedigree rank vs market rank")

@@ -893,6 +893,11 @@ SWING_TEST = {"Carlisle", "Sandown", "Cheltenham", "Hexham", "Warwick"}  # the b
 # (seed 1712) are kept back for the final/live check; the other 9 are the test
 GALLOP_HOLDOUT = {"Ffos Las", "Wetherby", "Uttoxeter"}
 GALLOP_TEST = {"Aintree", "Ayr", "Doncaster", "Haydock", "Huntingdon", "Newbury", "Newcastle", "Wincanton", "Worcester"}
+# Harry 17 Dec 13:10: SHARP / tight jumps tracks (Kelso left out - Harry rates it as riding stiff). 3 drawn at random
+# (seed 1712) kept back untouched for the blind check
+SHARP_HOLDOUT = {"Taunton", "Stratford", "Catterick"}
+SHARP_TEST = {"Bangor", "Cartmel", "Fakenham", "Fontwell", "Hereford", "Kempton", "Ludlow", "Market Rasen",
+              "Musselburgh", "Newton Abbot", "Perth", "Plumpton", "Sedgefield", "Southwell"}
 BLIND = {"Kelso", "Uttoxeter"}  # Harry's pick 17 Dec 08:59, BEFORE seeing any numbers: ride stiff on soft ground
 
 
