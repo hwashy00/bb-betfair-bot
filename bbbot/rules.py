@@ -877,12 +877,20 @@ def track_proven_novices(hist, horse_names: dict) -> str:
 BLIND = {"Kelso", "Uttoxeter"}  # Harry's pick 17 Dec 08:59, BEFORE seeing any numbers: ride stiff on soft ground
 
 
-def blind_test(hist, horse_names: dict) -> str:
+IRISH_STIFF = {"Navan", "Fairyhouse", "Punchestown"}  # Harry 17 Dec 09:05: the Irish blind test, picked before looking
+
+
+def blind_test(hist, horse_names: dict, irish: bool = False) -> str:
     """BLIND TEST of the novice rule, set before looking: novice/maiden (non-handicap hurdle/chase) at KELSO or
     UTTOXETER on SOFT ground (Harry's pick - tracks never used in any test). Rule unchanged: the horse has PLACED
     before at one of the 10 Exeter-type tracks. One run, no tweaks afterwards."""
     t0 = time.time()
     db = hist.db
+    # Kelso/Uttoxeter: soft + heavy, stiff history = the 10. Irish: ANY ground (the rule as found), stiff history =
+    # the 10 + the three Irish tracks (Irish horses rarely run in GB - 'same type of track' is the rule)
+    tracks = IRISH_STIFF if irish else BLIND
+    goings = ("good", "soft", "heavy") if irish else ("soft", "heavy")
+    stiff_set = EXETER_GROUP | IRISH_STIFF if irish else EXETER_GROUP
     o = steam.load(db, horse_names)
     races, seqs = _career(db, horse_names)
     n = len(o["won"])
@@ -892,7 +900,7 @@ def blind_test(hist, horse_names: dict) -> str:
         for k, (dj, rid, _p, dstr, nm) in enumerate(sq):
             r = races[rid]
             t = r[9].lower()
-            if (dstr < "2016-01-01" or r[6] not in BLIND or r[7] not in ("soft", "heavy") or r[2] not in "HC" or r[3]
+            if (dstr < "2016-01-01" or r[6] not in tracks or r[7] not in goings or r[2] not in "HC" or r[3]
                     or not ("novice" in t or "beginner" in t or "maiden" in t)):
                 continue
             i = idx.get((int(dstr.replace("-", "")), nm))
@@ -903,7 +911,7 @@ def blind_test(hist, horse_names: dict) -> str:
                 continue
             f["scope"][i] = True
             f["heavy"][i] = r[7] == "heavy"
-            stiff = [x for x in jp if races[x[1]][6] in EXETER_GROUP]
+            stiff = [x for x in jp if races[x[1]][6] in stiff_set]
             if not stiff:
                 f["never"][i] = True
             elif any(x[2] is not None and x[2] <= 3 for x in stiff):
@@ -915,7 +923,25 @@ def blind_test(hist, horse_names: dict) -> str:
     p30 = o["p30"]
     band = (p30 >= 4) & (p30 <= 21) & f["scope"]
     soft = band & ~f["heavy"]
+    if irish:
+        soft = band  # the test = all ground
     sk = soft & ped["known"]
+    if irish:
+        out = ["IRISH BLIND TEST - novice/maiden hurdles & chases at NAVAN, FAIRYHOUSE, PUNCHESTOWN, any ground "
+               "(picked before looking) · rule: placed before at a stiff track (the 10 + these 3) · bet at the "
+               "30-min Betfair price, 3/1-20/1, 2016-26",
+               ln(band, "(every runner - baseline)", minn=20),
+               ln(band & f["placed"], "PLACED before at a stiff track", years=True, minn=20),
+               ln(band & f["placed"] & ~f["heavy"], "    ... not heavy", minn=20),
+               ln(band & f["ran_unplaced"], "ran at one, never placed", minn=20),
+               ln(band & f["never"], "never run at a stiff track", minn=20),
+               "  PEDIGREE on the same races (compare with its own baseline):",
+               ln(sk, "(sire known - baseline)", minn=20),
+               ln(sk & ped["ground_suits"], "sire's stock 30%+ better on today's ground", minn=20),
+               ln(sk & ped["ground_hates"], "sire's stock 23%+ worse on today's ground", minn=20),
+               ln(sk & ped["stay_sire"], "stayer's sire (stock win at 2m5f+)", minn=20),
+               f"  ({time.time() - t0:.0f}s)"]
+        return "\n".join(out)
     out = ["BLIND TEST - novice/maiden hurdles & chases at KELSO + UTTOXETER on SOFT (picked before looking) · rule "
            "unchanged: placed before at an Exeter-type track · bet at the 30-min Betfair price, 3/1-20/1, 2016-26",
            "  SOFT (the test):",
