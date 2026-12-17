@@ -437,6 +437,10 @@ class Bot:
                     break
             except Exception:  # noqa: BLE001
                 log.exception("bspbot step")
+            try:  # never sleep holding an open write - it locks history.sqlite for every other job (17 Dec)
+                self.db.commit()
+            except Exception:  # noqa: BLE001
+                log.exception("bspbot commit")
             time.sleep(poll)
         bets = [p for p in picks if p["decision"] == "bet" and p["kind"] == "value"]
         skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30", "flop", "claimer")]
