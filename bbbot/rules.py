@@ -1459,7 +1459,7 @@ NCH_TEST = {"Carlisle", "Cheltenham", "Exeter", "Sandown", "Towcester"}
 NCH_HOLDOUT = {"Ascot", "Chepstow", "Hexham", "Leicester", "Warwick"}
 
 
-def novice_chase_switch(hist, horse_names: dict, tracks=tuple(sorted(NCH_TEST))) -> str:
+def novice_chase_switch(hist, horse_names: dict, tracks=tuple(sorted(NCH_TEST)), all_years: bool = False) -> str:
     """Harry 17 Dec: non-handicap novice / beginners chase at a stiff track. Rule = QUICK SWITCH (only 1-6 hurdle runs
     before its first chase) + PEDIGREE SUITS (sire's stock in chases at this trip band and ground score above 1.5, as
     rule E: (wins+1)/(expected+1), before that day, 20+ runs). 2023+ racecards, 30-min Betfair price."""
@@ -1495,7 +1495,8 @@ def novice_chase_switch(hist, horse_names: dict, tracks=tuple(sorted(NCH_TEST)))
         todays = [rid for _d, rid in order[i0:j0]]
         for rid in todays:
             r = races[rid]
-            if r[6] not in tracks or rid not in carded or len(r[4]) < 4 or r[2] != "C" or not is_novice_race(r):
+            if (r[6] not in tracks or (rid not in carded and not all_years) or len(r[4]) < 4 or r[2] != "C"
+                    or not is_novice_race(r)):
                 continue
             key = (r[2], _band(r[8]), r[7])
             for hid, *_ in r[4]:
@@ -1535,7 +1536,8 @@ def novice_chase_switch(hist, horse_names: dict, tracks=tuple(sorted(NCH_TEST)))
     ped = np.nan_to_num(pscore) > 1.5
     out = [f"ONE RULE - NOVICE CHASE: QUICK SWITCH (1-6 hurdle runs before chasing) + PEDIGREE SUITS (sire's chase "
            f"score above 1.5 at this trip and ground) · {' + '.join(tracks)} · non-handicap novice / beginners chases · "
-           "2023+ racecards · bet at the 30-min Betfair price",
+           f"{'ALL YEARS 2016+ (pedigree lines less clean before 2023)' if all_years else '2023+ racecards'} · "
+           "bet at the 30-min Betfair price",
            ln(band & scope, "(every novice-chase runner 3/1-20/1 - baseline)", minn=20),
            ln(band & scope & quick, "  quick switch only (1-6 hurdle runs)", minn=20),
            ln(band & scope & slow, "  slow switch (7+ hurdle runs) - compare", minn=20),
