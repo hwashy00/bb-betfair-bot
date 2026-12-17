@@ -1414,6 +1414,17 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
            ln((p30 >= 4) & (p30 <= 9) & fb, "  flat-bred 3/1-8/1", years=True, minn=10),
            ln((p30 > 9) & (p30 <= 21) & fb, "  flat-bred 8/1-20/1", years=True, minn=10),
            ln((p30 > 1) & (p30 < 4) & fb, "  flat-bred under 3/1", minn=10),
+           "  FLAT-BRED + MONEY 60->30 MIN (shortened from the 60-min to the 30-min price, bet at the 30-min price):",
+           *[ln(lo_ & fb & mv, f"  flat-bred {pl}, {lab}", years=yrs, minn=10)
+             for pl, lo_ in (("3/1-8/1", (p30 >= 4) & (p30 <= 9)), ("3/1-20/1", band))
+             for lab, mv, yrs in (
+                 ("shortened 5%+", (o["p60"] > 1) & (o["p60"] >= p30 * 1.05), True),
+                 ("shortened 10%+", (o["p60"] > 1) & (o["p60"] >= p30 * 1.10), True),
+                 ("shortened 20%+", (o["p60"] > 1) & (o["p60"] >= p30 * 1.20), False),
+                 ("steady (within 5%)", (o["p60"] > 1) & (o["p60"] < p30 * 1.05) & (o["p60"] > p30 / 1.05), False),
+                 ("drifted 5%+", (o["p60"] > 1) & (o["p60"] <= p30 / 1.05), False))],
+           ln(band & scope & (o["p60"] > 1) & (o["p60"] >= p30 * 1.10), "  (every runner 3/1-20/1 shortened 10%+ - compare)",
+              minn=20),
            "  FLAT-BREDS SCORED ON PEDIGREE (sire score as rule E: stock's record in this code, trip band, ground):",
            ln(band & fb & (np.nan_to_num(pscore) > 1.5), "  any flat-bred, sire score above 1.5 (3/1-20/1)", years=True,
               minn=10),
