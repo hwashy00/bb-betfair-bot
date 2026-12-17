@@ -1324,6 +1324,9 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
             names[(rid, hid)] = (dstr, nm)
     scope = np.zeros(n, bool)
     share = np.full(n, np.nan)
+    pscore = np.full(n, np.nan)  # Harry 17 Dec: sire score (same as rule E: code, trip band, ground) for each runner
+    bestfb = np.zeros(n, bool)  # the best-scoring FLAT-BRED runner in the race (flat-breds ranked among themselves)
+    agg2: dict = {}  # (sire, code, band, going) -> [runs, wins, expected]
     fbfrac = np.full(n, np.nan)  # Harry 17 Dec: share of the race's runners that are flat-bred (minority vs majority)
     juv = np.zeros(n, bool)
     # Harry 17 Dec: + PROMINENT racers - usual position from earlier runs' comments (led / prominent = 1-2, midfield 3,
@@ -1366,20 +1369,36 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
                 scope[i] = True
                 fbfrac[i] = nfb / len(r[4])
                 juv[i] = r[9] == "juvenile"
+                b_ = agg2.get((sire.get(hid), r[2], _band(r[8]), r[7]))
+                if b_ and b_[0] >= 20:
+                    pscore[i] = (b_[1] + 1) / (b_[2] + 1)
+                a_ = agg.get(sire.get(hid))
+                if a_ and a_[0] >= 20 and a_[1] / a_[0] >= 0.5:
+                    rows_.append(i)
                 prev = [v for dd, v in hstyles.get(hid, ()) if dd < r[0]]
                 if len(prev) >= 2:
                     pace[i] = sum(prev[-6:]) / len(prev[-6:])
                 a = agg.get(sire.get(hid))
                 if a and a[0] >= 20:
                     share[i] = a[1] / a[0]
+            sc_ = [(pscore[j], j) for j in rows_ if not np.isnan(pscore[j])]
+            if sc_:
+                bestfb[max(sc_)[1]] = True
         for rid in todays:
             r = races[rid]
-            for hid, *_ in r[4]:
+            fld = len(r[4])
+            key2 = (r[2], _band(r[8]), r[7]) if r[2] in "HCB" else None
+            for hid, p_, *_ in r[4]:
                 s_ = sire.get(hid)
                 if s_:
                     a = agg.setdefault(s_, [0, 0])
                     a[0] += 1
                     a[1] += r[2] == "F"
+                    if key2 and fld >= 2:
+                        b = agg2.setdefault((s_,) + key2, [0, 0, 0.0])
+                        b[0] += 1
+                        b[1] += 1 if p_ == 1 else 0
+                        b[2] += 1 / fld
         i0 = j0
     ln = steam.reporter(o)
     p30 = o["p30"]
@@ -1395,6 +1414,16 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
            ln((p30 >= 4) & (p30 <= 9) & fb, "  flat-bred 3/1-8/1", years=True, minn=10),
            ln((p30 > 9) & (p30 <= 21) & fb, "  flat-bred 8/1-20/1", years=True, minn=10),
            ln((p30 > 1) & (p30 < 4) & fb, "  flat-bred under 3/1", minn=10),
+           "  FLAT-BREDS SCORED ON PEDIGREE (sire score as rule E: stock's record in this code, trip band, ground):",
+           ln(band & fb & (np.nan_to_num(pscore) > 1.5), "  any flat-bred, sire score above 1.5 (3/1-20/1)", years=True,
+              minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & fb & (np.nan_to_num(pscore) > 1.5), "  any flat-bred, score above 1.5, 3/1-8/1",
+              years=True, minn=10),
+           ln(band & bestfb, "BEST-SCORING FLAT-BRED IN THE RACE (3/1-20/1)", years=True, minn=10),
+           ln(band & bestfb & (np.nan_to_num(pscore) > 1.5), "BEST FLAT-BRED, SCORE ABOVE 1.5 (3/1-20/1)", years=True,
+              minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & bestfb & (np.nan_to_num(pscore) > 1.5), "BEST FLAT-BRED, SCORE ABOVE 1.5, 3/1-8/1",
+              years=True, minn=10),
            "  FLAT-BRED BY HOW MANY OF THE FIELD ARE FLAT-BRED (3/1-8/1 - the live rule G):",
            *[ln((p30 >= 4) & (p30 <= 9) & fb & (fbfrac >= lo) & (fbfrac < hi), f"  flat-bred, {lab} of field flat-bred",
                 years=True, minn=10)
