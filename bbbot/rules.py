@@ -1324,6 +1324,8 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
             names[(rid, hid)] = (dstr, nm)
     scope = np.zeros(n, bool)
     share = np.full(n, np.nan)
+    fbfrac = np.full(n, np.nan)  # Harry 17 Dec: share of the race's runners that are flat-bred (minority vs majority)
+    juv = np.zeros(n, bool)
     # Harry 17 Dec: + PROMINENT racers - usual position from earlier runs' comments (led / prominent = 1-2, midfield 3,
     # held up 4), 2+ earlier runs with a style, any code. Style is only on file from 2024
     STY = {"F": 1, "P": 2, "M": 3, "H": 4}
@@ -1348,6 +1350,12 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
             r = races[rid]
             if r[6] not in tracks or rid not in carded or len(r[4]) < 4 or r[2] != "H" or not is_novice_race(r):
                 continue
+            rows_ = []
+            nfb = 0
+            for hid, *_ in r[4]:
+                a_ = agg.get(sire.get(hid))
+                if a_ and a_[0] >= 20 and a_[1] / a_[0] >= 0.5:
+                    nfb += 1
             for hid, *_ in r[4]:
                 dn = names.get((rid, hid))
                 if not dn:
@@ -1356,6 +1364,8 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
                 if i is None:
                     continue
                 scope[i] = True
+                fbfrac[i] = nfb / len(r[4])
+                juv[i] = r[9] == "juvenile"
                 prev = [v for dd, v in hstyles.get(hid, ()) if dd < r[0]]
                 if len(prev) >= 2:
                     pace[i] = sum(prev[-6:]) / len(prev[-6:])
@@ -1385,6 +1395,13 @@ def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
            ln((p30 >= 4) & (p30 <= 9) & fb, "  flat-bred 3/1-8/1", years=True, minn=10),
            ln((p30 > 9) & (p30 <= 21) & fb, "  flat-bred 8/1-20/1", years=True, minn=10),
            ln((p30 > 1) & (p30 < 4) & fb, "  flat-bred under 3/1", minn=10),
+           "  FLAT-BRED BY HOW MANY OF THE FIELD ARE FLAT-BRED (3/1-8/1 - the live rule G):",
+           *[ln((p30 >= 4) & (p30 <= 9) & fb & (fbfrac >= lo) & (fbfrac < hi), f"  flat-bred, {lab} of field flat-bred",
+                years=True, minn=10)
+             for lo, hi, lab in ((0, 0.25, "under 25%"), (0.25, 0.5, "25-50%"), (0.5, 1.01, "half or more"))],
+           ln((p30 >= 4) & (p30 <= 9) & fb & juv, "  flat-bred in JUVENILE hurdles", years=True, minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & fb & ~juv, "  flat-bred in novice / maiden hurdles (not juvenile)", years=True,
+              minn=10),
            "  + RUNNING STYLE (usual position over its last runs - style on file from 2024 only):",
            ln(band & scope & ~np.isnan(pace), "  (every runner with a known style 3/1-20/1 - baseline)", minn=20),
            ln(band & scope & (np.nan_to_num(pace, nan=9) < 2.5), "  every PROMINENT runner (leads / races prominently)",
