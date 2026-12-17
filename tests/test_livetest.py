@@ -35,3 +35,21 @@ def test_steamer_and_rule6_logged(tmp_path):
     rules = {r[0] for r in h.db.execute("SELECT rule FROM livetest")}
     assert rules == {"A", "B"} and len(note.sent) == 2
     assert "paper bets yet" not in livetest.report(h)
+
+
+def test_rule_c_stiff_novice(tmp_path):
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("INSERT INTO races2 (race_id, date, off, course) VALUES ('A','2026-11-01','2026-11-01','Chepstow')")
+    h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES ('A','X','Proven One',2,0)")
+    h.db.commit()
+    start = datetime(2026, 12, 17, 13, 15, tzinfo=timezone.utc)
+    m = {"market_id": "1.3", "name": "2m1f Mdn Hrd", "venue": "Exeter", "start": start,
+         "runners": {5: "Proven One", 6: "Never There"}}
+    note = Note()
+    lt = livetest.LiveTest(h.db, note, "2026-12-17", [m])
+    lt.step(start - timedelta(minutes=28), lambda ids: {"1.3": {"inplay": False, "runners": {5: (6.0, 20), 6: (5.0, 20)}}})
+    got = [r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='C'")]
+    assert got == ["Proven One"] and "STIFF-TRACK NOVICE" in note.sent[0]
+    assert livetest.is_stiff_novice("3m Nov Chs", "Cheltenham") and not livetest.is_stiff_novice("2m Hcap Hrd", "Exeter")

@@ -6,6 +6,8 @@ actually get, not the last trade) for every GB/IRE win market 60, 30 and 10 minu
      30 min -> paper bet at the 30-min best back price
   B) RULE 6 + money: jumps; won racing up with the pace two runs ago, held up/midfield and beaten last time;
      shortened 5%+ from 30 to 10 min, 3/1-20/1 at 10 min -> paper bet at the 10-min best back price
+  C) STIFF-TRACK NOVICE (added 17 Dec): novice/maiden/beginners hurdle or chase (not a handicap) at one of Harry's 10
+     Exeter-type tracks, horse has PLACED before at one of them, 3/1-20/1 at 30 min -> paper bet at the 30-min price
 Settled from the results (and Betfair SP) the next day. `bbbot livetest` prints the tally.
 """
 from __future__ import annotations
@@ -36,6 +38,29 @@ def ensure(db) -> None:
 def is_hcap_hurdle(market_name: str) -> bool:
     n = market_name.lower()
     return ("hcap" in n or "handicap" in n) and ("hrd" in n or "hurdle" in n)
+
+
+STIFF = {"Exeter", "Chepstow", "Carlisle", "Sandown", "Cheltenham", "Hexham", "Towcester", "Ascot", "Warwick",
+         "Leicester"}
+NOVICE = re.compile(r"\b(nov|novice|novices|mdn|maiden|beg|beginners?)\b", re.I)
+
+
+def is_stiff_novice(market_name: str, venue: str) -> bool:
+    n = market_name.lower()
+    return (venue in STIFF and bool(NOVICE.search(n)) and ("hcap" not in n and "handicap" not in n)
+            and bool(JUMPS.search(n)))
+
+
+def stiff_placed_names(db, day: str) -> set:
+    """Normalised names of horses that have PLACED (top 3) over jumps at one of the 10 stiff tracks before `day`."""
+    from .courses import _clean
+    out = set()
+    for horse, crs, pos in db.execute(
+            "SELECT ru.horse, ra.course, ru.pos FROM runs ru JOIN races2 ra USING(race_id)"
+            " WHERE ra.date < ? AND ru.pos BETWEEN 1 AND 3 AND (ru.nf IS NULL OR ru.nf = 0)", (day,)):
+        if horse and _clean(str(crs or "")) in STIFF:
+            out.add(norm(horse))
+    return out
 
 
 def rule6_names(db, day: str) -> set:
@@ -70,6 +95,11 @@ class LiveTest:
         except Exception:  # noqa: BLE001
             log.exception("livetest: rule 6 list")
             self.r6 = set()
+        try:
+            self.stiffp = stiff_placed_names(db, day)
+        except Exception:  # noqa: BLE001
+            log.exception("livetest: stiff-placed list")
+            self.stiffp = set()
         self.snaps: dict = {}
         for mid, sel, snap, px in db.execute("SELECT market_id, sel, snap, price FROM livepx WHERE day=?", (day,)):
             self.snaps[(mid, sel, snap)] = px
@@ -105,6 +135,7 @@ class LiveTest:
                 self.taken_snap.add((m["market_id"], snap))
                 if snap == "p30":
                     self._rule_a(m)
+                    self._rule_c(m)
                 if snap == "p10":
                     self._rule_b(m)
         self.db.commit()
@@ -118,7 +149,8 @@ class LiveTest:
                         (self.day, rule, m["market_id"], sel, horse, m["venue"], m["name"], m["start"].isoformat(),
                          g("p60"), g("p30"), g("p10"), taken))
         self.done.add((rule, m["market_id"], sel))
-        lab = "🔥 STEAMER (rule A)" if rule == "A" else "🎯 RULE 6 + money (rule B)"
+        lab = {"A": "🔥 STEAMER (rule A)", "B": "🎯 RULE 6 + money (rule B)",
+               "C": "⛰️ STIFF-TRACK NOVICE (rule C)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
             self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f} "
@@ -133,6 +165,15 @@ class LiveTest:
             p60, p30 = self.snaps.get((m["market_id"], sel, "p60")), self.snaps.get((m["market_id"], sel, "p30"))
             if p60 and p30 and 4 <= p30 <= 21 and p60 / p30 >= 1.20:
                 self._log("A", m, sel, p30)
+
+    def _rule_c(self, m: dict) -> None:
+        from .courses import _clean
+        if not self.stiffp or not is_stiff_novice(m["name"], _clean(str(m.get("venue") or ""))):
+            return
+        for sel, horse in m["runners"].items():
+            p30 = self.snaps.get((m["market_id"], sel, "p30"))
+            if p30 and 4 <= p30 <= 21 and norm(horse) in self.stiffp:
+                self._log("C", m, sel, p30)
 
     def _rule_b(self, m: dict) -> None:
         if not JUMPS.search(m["name"]) or not self.r6:
@@ -150,7 +191,7 @@ def report(hist) -> str:
     ensure(db)
     rows = db.execute("SELECT day, rule, horse, venue, start, p60, p30, p10, taken FROM livetest ORDER BY start").fetchall()
     if not rows:
-        return "🧪 LIVE TEST (locked rules A steamer + B rule 6): no paper bets yet."
+        return "🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice): no paper bets yet."
     days = {r[0] for r in rows}
     winners = set()
     for d, rc in hist.races():
@@ -159,8 +200,8 @@ def report(hist) -> str:
                 if str(rn.get("position") or "").strip() == "1":
                     winners.add((d, norm(rn.get("horse"))))
     out = ["🧪 LIVE TEST - locked rules, real best-back prices, no money · A = handicap hurdle steamer, "
-           "B = rule 6 + backed 30->10 min"]
-    tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0]}
+           "B = rule 6 + backed 30->10 min, C = stiff-track novice placed at a stiff track"]
+    tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0], "C": [0, 0, 0.0, 0]}
     lines = []
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         res = None
