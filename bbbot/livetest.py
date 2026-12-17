@@ -321,6 +321,12 @@ class LiveTest:
         due = self.due(now)
         if not due:
             return
+        try:  # always commit - an error part-way must never leave a write open (it locked the DB on 17 Dec)
+            self._step(due, prices)
+        finally:
+            self.db.commit()
+
+    def _step(self, due: dict, prices) -> None:
         ids = sorted({m["market_id"] for ms in due.values() for m in ms})
         books = prices(ids)
         for snap, ms in due.items():
@@ -333,16 +339,14 @@ class LiveTest:
                     self.db.execute("INSERT OR REPLACE INTO livepx VALUES (?,?,?,?,?)",
                                     (self.day, m["market_id"], sel, snap, px))
                 self.taken_snap.add((m["market_id"], snap))
-                if snap == "p30":
-                    self._rule_a(m)
-                    self._rule_c(m)
-                    self._rule_d(m)
-                    self._rule_e(m)
-                    self._rule_e(m, galloping=True)
-                    self._rule_g(m)
-                if snap == "p10":
-                    self._rule_b(m)
-        self.db.commit()
+                checks = ((self._rule_a, {}), (self._rule_c, {}), (self._rule_d, {}), (self._rule_e, {}),
+                          (self._rule_e, {"galloping": True}), (self._rule_g, {})) if snap == "p30" else \
+                    ((self._rule_b, {}),) if snap == "p10" else ()
+                for fn, kw in checks:  # one rule failing must not stop the others
+                    try:
+                        fn(m, **kw)
+                    except Exception:  # noqa: BLE001
+                        log.exception("livetest: %s %s", fn.__name__, m.get("market_id"))
 
     def _log(self, rule: str, m: dict, sel: int, taken: float, score: float | None = None) -> None:
         if (rule, m["market_id"], sel) in self.done:
