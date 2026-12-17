@@ -874,6 +874,60 @@ def track_proven_novices(hist, horse_names: dict) -> str:
     return "\n".join(out)
 
 
+BLIND = {"Kelso", "Uttoxeter"}  # Harry's pick 17 Dec 08:59, BEFORE seeing any numbers: ride stiff on soft ground
+
+
+def blind_test(hist, horse_names: dict) -> str:
+    """BLIND TEST of the novice rule, set before looking: novice/maiden (non-handicap hurdle/chase) at KELSO or
+    UTTOXETER on SOFT ground (Harry's pick - tracks never used in any test). Rule unchanged: the horse has PLACED
+    before at one of the 10 Exeter-type tracks. One run, no tweaks afterwards."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    f = {k: np.zeros(n, bool) for k in ("scope", "placed", "ran_unplaced", "never", "heavy")}
+    for hid, sq in seqs.items():
+        for k, (dj, rid, _p, dstr, nm) in enumerate(sq):
+            r = races[rid]
+            t = r[9].lower()
+            if (dstr < "2016-01-01" or r[6] not in BLIND or r[7] not in ("soft", "heavy") or r[2] not in "HC" or r[3]
+                    or not ("novice" in t or "beginner" in t or "maiden" in t)):
+                continue
+            i = idx.get((int(dstr.replace("-", "")), nm))
+            if i is None:
+                continue
+            jp = [x for x in sq[:k] if x[0] < dj and races[x[1]][2] in "HCB"]
+            if not jp:
+                continue
+            f["scope"][i] = True
+            f["heavy"][i] = r[7] == "heavy"
+            stiff = [x for x in jp if races[x[1]][6] in EXETER_GROUP]
+            if not stiff:
+                f["never"][i] = True
+            elif any(x[2] is not None and x[2] <= 3 for x in stiff):
+                f["placed"][i] = True
+            else:
+                f["ran_unplaced"][i] = True
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21) & f["scope"]
+    soft = band & ~f["heavy"]
+    out = ["BLIND TEST - novice/maiden hurdles & chases at KELSO + UTTOXETER on SOFT (picked before looking) · rule "
+           "unchanged: placed before at an Exeter-type track · bet at the 30-min Betfair price, 3/1-20/1, 2016-26",
+           "  SOFT (the test):",
+           ln(soft, "(every runner - baseline)", minn=20),
+           ln(soft & f["placed"], "PLACED before at an Exeter-type track", years=True, minn=20),
+           ln(soft & f["ran_unplaced"], "ran at one, never placed", minn=20),
+           ln(soft & f["never"], "never run at an Exeter-type track", minn=20),
+           "  HEAVY (extra, not part of the pick):",
+           ln(band & f["heavy"], "(baseline)", minn=20),
+           ln(band & f["heavy"] & f["placed"], "placed before at an Exeter-type track", minn=20),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(out)
+
+
 def run2(hist, horse_names: dict) -> str:
     t0 = time.time()
     o = steam.load(hist.db, horse_names)
