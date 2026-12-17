@@ -1147,7 +1147,16 @@ def best_pedigree_young(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), 
            "the 30-min Betfair price, 3/1-20/1",
            ln(band & young, f"(every runner in its first {early} jumps runs - baseline)", minn=20),
            ln(band & pick, "BEST SIRE for young horses at stiff tracks", years=True, minn=20),
-           f"  ({time.time() - t0:.0f}s)"]
+           "  the picks by their 30-min price (all prices):"]
+    y = o["won"].astype(bool)
+    for lo, hi, lab in ((1.01, 2.0, "odds-on to evens"), (2.0, 4.0, "evens-3/1"), (4.0, 7.0, "3/1-6/1"),
+                        (7.0, 11.0, "6/1-10/1"), (11.0, 21.01, "10/1-20/1"), (21.01, 1001, "over 20/1")):
+        m = pick & (p30 >= lo) & (p30 < hi)
+        k = int(m.sum())
+        if k:
+            pl = np.where(y[m], (p30[m] - 1) * 0.98, -1.0)
+            out.append(f"    {lab:18} {k:4} picks · {int(y[m].sum())} won · ROI {pl.mean():+.0%}")
+    out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
 
 
