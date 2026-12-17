@@ -889,6 +889,10 @@ def track_proven_novices(hist, horse_names: dict) -> str:
 HOLDOUT = {"Leicester", "Ascot", "Towcester"}  # 17 Dec 10:37: kept back, untouched (Leicester = closest to Exeter,
 # the other two drawn at random) - for the FINAL check of whatever survives the test on the other 5
 SWING_TEST = {"Carlisle", "Sandown", "Cheltenham", "Hexham", "Warwick"}  # the blind check of the swing rule
+# Harry 17 Dec 10:53: same swing rule on GALLOPING, FLAT jumps tracks (Ffos Las type). Ffos Las + 2 drawn at random
+# (seed 1712) are kept back for the final/live check; the other 9 are the test
+GALLOP_HOLDOUT = {"Ffos Las", "Wetherby", "Uttoxeter"}
+GALLOP_TEST = {"Aintree", "Ayr", "Doncaster", "Haydock", "Huntingdon", "Newbury", "Newcastle", "Wincanton", "Worcester"}
 BLIND = {"Kelso", "Uttoxeter"}  # Harry's pick 17 Dec 08:59, BEFORE seeing any numbers: ride stiff on soft ground
 
 
