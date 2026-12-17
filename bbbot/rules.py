@@ -1304,3 +1304,72 @@ def run(hist, horse_names: dict) -> str:
         out.append(ln(band & mk & m["v4"], f"{k} - YOUR RULE + similar track"))
     out.append(f"  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def flat_bred(hist, horse_names: dict, tracks=tuple(sorted(SHARP_TEST))) -> str:
+    """Harry 17 Dec: FLAT-BRED horses in novice hurdles at sharp tracks (speed should tell on a sharp track). A runner is
+    flat-bred when its sire's stock have run mostly on the Flat - 50%+ of their runs (all races before that day, 20+
+    runs). Novice / maiden / juvenile hurdles, no handicaps, 2023+ racecards, 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    carded = {r[0] for r in db.execute("SELECT race_id FROM cards")}
+    names = {}
+    for hid, sq in seqs.items():
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+    scope = np.zeros(n, bool)
+    share = np.full(n, np.nan)
+    agg: dict = {}  # sire -> [runs, flat runs]
+    order = sorted((r[0], rid) for rid, r in races.items())
+    i0 = 0
+    while i0 < len(order):
+        day = order[i0][0]
+        j0 = i0
+        while j0 < len(order) and order[j0][0] == day:
+            j0 += 1
+        todays = [rid for _d, rid in order[i0:j0]]
+        for rid in todays:
+            r = races[rid]
+            if r[6] not in tracks or rid not in carded or len(r[4]) < 4 or r[2] != "H" or not is_novice_race(r):
+                continue
+            for hid, *_ in r[4]:
+                dn = names.get((rid, hid))
+                if not dn:
+                    continue
+                i = idx.get((int(dn[0].replace("-", "")), dn[1]))
+                if i is None:
+                    continue
+                scope[i] = True
+                a = agg.get(sire.get(hid))
+                if a and a[0] >= 20:
+                    share[i] = a[1] / a[0]
+        for rid in todays:
+            r = races[rid]
+            for hid, *_ in r[4]:
+                s_ = sire.get(hid)
+                if s_:
+                    a = agg.setdefault(s_, [0, 0])
+                    a[0] += 1
+                    a[1] += r[2] == "F"
+        i0 = j0
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    known = ~np.isnan(share)
+    fb = known & (np.nan_to_num(share) >= 0.5)
+    jb = known & (np.nan_to_num(share) < 0.2)
+    out = [f"ONE RULE - FLAT-BRED in NOVICE HURDLES (sire's stock ran 50%+ of their races on the Flat, as-of, 20+ runs) · "
+           f"{' + '.join(tracks)} · 2023+ racecards · bet at the 30-min Betfair price",
+           ln(band & scope, "(every novice-hurdle runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & fb, "FLAT-BRED (50%+ of sire's stock runs on the Flat)", years=True, minn=20),
+           ln(band & jb, "  jumps-bred (under 20% on the Flat) - compare", minn=20),
+           ln((p30 >= 4) & (p30 <= 9) & fb, "  flat-bred 3/1-8/1", years=True, minn=10),
+           ln((p30 > 9) & (p30 <= 21) & fb, "  flat-bred 8/1-20/1", years=True, minn=10),
+           ln((p30 > 1) & (p30 < 4) & fb, "  flat-bred under 3/1", minn=10),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(o_ for o_ in out if o_)

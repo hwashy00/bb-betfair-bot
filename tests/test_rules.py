@@ -323,6 +323,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "PEDIGREE RANK 3+ ABOVE MARKET RANK" in rules.best_pedigree_race(h, {}, swing=True)
     assert "NOVICE-TYPE RACES ONLY" in rules.best_pedigree_race(h, {}, novices=True)
     assert "NOVICE HURDLES ONLY" in rules.best_pedigree_race(h, {}, novices=True, hurdles_only=True)
+    assert "FLAT-BRED" in rules.flat_bred(h, {}, tracks=("Exeter",))
 
 
 def test_young_pedigree_runs(tmp_path):
