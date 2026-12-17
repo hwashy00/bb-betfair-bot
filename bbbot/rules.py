@@ -1092,7 +1092,8 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
            "Betfair price",
            ln(band & scope, "(every runner 3/1-20/1 - baseline)", minn=20),
            ln(band & pick, "BEST PEDIGREE IN THE RACE", years=True, minn=20),
-           ln(band & pick & stiffp, "BEST PEDIGREE + PLACED AT A STIFF TRACK", years=True, minn=20),
+           *([ln(band & pick & stiffp, "BEST PEDIGREE + PLACED AT A STIFF TRACK", years=True, minn=20)]
+             if set(tracks) <= EXETER_GROUP else []),  # the stiff-track extra only means anything AT stiff tracks
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(out)
 
