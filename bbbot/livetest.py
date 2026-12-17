@@ -220,4 +220,16 @@ def report(hist) -> str:
     for r, (n, w, pl, pend) in tally.items():
         roi = f"{pl / n:+.1%}" if n else "-"
         out.append(f"  rule {r}: {n} settled, {w} won, {pl:+.1f} pts (ROI {roi}){f' · {pend} pending' if pend else ''}")
+    # Harry: also the tally at Exeter + Chepstow only
+    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0]}
+    for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
+        if str(venue or "") not in ("Exeter", "Chepstow") or not any(x == d for x, _ in winners):
+            continue
+        won = (d, norm(horse)) in winners
+        t = sub[rule]
+        t[0] += 1
+        t[1] += int(won)
+        t[2] += (taken - 1) * 0.98 if won else -1.0
+    out.append("  EXETER + CHEPSTOW only: " + " · ".join(
+        f"{r} {n} bets {w} won {pl:+.1f}pts" for r, (n, w, pl) in sub.items()))
     return "\n".join(out + lines)

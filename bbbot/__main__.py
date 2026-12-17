@@ -1430,7 +1430,9 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.novice_profiles(h, horses))
         return
     if "--pedigree" in sys.argv:
-        print(rules.run8(h, horses, clean="--clean" in sys.argv))
+        tr = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "")
+        print(rules.run8(h, horses, clean="--clean" in sys.argv,
+                         tracks={t.strip() for t in tr.split(",") if t.strip()} or None))
         return
     print(rules.run_locked(h, horses, int(since.replace("-", "")) if since else None) if "--locked" in sys.argv else
           rules.run7(h, horses) if "--seven" in sys.argv else
