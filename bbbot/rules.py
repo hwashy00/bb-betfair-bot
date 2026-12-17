@@ -1014,6 +1014,7 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
             names[(rid, hid)] = (dstr, nm)
     pick = np.zeros(n, bool)
     pick_sw = np.zeros(n, bool)
+    pscore = np.zeros(n)  # Harry 17 Dec: each scored runner's sire score, for the 'above 1.5' split
     scope = np.zeros(n, bool)
     stiffp = np.zeros(n, bool)  # Harry: + placed before (top 3, jumps) at one of the 10 stiff tracks
     for hid, sq in seqs.items():
@@ -1058,6 +1059,7 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
                     continue
                 score = (a[1] + 1) / (a[2] + 1)  # wins vs expected, gently shrunk to 1.00
                 scored.append((score, i))
+                pscore[i] = score
                 if best is None or score > best:
                     best, best_i = score, i
             if novices:  # novices mode reports both rules side by side
@@ -1113,6 +1115,9 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), s
                "trip band, ground · bet at the 30-min Betfair price",
                ln(band & scope, "(every novice-race runner 3/1-20/1 - baseline)", minn=20),
                ln(band & pick, "BEST PEDIGREE IN THE RACE", years=True, minn=20),
+               ln(band & pick & (pscore > 1.5), "  best pedigree, sire score ABOVE 1.5", years=True, minn=10),
+               ln(band & pick & (pscore <= 1.5), "  best pedigree, sire score 1.5 or below", years=True, minn=10),
+               ln(band & scope & (pscore > 1.5), "ANY RUNNER with sire score above 1.5", years=True, minn=10),
                ln(band & pick_sw, "PEDIGREE RANK 3+ ABOVE MARKET RANK (swing)", years=True, minn=20),
                "  BEST PEDIGREE BY 30-MIN PRICE (each with every novice-race runner at that price to compare):"]
         for lo, hi, lab in ((1.01, 4, "under 3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1"), (21, 1001, "over 20/1")):
