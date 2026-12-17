@@ -328,6 +328,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "FIRST TIME OVER FENCES" in rules.chase_debut(h, {})
     assert "SHOULD SUIT CHASING" in rules.chase_debut_suits(h, {})
     assert "HURDLE RUNS BEFORE SWITCHING" in rules.chase_debut_suits(h, {}, by_hurdles=True)
+    assert "GRADE 3 HURDLE" in rules.hot_g3(h, {})
 
 
 def test_young_pedigree_runs(tmp_path):

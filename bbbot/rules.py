@@ -1697,3 +1697,102 @@ def chase_debut_suits(hist, horse_names: dict, tracks=tuple(sorted(CHD_TEST)), b
            ln((p30 > 9) & (p30 <= 21) & scope & debut & suits, "  the rule at 8/1-20/1", minn=10),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(x for x in out if x)
+
+
+def hot_g3(hist, horse_names: dict) -> str:
+    """Harry 17 Dec 21:26: GRADE 3 HURDLE at a stiff track. The horse had a HOT run at a stiff track 2-4 runs ago
+    (won, or beaten under 6 lengths). Hot = of the horses that finished IN FRONT of it (or, if it won, the 2nd and
+    3rd), at least one went on within its next 3 runs to WIN, or to PLACE in a HIGHER grade than that race - counted
+    only up to the day before today's race. Since then 1-3 runs that DIDN'T SUIT: every one at a non-stiff track or
+    on different ground to today's. All years 2016+, 3/1-20/1, 30-min Betfair price."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    runs = {hid: sorted(sq) for hid, sq in seqs.items()}  # (ord, rid, pos, date, name)
+    where = {(hid, s[1]): k for hid, sq in runs.items() for k, s in enumerate(sq)}
+
+    def rival_ok(rhid, rid, before) -> tuple[bool, bool]:
+        """(won or placed higher within next 3 runs, won within next 3 runs) - only runs before `before`."""
+        k = where.get((rhid, rid))
+        if k is None:
+            return False, False
+        lv = races[rid][1]
+        good = won = False
+        for o_, rid2, p2, *_ in runs[rhid][k + 1:k + 4]:
+            if o_ >= before:
+                break
+            if p2 == 1:
+                good = won = True
+            lv2 = races[rid2][1]
+            if p2 is not None and p2 <= 3 and lv is not None and lv2 is not None and lv2 < lv:
+                good = True
+        return good, won
+
+    def hot(hid, rid, before) -> tuple[bool, bool]:
+        r = races[rid]
+        me = next((x for x in r[4] if x[0] == hid), None)
+        if not me or me[1] is None:
+            return False, False
+        p, ovr = me[1], me[2]
+        if p != 1 and (ovr is None or ovr >= 6):
+            return False, False
+        if p == 1:
+            riv = [x[0] for x in r[4] if x[1] in (2, 3)]
+        else:
+            riv = [x[0] for x in r[4] if x[1] is not None and x[1] < p]
+        if not riv:
+            return False, False
+        res = [rival_ok(x, rid, before) for x in riv]
+        return any(g for g, _w in res), all(w for _g, w in res)
+
+    scope = np.zeros(n, bool)
+    hotrun = np.zeros(n, bool)
+    rule = np.zeros(n, bool)
+    strict = np.zeros(n, bool)
+    for rid, r in races.items():
+        if r[6] not in EXETER_GROUP or r[2] != "H" or r[1] != 3:
+            continue
+        T, gg = r[0], r[7]
+        for hid, *_ in r[4]:
+            k = where.get((hid, rid))
+            if k is None:
+                continue
+            s = runs[hid][k]
+            i = idx.get((int(s[3].replace("-", "")), s[4]))
+            if i is None:
+                continue
+            scope[i] = True
+            for back in (2, 3, 4):  # hot run 2-4 runs ago = 1-3 runs since
+                if k - back < 0:
+                    break
+                hrid = runs[hid][k - back][1]
+                hr = races[hrid]
+                if hr[6] not in EXETER_GROUP or hr[2] not in ("H", "C"):
+                    continue
+                h_any, h_all = hot(hid, hrid, T)
+                if not h_any:
+                    continue
+                hotrun[i] = True
+                since = [races[runs[hid][j][1]] for j in range(k - back + 1, k)]
+                if all(x[6] not in EXETER_GROUP or x[7] != gg for x in since):
+                    rule[i] = True
+                    strict[i] = strict[i] or h_all
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    out = ["ONE RULE - HOT FORM, GRADE 3 HURDLE at a stiff track: hot stiff-track run 2-4 runs ago (won or beaten under "
+           "6L; a horse in front of it - or 2nd/3rd if it won - then won, or placed in a higher grade, within its next "
+           "3 runs) + every run since at a non-stiff track or on different ground to today's · "
+           f"{' + '.join(sorted(EXETER_GROUP))} · all years 2016+ · bet at the 30-min Betfair price",
+           ln(band & scope, "(every Grade 3 hurdle runner 3/1-20/1 - baseline)", minn=20),
+           ln(band & scope & hotrun, "  hot stiff-track run 2-4 runs ago (any runs since)", minn=10),
+           ln(band & scope & hotrun & ~rule, "  hot run, but the runs since DID suit - compare", minn=10),
+           ln(band & scope & rule, "HOT RUN + RUNS SINCE DIDN'T SUIT (the rule)", years=True, minn=10),
+           ln(band & scope & strict, "  stricter: EVERY horse that beat it (or 2nd+3rd) won again", years=True, minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & scope & rule, "  the rule at 3/1-8/1", minn=10),
+           ln((p30 > 9) & (p30 <= 21) & scope & rule, "  the rule at 8/1-20/1", minn=10),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(x for x in out if x)
