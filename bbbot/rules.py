@@ -979,7 +979,7 @@ def _band(dist) -> str:
     return "2m-2m1f" if d <= 17.5 else "2m2f-2m4f" if d <= 20.5 else "2m5f-2m7f" if d <= 23.5 else "3m+"
 
 
-def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -> str:
+def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow"), swing: bool = False) -> str:
     """Harry (17 Dec), ONE rule: in each race, the runner whose SIRE'S STOCK has the best record for THIS kind of
     race - same code (hurdle/chase/bumper), same trip band, same ground on the day - is backed. Sire records are
     as-of (races before that day, all tracks). Tested only at Exeter + Chepstow, races with the full racecard stored
@@ -1023,6 +1023,7 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -
                 continue
             key = (r[2], _band(r[8]), r[7])
             best, best_i = None, None
+            scored = []  # (pedigree score, row) for the swing rule
             for hid, *_ in r[4]:
                 dn = names.get((rid, hid))
                 if not dn:
@@ -1035,9 +1036,22 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -
                 if not a or a[0] < 20:
                     continue
                 score = (a[1] + 1) / (a[2] + 1)  # wins vs expected, gently shrunk to 1.00
+                scored.append((score, i))
                 if best is None or score > best:
                     best, best_i = score, i
-            if best_i is not None:
+            if swing:
+                # Harry: rank the runners on pedigree and on the 30-min market - back the ones pedigree ranks
+                # 3+ places higher than the market does ('should be shorter')
+                rows = [i for _s, i in scored if o["p30"][i] > 1]
+                if len(rows) >= 4:
+                    ped_rank = {i: k for k, (_s, i) in enumerate(sorted(((sc, i) for sc, i in scored if i in rows),
+                                                                         reverse=True), 1)}
+                    mkt_rank = {i: k for k, i in enumerate(sorted(rows, key=lambda i: o["p30"][i]), 1)}
+                    for i in rows:
+                        if mkt_rank[i] - ped_rank[i] >= 3:
+                            pick[i] = True
+                    races_scored += 1
+            elif best_i is not None:
                 pick[best_i] = True
                 races_scored += 1
         for rid in todays:
@@ -1058,6 +1072,14 @@ def best_pedigree_race(hist, horse_names: dict, tracks=("Exeter", "Chepstow")) -
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 >= 4) & (p30 <= 21)
+    if swing:
+        out = [f"ONE RULE - PEDIGREE SAYS SHORTER: ranked 3+ places higher on pedigree (sire's stock in this code, trip "
+               f"band, ground) than in the 30-min market · {' + '.join(tracks)} · 2023+ racecards · {races_scored} "
+               "races ranked · bet at the 30-min Betfair price",
+               ln(band & scope, "(every runner 3/1-20/1 - baseline)", minn=20),
+               ln(band & pick, "PEDIGREE RANK 3+ ABOVE MARKET RANK", years=True, minn=20),
+               f"  ({time.time() - t0:.0f}s)"]
+        return "\n".join(out)
     out = [f"ONE RULE - BEST PEDIGREE FOR THIS RACE (same code, trip band, ground on the day) · {' + '.join(tracks)} "
            f"· races with the full racecard (2023+) · {races_scored} races had a pedigree pick · bet at the 30-min "
            "Betfair price",
