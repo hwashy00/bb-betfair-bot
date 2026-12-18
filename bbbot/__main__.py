@@ -1441,6 +1441,27 @@ def cmd_rules(cfg: Config) -> None:
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return
+    if "--timecheck" in sys.argv:  # Harry 18 Dec: are raw race times in our stored results? coverage + a sample
+        import collections
+        import json as _json
+        c = collections.defaultdict(lambda: [0, 0, 0])
+        sample = None
+        for day, raw in h.db.execute("SELECT day, raw FROM races WHERE day >= '2024-01-01'"):
+            rc_ = _json.loads(raw)
+            k = c[day[:4]]
+            k[0] += 1
+            rs = rc_.get("runners", [])
+            k[1] += any(str(r_.get("time") or "").strip() not in ("", "-") for r_ in rs)
+            k[2] += bool(str(rc_.get("winning_time_detail") or rc_.get("time") or "").strip())
+            if sample is None and rs and str(rs[0].get("time") or "").strip():
+                sample = (rc_.get("course"), day, rc_.get("dist_f") or rc_.get("dist"), rc_.get("going"),
+                          [(r_.get("horse"), r_.get("position"), r_.get("time"), r_.get("btn")) for r_ in rs[:4]],
+                          sorted(k_ for k_ in rc_ if "time" in k_))
+        for y in sorted(c):
+            n_, t_, w_ = c[y]
+            print(f"{y}  {n_:6d} races  runner times {t_ / n_:4.0%}  race-level time {w_ / n_:4.0%}")
+        print("sample:", sample)
+        return
     if "--tsrcheck" in sys.argv:  # Harry 17 Dec: is Topspeed (tsr) in our stored results? share filled per month
         import collections
         import json as _json
@@ -2663,6 +2684,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--timecheck", action="store_true", help="rules: are race times in the stored results")
     ap.add_argument("--tsrcheck", action="store_true", help="rules: how many stored results have Topspeed / RPR")
     ap.add_argument("--hotg3", action="store_true", help="rules: hot form, Grade 3 hurdles at stiff tracks")
     ap.add_argument("--byhurdles", action="store_true", help="rules --chsuits: chase debutants by hurdle runs")
