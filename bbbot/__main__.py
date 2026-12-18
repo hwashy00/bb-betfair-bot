@@ -1602,16 +1602,25 @@ def cmd_rules(cfg: Config) -> None:
             w = next((r_ for r_ in rc_.get("runners", []) if str(r_.get("position")) == "1"), None)
             t = secs(w.get("time")) if w else None
             if t:
-                rows.append((day, str(rc_.get("going") or ""), df, t, w.get("horse"), rc_.get("race_name")))
+                cm = re.search(r"(\d)", str(rc_.get("race_class") or rc_.get("class") or ""))
+                rows.append((day, str(rc_.get("going") or ""), df, t, w.get("horse"), rc_.get("race_name"),
+                             int(cm.group(1)) if cm else 0))
         print(f"{crs.title()} {want} races within 0.5f of {dist}f - winning times (results on file: last ~12 months)")
         for r_ in sorted(rows):
-            print(f"  {r_[0]}  {r_[1]:<16} {r_[2]:>5.1f}f  {int(r_[3] // 60)}:{r_[3] % 60:05.2f}  {r_[4]} · {r_[5]}")
+            print(f"  {r_[0]}  {r_[1]:<16} {r_[2]:>5.1f}f  C{r_[6] or '?'}  {int(r_[3] // 60)}:{r_[3] % 60:05.2f}"
+                  f"  {r_[4]} · {r_[5]}")
         by = {}
+        byc = {}
         for r_ in rows:
-            by.setdefault(r_[1].split(",")[0].strip().lower(), []).append(r_[3])
+            g = r_[1].split(",")[0].strip().lower()
+            by.setdefault(g, []).append(r_[3])
+            byc.setdefault((g, r_[6]), []).append(r_[3])
         for g, ts in sorted(by.items()):
             a = sum(ts) / len(ts)
             print(f"  AVERAGE {g:<16} {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
+        for (g, c), ts in sorted(byc.items()):
+            a = sum(ts) / len(ts)
+            print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
     if "--timecheck" in sys.argv:  # Harry 18 Dec: are raw race times in our stored results? coverage + a sample
         import collections
