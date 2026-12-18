@@ -1824,7 +1824,7 @@ def race_time_flags(db, tracks=EXETER_GROUP) -> list[dict]:
         rc = _json.loads(raw)
         crs = _clean(str(rc.get("course") or ""))
         c = _code(str(rc.get("type") or ""))
-        if crs not in tracks or c not in ("H", "C", "B"):
+        if (tracks and crs not in tracks) or c not in ("H", "C", "B"):
             continue
         try:
             df = float(str(rc.get("dist_f") or "").rstrip("f"))
@@ -2022,3 +2022,67 @@ def time_weight_rule(hist, horse_names: dict) -> str:
            ln((p30 >= 4) & (p30 <= 9) & cand & strong, "  the rule at 3/1-8/1", minn=10),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(x for x in out if x)
+
+
+def race_times_card(hist, card: dict, last: int = 4) -> str:
+    """Harry 18 Dec: one race on today's card - every runner's last runs (any jumps track, times on file for the last
+    ~12 months) with the RACE pace (winner's time vs that track/trip standard, after class + the day's going
+    allowance: FAST / avg / SLOW at +-0.30 s/f) and the horse's OWN time, also adjusted for the weight it carried.
+    Seconds are over that race's trip; minus = quicker than normal."""
+    from datetime import datetime as _dt
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+    rows = race_time_flags(hist.db, tracks=None)
+    by: dict = {}
+    for r in rows:
+        for rn in r["runners"]:
+            hid = rn.get("horse_id")
+            if hid:
+                by.setdefault(hid, []).append((r, rn))
+    for v in by.values():
+        v.sort(key=lambda x: (x[0]["day"], x[0]["off"]))
+    out = [f"{card.get('course')} {card.get('off_time')} · {card.get('race_name')} · {card.get('race_class') or ''} · "
+           f"{card.get('distance_f') or card.get('dist_f') or ''} · going {card.get('going')}",
+           "  each past run: date track trip going class · pos/ran beaten · weight carried · RACE pace vs normal "
+           "(winner) · OWN time vs normal · OWN time weight-adjusted (each lb over 11st = credit) · minus = quicker"]
+    for rn in card.get("runners") or []:
+        hid = rn.get("horse_id")
+        wt = rn.get("lbs") or rn.get("weight_lbs")
+        claim = rn.get("jockey_claim") or rn.get("claim") or ""
+        out.append(f"  {rn.get('horse')}  · today {rn.get('weight') or wt or '?'}"
+                   f"{' (claim ' + str(claim) + ')' if claim and str(claim) not in ('0', '') else ''}"
+                   f" · OR {rn.get('ofr') or rn.get('or') or '-'}")
+        hist_ = by.get(hid, [])[-last:]
+        if not hist_:
+            out.append("     no timed runs on file (last ~12 months)")
+            continue
+        for r, me in reversed(hist_):
+            d = r["dist"]
+            ru = len(r["runners"])
+            pos = me.get("position")
+            th = secs(me.get("time"))
+            try:
+                w_ = float(me.get("weight_lbs"))
+            except (TypeError, ValueError):
+                w_ = None
+            race_s = "" if r.get("rating") is None else f"{r['rating'] * d:+.0f}s " + (
+                "FAST" if r["rating"] <= -0.30 else "SLOW" if r["rating"] >= 0.30 else "avg")
+            own = own_w = ""
+            if r.get("rating") is not None and th:
+                od = r["rating"] + (th / d - r["spf"])
+                own = f"{od * d:+.0f}s"
+                if w_:
+                    own_w = f"{(od - LB_SPF * (w_ - 154)) * d:+.0f}s"
+            wst = f"{int(w_ // 14)}st{int(w_ % 14)}" if w_ else "?"
+            out.append(f"     {r['day'][:10]} {r['course'][:10]:<10} {r['code']} {d:>4.1f}f {r['going'][:12]:<12} "
+                       f"C{r['cls'] or '?'} · {pos}/{ru} {me.get('btn') or '-'}L · {wst} · race {race_s or '-'} · "
+                       f"own {own or '-'} · own w/adj {own_w or '-'}")
+    return "\n".join(out)

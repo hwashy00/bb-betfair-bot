@@ -1445,6 +1445,22 @@ def cmd_rules(cfg: Config) -> None:
         crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), None)
         print(rules.time_flags_report(h, crs_))
         return
+    if "--racetimes" in sys.argv:  # Harry 18 Dec: one race on today's card, every runner's recent times dissected
+        from datetime import date as _d
+        from . import livetest
+        from .pace import RacingApi
+        crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "Ascot").lower()
+        tm = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--time=")), "")
+        cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), _d.today().isoformat())
+        hits = [c for c in cards if crs_ in str(c.get("course") or "").lower()
+                and (not tm or str(c.get("off_time") or "").lstrip("0").endswith(tm.lstrip("0")))]
+        if not hits:
+            print(f"no race found for {crs_} {tm} today - times on the card: " + ", ".join(
+                sorted({str(c.get('off_time')) for c in cards if crs_ in str(c.get('course') or '').lower()})))
+            return
+        for c in hits:
+            print(rules.race_times_card(h, c))
+        return
     if "--timeweight" in sys.argv:  # Harry 18 Dec: good time carrying weight -> up in class, less weight, pace
         print(rules.time_weight_rule(h, horses))
         return
@@ -2813,6 +2829,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
+    ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
+    ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")
     ap.add_argument("--timeweight", action="store_true", help="rules: good time carrying weight -> up in class")
     ap.add_argument("--alltrips", action="store_true", help="rules --stiffcompare: every trip band")
     ap.add_argument("--stiffcompare", action="store_true", help="rules: stiff tracks ~2m5f average winning times")
