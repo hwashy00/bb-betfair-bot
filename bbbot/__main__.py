@@ -1487,7 +1487,7 @@ def cmd_rules(cfg: Config) -> None:
                 sorted({str(c.get('off_time')) for c in cards if crs_ in str(c.get('course') or '').lower()})))
             return
         for c in hits:
-            print(rules.race_times_card(h, c))
+            print(rules.race_times_card(h, c, last=5, similar="--similar" in sys.argv))
         return
     if "--timeweight" in sys.argv:  # Harry 18 Dec: good time carrying weight -> up in class, less weight, pace
         print(rules.time_weight_rule(h, horses))
@@ -2857,6 +2857,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
+    ap.add_argument("--similar", action="store_true", help="rules --racetimes: stiff-track runs only")
     ap.add_argument("--racedive", action="store_true", help="rules: a horse's recent races (--horse= --n=)")
     ap.add_argument("--horse", help="rules --racedive: horse name")
     ap.add_argument("--n", help="rules --racedive: how many recent races")

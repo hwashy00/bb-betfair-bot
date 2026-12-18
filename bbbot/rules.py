@@ -2024,7 +2024,7 @@ def time_weight_rule(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def race_times_card(hist, card: dict, last: int = 4) -> str:
+def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> str:
     """Harry 18 Dec: one race on today's card - every runner's last runs (any jumps track, times on file for the last
     ~12 months) with the RACE pace (winner's time vs that track/trip standard, after class + the day's going
     allowance: FAST / avg / SLOW at +-0.30 s/f) and the horse's OWN time, also adjusted for the weight it carried.
@@ -2052,7 +2052,8 @@ def race_times_card(hist, card: dict, last: int = 4) -> str:
     out = [f"{card.get('course')} {card.get('off_time')} · {card.get('race_name')} · {card.get('race_class') or ''} · "
            f"{card.get('distance_f') or card.get('dist_f') or ''} · going {card.get('going')}",
            "  each past run: date track trip going class · pos/ran beaten · weight carried · RACE pace vs normal "
-           "(winner) · OWN time vs normal · OWN time weight-adjusted (each lb over 11st = credit) · minus = quicker"]
+           "(winner) · OWN time vs normal · OWN time weight-adjusted (each lb over 11st = credit) · minus = quicker"
+           + (" · STIFF-TRACK RUNS ONLY" if similar else " · * = stiff track")]
     for rn in card.get("runners") or []:
         hid = rn.get("horse_id")
         wt = rn.get("lbs") or rn.get("weight_lbs")
@@ -2060,9 +2061,12 @@ def race_times_card(hist, card: dict, last: int = 4) -> str:
         out.append(f"  {rn.get('horse')}  · today {rn.get('weight') or wt or '?'}"
                    f"{' (claim ' + str(claim) + ')' if claim and str(claim) not in ('0', '') else ''}"
                    f" · OR {rn.get('ofr') or rn.get('or') or '-'}")
-        hist_ = by.get(hid, [])[-last:]
+        allr = by.get(hid, [])
+        if similar:  # Harry 18 Dec: only times at SIMILAR venues (the 10 stiff tracks) count
+            allr = [x for x in allr if x[0]["course"] in EXETER_GROUP]
+        hist_ = allr[-last:]
         if not hist_:
-            out.append("     no timed runs on file (last ~12 months)")
+            out.append("     no timed runs " + ("at the stiff tracks " if similar else "") + "on file (last ~12 months)")
             continue
         for r, me in reversed(hist_):
             d = r["dist"]
@@ -2082,7 +2086,8 @@ def race_times_card(hist, card: dict, last: int = 4) -> str:
                 if w_:
                     own_w = f"{(od - LB_SPF * (w_ - 154)) * d:+.0f}s"
             wst = f"{int(w_ // 14)}st{int(w_ % 14)}" if w_ else "?"
-            out.append(f"     {r['day'][:10]} {r['course'][:10]:<10} {r['code']} {d:>4.1f}f {r['going'][:12]:<12} "
+            stf = "*" if r["course"] in EXETER_GROUP else " "
+            out.append(f"    {stf}{r['day'][:10]} {r['course'][:10]:<10} {r['code']} {d:>4.1f}f {r['going'][:12]:<12} "
                        f"C{r['cls'] or '?'} · {pos}/{ru} {me.get('btn') or '-'}L · {wst} · race {race_s or '-'} · "
                        f"own {own or '-'} · own w/adj {own_w or '-'}")
     return "\n".join(out)
