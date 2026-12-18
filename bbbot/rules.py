@@ -1912,3 +1912,113 @@ def time_flags_report(hist, course: str | None = None, last: int = 25) -> str:
                    f"{int(r['time'] // 60)}:{r['time'] % 60:05.2f}  {r['rating']:+.2f} s/f (allowance {r['ga']:+.2f})"
                    f"  {r['flag']:<7}  C{r['cls'] or '?'}  {r['winner']} · {r['race'][:45]}")
     return "\n".join(out)
+
+
+LB_SPF = 0.0075  # ~1.5lb a length, a length ~0.2s: each lb carried is worth ~0.0075 seconds per furlong
+
+
+def time_weight_rule(hist, horse_names: dict) -> str:
+    """Harry 18 Dec: GOOD TIME CARRYING WEIGHT, then UP IN CLASS WITH LESS WEIGHT into a truly-run race.
+    Good time = in one of its last 3 runs at the 10 stiff tracks (last 365 days), the horse's OWN time, adjusted for
+    track + trip standard, class, the day's going allowance and the weight it carried (each lb over 11st = credit),
+    was in the FASTEST THIRD of all such runs. Today: stiff track, same code, trip within 3f, HIGHER class, carrying
+    LESS weight than that day, and 2+ runners in the field that usually lead / race prominently. Times are on file
+    for the last ~12 months only, so this is a small first look. 30-min Betfair price, 3/1-20/1."""
+    import json as _json
+    from datetime import date as _date
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    hname = {hid: sq[-1][4] for hid, sq in seqs.items() if sq}
+    STY = {"F": 1, "P": 2, "M": 3, "H": 4}
+    hsty: dict = {}
+    for r in races.values():
+        for hid, _p, _o, st in r[4]:
+            if st in STY:
+                hsty.setdefault(hid, []).append((r[0], STY[st]))
+    for v in hsty.values():
+        v.sort()
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+
+    rows = race_time_flags(db)
+    figs = []  # every horse-run figure, for the fastest-third cut
+    runs_by: dict = {}  # hid -> [(ordinal, off, fig, wt, cls, code, dist, rid)]
+    for r in rows:
+        ordn = _date.fromisoformat(r["day"][:10]).toordinal()
+        r["ord"] = ordn
+        for rn in r["runners"]:
+            hid = rn.get("horse_id")
+            try:
+                wt = float(rn.get("weight_lbs"))
+            except (TypeError, ValueError):
+                wt = None
+            th = secs(rn.get("time"))
+            fig = None
+            if r.get("rating") is not None and th and wt:
+                fig = r["rating"] + (th / r["dist"] - r["spf"]) - LB_SPF * (wt - 154)
+                figs.append(fig)
+            if hid:
+                runs_by.setdefault(hid, []).append((ordn, r["off"], fig, wt, r["cls"], r["code"], r["dist"], r["race_id"]))
+    for v in runs_by.values():
+        v.sort(key=lambda x: (x[0], x[1]))
+    figs.sort()
+    thr = figs[len(figs) // 3] if figs else -9.0
+    scope = np.zeros(n, bool)
+    cand = np.zeros(n, bool)
+    cand5 = np.zeros(n, bool)
+    strong = np.zeros(n, bool)
+    for r in rows:
+        if r["code"] not in ("H", "C") or len(r["runners"]) < 4:
+            continue
+        T = r["ord"]
+        fronts = 0
+        for rn in r["runners"]:
+            prev = [v for dd, v in hsty.get(rn.get("horse_id"), ()) if dd < T][-6:]
+            if len(prev) >= 2 and sum(prev) / len(prev) < 2.5:
+                fronts += 1
+        for rn in r["runners"]:
+            hid = rn.get("horse_id")
+            nm = hname.get(hid)
+            i = idx.get((int(r["day"][:10].replace("-", "")), nm)) if nm else None
+            if i is None:
+                continue
+            scope[i] = True
+            strong[i] = fronts >= 2
+            try:
+                wt_now = float(rn.get("weight_lbs"))
+            except (TypeError, ValueError):
+                continue
+            hist_ = [x for x in runs_by.get(hid, ()) if x[0] < T and x[0] >= T - 365][-3:]
+            for dd, _off, fig, wt, cls, c, dist, _rid in hist_:
+                if (fig is not None and fig <= thr and c == r["code"] and abs(dist - r["dist"]) <= 3 and cls and r["cls"]
+                        and r["cls"] < cls and wt and wt_now < wt):
+                    cand[i] = True
+                    if wt - wt_now >= 5:
+                        cand5[i] = True
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 >= 4) & (p30 <= 21)
+    out = ["ONE RULE - GOOD TIME CARRYING WEIGHT -> UP IN CLASS WITH LESS WEIGHT, truly-run race · 10 stiff tracks · "
+           f"hurdles + chases · own time adjusted for track/trip, class, going allowance and weight ({LB_SPF} s/f a lb), "
+           "fastest third · times on file for the last ~12 months only · 30-min Betfair price",
+           ln(band & scope, "(every stiff-track runner 3/1-20/1 in that window - baseline)", minn=20),
+           ln(band & scope & strong, "  every runner in a race with 2+ front-runners - compare", minn=20),
+           ln(band & cand, "  good time + up in class + less weight (any pace)", minn=10),
+           ln(band & cand & ~strong, "  ... but under 2 front-runners today - compare", minn=10),
+           ln(band & cand & strong, "THE RULE: + 2+ front-runners today", minn=10),
+           ln(band & cand5 & strong, "  the rule with 5lb+ less weight", minn=10),
+           ln((p30 >= 4) & (p30 <= 9) & cand & strong, "  the rule at 3/1-8/1", minn=10),
+           f"  ({time.time() - t0:.0f}s)"]
+    return "\n".join(x for x in out if x)

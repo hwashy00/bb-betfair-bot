@@ -1445,6 +1445,9 @@ def cmd_rules(cfg: Config) -> None:
         crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), None)
         print(rules.time_flags_report(h, crs_))
         return
+    if "--timeweight" in sys.argv:  # Harry 18 Dec: good time carrying weight -> up in class, less weight, pace
+        print(rules.time_weight_rule(h, horses))
+        return
     if "--stiffcompare" in sys.argv:  # Harry 18 Dec: every stiff track around 2m5f, average winning times by going
         import json as _json
         from .courses import _clean
@@ -2810,6 +2813,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
+    ap.add_argument("--timeweight", action="store_true", help="rules: good time carrying weight -> up in class")
     ap.add_argument("--alltrips", action="store_true", help="rules --stiffcompare: every trip band")
     ap.add_argument("--stiffcompare", action="store_true", help="rules: stiff tracks ~2m5f average winning times")
     ap.add_argument("--timeflags", action="store_true", help="rules: fast/average/slow race flags, stiff tracks")
