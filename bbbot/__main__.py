@@ -1470,7 +1470,9 @@ def cmd_rules(cfg: Config) -> None:
             bands_ = ((15.5, 17.5, "about 2m"), (17.5, 20.5, "2m2f-2m4f"), (20.5, 22.5, "about 2m5f"),
                       (22.5, 25.5, "2m7f-3m"), (25.5, 40, "3m1f+"))
             bnd = next((lab for lo, hi, lab in bands_ if lo <= df < hi), None)
-            if bnd is None or ("--alltrips" not in sys.argv and bnd != "about 2m5f"):
+            if "--exact" in sys.argv:  # Harry 18 Dec: every exact trip (to the half furlong), not bands
+                bnd = round(df * 2) / 2
+            elif bnd is None or ("--alltrips" not in sys.argv and bnd != "about 2m5f"):
                 continue
             w = next((r_ for r_ in rc_.get("runners", []) if str(r_.get("position")) == "1"), None)
             t = secs(w.get("time")) if w else None
@@ -1478,8 +1480,31 @@ def cmd_rules(cfg: Config) -> None:
                 continue
             g = rules.going_group(rc_.get("going"))
             agg.setdefault((crs, c, g, bnd), []).append((t, df))
-        print("STIFF TRACKS around 2m5f (20.5-22.5f) - average WINNING time by going (results on file: last ~12 "
-              "months). sec/f = seconds per furlong, so different exact trips compare fairly (lower = quicker)")
+        print("STIFF TRACKS - average WINNING time by going (results on file: last ~12 months)"
+              + (" · every exact trip, (Nx) = races" if "--exact" in sys.argv else
+                 ". sec/f = seconds per furlong, so different exact trips compare fairly (lower = quicker)"))
+        if "--exact" in sys.argv:
+            def mf(f):
+                m_, r_ = divmod(f, 8)
+                whole, half = int(r_), (r_ % 1) >= 0.5
+                if not whole and not half:
+                    return f"{int(m_)}m"
+                return f"{int(m_)}m" + (str(whole) if whole else "") + ("½" if half else "") + "f"
+            for crs in sorted(rules.EXETER_GROUP):
+                lines_ = []
+                for c, lab in (("H", "hurdle"), ("C", "chase")):
+                    for d in sorted({k[3] for k in agg if k[0] == crs and k[1] == c}):
+                        parts = []
+                        for g in ("good", "soft", "heavy"):
+                            v = agg.get((crs, c, g, d))
+                            if v:
+                                at = sum(t for t, _ in v) / len(v)
+                                parts.append(f"{g} {int(at // 60)}:{at % 60:05.2f} ({len(v)}x)")
+                        lines_.append(f"    {lab:<6} {mf(d):<7} " + " | ".join(parts))
+                print(f"  {crs.upper()}" + ("" if lines_ else "  - no races on file"))
+                if lines_:
+                    print("\n".join(lines_))
+            return
         bl = ["about 2m", "2m2f-2m4f", "about 2m5f", "2m7f-3m", "3m1f+"] if "--alltrips" in sys.argv else ["about 2m5f"]
         for c, lab in (("H", "HURDLES"), ("C", "CHASES")):
             for bnd in bl:
@@ -2784,6 +2809,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
     ap.add_argument("--alltrips", action="store_true", help="rules --stiffcompare: every trip band")
     ap.add_argument("--stiffcompare", action="store_true", help="rules: stiff tracks ~2m5f average winning times")
     ap.add_argument("--timeflags", action="store_true", help="rules: fast/average/slow race flags, stiff tracks")
