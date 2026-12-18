@@ -1445,6 +1445,34 @@ def cmd_rules(cfg: Config) -> None:
         crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), None)
         print(rules.time_flags_report(h, crs_))
         return
+    if "--racedive" in sys.argv:  # Harry 18 Dec: a horse's recent races - every runner, weights, ORs, what they did next
+        hn = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--horse=")), "")
+        nb = int(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--n=")), "2"))
+        mine = h.db.execute("SELECT ra.race_id, ra.date, ra.course, ra.dist, ra.going, ra.cls, ra.type, ra.hcap"
+                            " FROM runs ru JOIN races2 ra USING(race_id) WHERE ru.horse LIKE ? ORDER BY ra.date DESC"
+                            " LIMIT ?", (hn + "%", nb)).fetchall()
+        if not mine:
+            print(f"no races found for {hn}")
+            return
+
+        def st(w):
+            return f"{int(w // 14)}st{int(w % 14)}" if w else "?"
+        for rid, d, crs, dist, going, cls, typ, hcap in mine:
+            print(f"{d[:10]} {crs} {typ} {dist}f {going} {cls}{' handicap' if hcap else ''}")
+            for hid, horse, pos, nf, btn, wt, claim, rating in h.db.execute(
+                    "SELECT horse_id, horse, pos, nf, btn, wt, claim, rating FROM runs WHERE race_id=?"
+                    " ORDER BY nf, pos", (rid,)):
+                nxt = h.db.execute("SELECT ra.date, ra.course, ra.cls, ru.pos, ru.nf, ru.btn FROM runs ru JOIN races2 ra"
+                                   " USING(race_id) WHERE ru.horse_id=? AND ra.date > ? ORDER BY ra.date LIMIT 3",
+                                   (hid, d)).fetchall()
+                nx = " | ".join(f"{x[0][5:10]} {x[1][:9]} {x[2] or ''} " + ("WON" if x[3] == 1 and not x[4] else
+                                                                           ("PU/F" if x[4] else f"{x[3]}th {x[5] or 0}L"))
+                                for x in nxt) or "not run since"
+                me = " <<" if horse.lower().startswith(hn.lower()) else ""
+                ps = "PU/F/UR" if nf else f"{pos}"
+                print(f"   {ps:>7} {horse[:22]:<22} {btn or 0:>5}L  {st(wt)}"
+                      f"{' (-' + str(int(claim)) + ')' if claim else ''}  OR {rating or '-'}{me}   next: {nx}")
+        return
     if "--racetimes" in sys.argv:  # Harry 18 Dec: one race on today's card, every runner's recent times dissected
         from datetime import date as _d
         from . import livetest
@@ -2829,6 +2857,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
+    ap.add_argument("--racedive", action="store_true", help="rules: a horse's recent races (--horse= --n=)")
+    ap.add_argument("--horse", help="rules --racedive: horse name")
+    ap.add_argument("--n", help="rules --racedive: how many recent races")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")
     ap.add_argument("--timeweight", action="store_true", help="rules: good time carrying weight -> up in class")
