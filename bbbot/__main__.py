@@ -1441,6 +1441,10 @@ def cmd_rules(cfg: Config) -> None:
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return
+    if "--timeflags" in sys.argv:  # Harry 18 Dec: fast / average / slow race flags at the stiff tracks
+        crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), None)
+        print(rules.time_flags_report(h, crs_))
+        return
     if "--avgtime" in sys.argv:  # Harry 18 Dec: average winning time at a course, code, trip (+/- 0.5f), by going
         import json as _json
         from .factors import code as _code
@@ -2726,6 +2730,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--timeflags", action="store_true", help="rules: fast/average/slow race flags, stiff tracks")
     ap.add_argument("--dist", help="rules --avgtime: trip in furlongs, e.g. 21.7")
     ap.add_argument("--code", help="rules --avgtime: H hurdle, C chase, B bumper")
     ap.add_argument("--avgtime", action="store_true", help="rules: average winning time (--course --code --dist)")

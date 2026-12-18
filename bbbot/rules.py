@@ -1796,3 +1796,96 @@ def hot_g3(hist, horse_names: dict) -> str:
            ln((p30 > 9) & (p30 <= 21) & scope & rule, "  the rule at 8/1-20/1", minn=10),
            f"  ({time.time() - t0:.0f}s)"]
     return "\n".join(x for x in out if x)
+
+
+def race_time_flags(db, tracks=EXETER_GROUP) -> list[dict]:
+    """Harry 18 Dec: FAST / AVERAGE / SLOW flag for every jumps race at the stiff tracks with a winning time on file
+    (results keep times for the last ~12 months). Per race: seconds per furlong (spf) of the winner. STANDARD = for
+    each course + code, a straight line of spf against trip fitted on all its races. GOING ALLOWANCE = per meeting
+    (course + day), the median of (spf - standard) over its races (3+ races, else 0). Rating = spf - standard -
+    allowance (s/f; minus = fast). Flags by thirds of all ratings: fastest third FAST, slowest third SLOW."""
+    import json as _json
+    from .courses import _clean
+    from .factors import code as _code
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+
+    rows = []
+    for day, raw in db.execute("SELECT day, raw FROM races"):
+        rc = _json.loads(raw)
+        crs = _clean(str(rc.get("course") or ""))
+        c = _code(str(rc.get("type") or ""))
+        if crs not in tracks or c not in ("H", "C", "B"):
+            continue
+        try:
+            df = float(str(rc.get("dist_f") or "").rstrip("f"))
+        except ValueError:
+            continue
+        w = next((r for r in rc.get("runners", []) if str(r.get("position")) == "1"), None)
+        t = secs(w.get("time")) if w else None
+        if not t or df <= 0:
+            continue
+        name = str(rc.get("race_name") or "")
+        rows.append({"day": day, "course": crs, "code": c, "dist": df, "time": t, "spf": t / df,
+                     "going": str(rc.get("going") or ""), "winner": str(w.get("horse") or ""), "race": name,
+                     "off": str(rc.get("off") or rc.get("off_time") or ""), "race_id": rc.get("race_id"),
+                     "hcap": "handicap" in name.lower(), "runners": rc.get("runners", [])})
+    # standard: per course + code, least squares spf = a + b * dist
+    std = {}
+    for key in {(r["course"], r["code"]) for r in rows}:
+        xs = [(r["dist"], r["spf"]) for r in rows if (r["course"], r["code"]) == key]
+        if len(xs) < 4:
+            continue
+        mx = sum(x for x, _ in xs) / len(xs)
+        my = sum(y for _, y in xs) / len(xs)
+        vx = sum((x - mx) ** 2 for x, _ in xs)
+        b = sum((x - mx) * (y - my) for x, y in xs) / vx if vx else 0.0
+        std[key] = (my - b * mx, b)
+    for r in rows:
+        a_b = std.get((r["course"], r["code"]))
+        r["dev"] = r["spf"] - (a_b[0] + a_b[1] * r["dist"]) if a_b else None
+    meet = {}
+    for r in rows:
+        if r["dev"] is not None:
+            meet.setdefault((r["course"], r["day"]), []).append(r["dev"])
+    for r in rows:
+        d = meet.get((r["course"], r["day"]), [])
+        r["ga"] = sorted(d)[len(d) // 2] if len(d) >= 3 else 0.0
+        r["rating"] = None if r["dev"] is None else r["dev"] - r["ga"]
+    rated = sorted(r["rating"] for r in rows if r["rating"] is not None)
+    if rated:
+        lo, hi = rated[len(rated) // 3], rated[2 * len(rated) // 3]
+        for r in rows:
+            x = r["rating"]
+            r["flag"] = "" if x is None else "FAST" if x <= lo else "SLOW" if x >= hi else "average"
+    return rows
+
+
+def time_flags_report(hist, course: str | None = None, last: int = 25) -> str:
+    rows = race_time_flags(hist.db)
+    out = [f"RACE TIME FLAGS - stiff tracks, jumps, winning times on file (last ~12 months): {len(rows)} races. "
+           "rating = seconds per furlong vs the course standard for that trip, after the day's going allowance "
+           "(minus = fast). FAST = quickest third, SLOW = slowest third (likely steady pace + sprint finish)"]
+    for kind, f in (("handicaps", lambda r: r["hcap"]), ("novice / maiden / other non-handicaps",
+                                                         lambda r: not r["hcap"] and r["code"] != "B"),
+                    ("bumpers", lambda r: r["code"] == "B")):
+        g = [r for r in rows if f(r) and r.get("flag")]
+        if g:
+            out.append(f"  {kind}: {len(g)} races · FAST {sum(r['flag'] == 'FAST' for r in g) / len(g):.0%} · "
+                       f"SLOW {sum(r['flag'] == 'SLOW' for r in g) / len(g):.0%}")
+    pick = [r for r in rows if (course is None or r["course"].lower() == course.lower()) and r.get("flag")]
+    pick.sort(key=lambda r: (r["day"], r["off"]), reverse=True)
+    out.append(f"  most recent {min(last, len(pick))} races{' at ' + course if course else ''}:")
+    for r in pick[:last]:
+        out.append(f"  {r['day']} {r['course']:<10} {r['code']} {r['dist']:>4.1f}f {r['going'][:12]:<12} "
+                   f"{int(r['time'] // 60)}:{r['time'] % 60:05.2f}  {r['rating']:+.2f} s/f (allowance {r['ga']:+.2f})"
+                   f"  {r['flag']:<7}  {r['winner']} · {r['race'][:45]}")
+    return "\n".join(out)
