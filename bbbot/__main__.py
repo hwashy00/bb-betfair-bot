@@ -1467,28 +1467,37 @@ def cmd_rules(cfg: Config) -> None:
                 df = float(str(rc_.get("dist_f") or "").rstrip("f"))
             except ValueError:
                 continue
-            if not 20.5 <= df <= 22.5:
+            bands_ = ((15.5, 17.5, "about 2m"), (17.5, 20.5, "2m2f-2m4f"), (20.5, 22.5, "about 2m5f"),
+                      (22.5, 25.5, "2m7f-3m"), (25.5, 40, "3m1f+"))
+            bnd = next((lab for lo, hi, lab in bands_ if lo <= df < hi), None)
+            if bnd is None or ("--alltrips" not in sys.argv and bnd != "about 2m5f"):
                 continue
             w = next((r_ for r_ in rc_.get("runners", []) if str(r_.get("position")) == "1"), None)
             t = secs(w.get("time")) if w else None
             if not t:
                 continue
             g = rules.going_group(rc_.get("going"))
-            agg.setdefault((crs, c, g), []).append((t, df))
+            agg.setdefault((crs, c, g, bnd), []).append((t, df))
         print("STIFF TRACKS around 2m5f (20.5-22.5f) - average WINNING time by going (results on file: last ~12 "
               "months). sec/f = seconds per furlong, so different exact trips compare fairly (lower = quicker)")
+        bl = ["about 2m", "2m2f-2m4f", "about 2m5f", "2m7f-3m", "3m1f+"] if "--alltrips" in sys.argv else ["about 2m5f"]
         for c, lab in (("H", "HURDLES"), ("C", "CHASES")):
-            print(f"  {lab}")
-            for crs in sorted(rules.EXETER_GROUP):
-                parts = []
-                for g in ("good", "soft", "heavy"):
-                    v = agg.get((crs, c, g))
-                    if v:
-                        at = sum(t for t, _ in v) / len(v)
-                        spf = sum(t / d for t, d in v) / len(v)
-                        ad = sum(d for _, d in v) / len(v)
-                        parts.append(f"{g} {len(v)} races {int(at // 60)}:{at % 60:05.2f} ({ad:.1f}f, {spf:.2f} s/f)")
-                print(f"    {crs:<11} " + (" | ".join(parts) if parts else "no races on file"))
+            for bnd in bl:
+                rows_ = []
+                for crs in sorted(rules.EXETER_GROUP):
+                    parts = []
+                    for g in ("good", "soft", "heavy"):
+                        v = agg.get((crs, c, g, bnd))
+                        if v:
+                            at = sum(t for t, _ in v) / len(v)
+                            spf = sum(t / d for t, d in v) / len(v)
+                            ad = sum(d for _, d in v) / len(v)
+                            parts.append(f"{g} {len(v)}x {int(at // 60)}:{at % 60:05.2f} ({ad:.1f}f) {spf:.2f}")
+                    if parts:
+                        rows_.append(f"    {crs:<11} " + " | ".join(parts))
+                if rows_:
+                    print(f"  {lab} {bnd} (s/f at the end of each - lower = quicker)")
+                    print("\n".join(rows_))
         return
     if "--avgtime" in sys.argv:  # Harry 18 Dec: average winning time at a course, code, trip (+/- 0.5f), by going
         import json as _json
@@ -2775,6 +2784,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--alltrips", action="store_true", help="rules --stiffcompare: every trip band")
     ap.add_argument("--stiffcompare", action="store_true", help="rules: stiff tracks ~2m5f average winning times")
     ap.add_argument("--timeflags", action="store_true", help="rules: fast/average/slow race flags, stiff tracks")
     ap.add_argument("--dist", help="rules --avgtime: trip in furlongs, e.g. 21.7")
