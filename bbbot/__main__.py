@@ -1441,6 +1441,48 @@ def cmd_rules(cfg: Config) -> None:
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return
+    if "--avgtime" in sys.argv:  # Harry 18 Dec: average winning time at a course, code, trip (+/- 0.5f), by going
+        import json as _json
+        from .factors import code as _code
+
+        def _arg(k):
+            return next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k + "=")), None)
+        crs = (_arg("--course") or "Ascot").lower()
+        want = (_arg("--code") or "H").upper()
+        dist = float(_arg("--dist") or 21.66)
+
+        def secs(t):
+            try:
+                m_, s_ = str(t).split(":") if ":" in str(t) else ("0", str(t))
+                return int(m_) * 60 + float(s_)
+            except ValueError:
+                return None
+
+        rows = []
+        for day, raw in h.db.execute("SELECT day, raw FROM races"):
+            rc_ = _json.loads(raw)
+            if crs not in str(rc_.get("course") or "").lower() or _code(str(rc_.get("type") or "")) != want:
+                continue
+            try:
+                df = float(str(rc_.get("dist_f") or "").rstrip("f"))
+            except ValueError:
+                continue
+            if abs(df - dist) > 0.5:
+                continue
+            w = next((r_ for r_ in rc_.get("runners", []) if str(r_.get("position")) == "1"), None)
+            t = secs(w.get("time")) if w else None
+            if t:
+                rows.append((day, str(rc_.get("going") or ""), df, t, w.get("horse"), rc_.get("race_name")))
+        print(f"{crs.title()} {want} races within 0.5f of {dist}f - winning times (results on file: last ~12 months)")
+        for r_ in sorted(rows):
+            print(f"  {r_[0]}  {r_[1]:<16} {r_[2]:>5.1f}f  {int(r_[3] // 60)}:{r_[3] % 60:05.2f}  {r_[4]} · {r_[5]}")
+        by = {}
+        for r_ in rows:
+            by.setdefault(r_[1].split(",")[0].strip().lower(), []).append(r_[3])
+        for g, ts in sorted(by.items()):
+            a = sum(ts) / len(ts)
+            print(f"  AVERAGE {g:<16} {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
+        return
     if "--timecheck" in sys.argv:  # Harry 18 Dec: are raw race times in our stored results? coverage + a sample
         import collections
         import json as _json
@@ -2684,6 +2726,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
+    ap.add_argument("--dist", help="rules --avgtime: trip in furlongs, e.g. 21.7")
+    ap.add_argument("--code", help="rules --avgtime: H hurdle, C chase, B bumper")
+    ap.add_argument("--avgtime", action="store_true", help="rules: average winning time (--course --code --dist)")
     ap.add_argument("--timecheck", action="store_true", help="rules: are race times in the stored results")
     ap.add_argument("--tsrcheck", action="store_true", help="rules: how many stored results have Topspeed / RPR")
     ap.add_argument("--hotg3", action="store_true", help="rules: hot form, Grade 3 hurdles at stiff tracks")
