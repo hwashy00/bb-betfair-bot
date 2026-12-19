@@ -2334,3 +2334,112 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
                 out.append(ln(m & held, f"  {STN[s_]} - HELD-BACK tracks", minn=30))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def time_best_test(hist, horse_names: dict) -> str:
+    """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
+    keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
+    track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
+    (as the race-times card). Minus = quicker. For today's race, each runner's BEST figure from its last 5 timed runs
+    before today; the runner with the best figure in the race is the 'time pick'. Also the version using only runs at
+    the SAME TRACK TYPE as today. Needs 3+ runners with a figure and half the field. 30-min Betfair price, test v
+    held-back tracks (same split as the pace test)."""
+    import hashlib
+    from .courses import group as _grp
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+    rows = [r for r in race_time_flags(db, tracks=None) if r["code"] in ("H", "C") and r.get("rating") is not None]
+    rows.sort(key=lambda r: (r["day"], r["off"]))
+    figs: dict = {}  # hid -> [(day, fig, track type)]
+    best = np.full(n, np.nan)
+    bestsim = np.full(n, np.nan)
+    rank = np.zeros(n, np.int8)       # 1 = best figure in the race, 2 = second ...
+    ranksim = np.zeros(n, np.int8)
+    gap = np.full(n, np.nan)          # how much better than the 2nd-best figure (seconds over the trip)
+    held = np.zeros(n, bool)
+
+    def holdout(course: str) -> bool:
+        return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
+    i_day = 0
+    while i_day < len(rows):
+        day = rows[i_day]["day"][:10]
+        j = i_day
+        while j < len(rows) and rows[j]["day"][:10] == day:
+            j += 1
+        for r in rows[i_day:j]:  # score today's races from runs BEFORE today
+            g_ = _grp(r["course"], "Hurdle")
+            field = r["runners"]
+            sc, scs, ids = {}, {}, {}
+            for rn in field:
+                hid = rn.get("horse_id")
+                prev = [x for x in figs.get(hid, ()) if x[0] < day][-5:]
+                if prev:
+                    sc[hid] = min(f for _d, f, _g in prev)
+                    sim = [f for _d, f, gg in prev if gg == g_]
+                    if sim:
+                        scs[hid] = min(sim)
+                nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
+                i = idx.get((int(day.replace("-", "")), nm))
+                if i is not None:
+                    ids[hid] = i
+            if len(sc) < max(3, len(field) / 2):
+                continue
+            order = sorted(sc, key=lambda h: sc[h])
+            for k, hid in enumerate(order):
+                i = ids.get(hid)
+                if i is None:
+                    continue
+                best[i], rank[i], held[i] = sc[hid], k + 1, holdout(r["course"])
+                if k == 0 and len(order) > 1:
+                    gap[i] = (sc[order[1]] - sc[hid]) * r["dist"]
+            if len(scs) >= 3:
+                for k, hid in enumerate(sorted(scs, key=lambda h: scs[h])):
+                    i = ids.get(hid)
+                    if i is not None:
+                        bestsim[i], ranksim[i] = scs[hid], k + 1
+        for r in rows[i_day:j]:  # then add today's runs to the horses' figures
+            g_ = _grp(r["course"], "Hurdle")
+            d = r["dist"]
+            for rn in r["runners"]:
+                th = secs(rn.get("time"))
+                try:
+                    w_ = float(rn.get("weight_lbs"))
+                except (TypeError, ValueError):
+                    w_ = None
+                if th and w_ and rn.get("horse_id"):
+                    fig = r["rating"] + (th / d - r["spf"]) - LB_SPF * (w_ - 154)
+                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_))
+        i_day = j
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 > 1) & (p30 <= 21)
+    scope = ~np.isnan(best)
+    out = ["TIMES TEST - JUMPS, race times on file (last ~12 months) · each runner's BEST weight-adjusted figure from its "
+           "last 5 timed runs · 'time pick' = best figure in the race · 30-min Betfair price, 20/1 or shorter · test v "
+           "held-back tracks",
+           ln(band & scope & ~held, "every runner with a figure (baseline) - test", minn=50)]
+    for lab, m in (("TIME PICK (best figure in the race)", rank == 1), ("2nd best figure", rank == 2),
+                   ("3rd best figure", rank == 3), ("4th or worse", rank >= 4),
+                   ("TIME PICK, clear by 3s+ over the 2nd", (rank == 1) & (np.nan_to_num(gap) >= 3)),
+                   ("TIME PICK AT SIMILAR TRACKS (same track type)", ranksim == 1)):
+        out.append(f"\n{lab}:")
+        out.append(ln(band & m & ~held, "  test tracks", years=False, minn=50))
+        out.append(ln(band & m & held, "  HELD-BACK tracks", minn=30))
+        out.append(ln((p30 > 1) & (p30 < 4) & m & ~held, "  under 3/1 - test", minn=30))
+        out.append(ln((p30 >= 4) & (p30 <= 9) & m & ~held, "  3/1-8/1 - test", minn=30))
+        out.append(ln((p30 > 9) & (p30 <= 21) & m & ~held, "  8/1-20/1 - test", minn=30))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

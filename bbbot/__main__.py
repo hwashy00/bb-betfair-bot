@@ -1697,6 +1697,9 @@ def cmd_rules(cfg: Config) -> None:
         tr = rules.NCH_HOLDOUT if "--holdout" in sys.argv else rules.NCH_TEST
         print(rules.novice_chase_switch(h, horses, tracks=tuple(sorted(tr)), all_years="--allyears" in sys.argv))
         return
+    if "--timebest" in sys.argv:  # Harry 19 Dec: does the best time figure in the race beat the market?
+        print(rules.time_best_test(h, horses))
+        return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
                                similar="--simrun" in sys.argv, shorter="--wonshorter" in sys.argv,
@@ -2970,6 +2973,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--chdebut", action="store_true", help="rules: first time over fences (galloping + sharp tracks)")
     ap.add_argument("--allyears", action="store_true", help="rules --nchase: every year 2016+, not just 2023+ racecards")
     ap.add_argument("--nchase", action="store_true", help="rules: novice chase quick switch + pedigree (stiff, 5/5)")
+    ap.add_argument("--timebest", action="store_true", help="rules: best time figure in the race v the market")
     ap.add_argument("--baseline", action="store_true", help="rules --pacetest: sharp-track 8/1-20/1 baseline for rule H")
     ap.add_argument("--strong", action="store_true", help="rules --pacetest --refine: strong pace, held-up horses")
     ap.add_argument("--wonshorter", action="store_true", help="rules --pacetest: prominent + won over 2f+ shorter trip")
