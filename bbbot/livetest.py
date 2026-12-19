@@ -275,6 +275,36 @@ def today_text(e: list, f: list, g: list | None = None) -> str:
     return "\n".join(out) if out else "No novice hurdles at the stiff, galloping or sharp tracks today."
 
 
+def loose_styles(db, names: set) -> dict:
+    """Harry 19 Dec rule H: norm name -> (times LED, average position, runs) over its last 6 runs with a style
+    (last 2 years). Position: led 1, prominent 2, midfield 3, held up 4 - as the pace backtest."""
+    from datetime import date as _d, timedelta as _td
+    since = (_d.today() - _td(days=730)).isoformat()
+    sty = {"F": 1, "P": 2, "M": 3, "H": 4}
+    seen: dict = {}
+    for horse, st in db.execute("SELECT r.horse, r.style FROM runs r JOIN races2 ra USING(race_id)"
+                                " WHERE ra.date >= ? AND r.style IN ('F','P','M','H') ORDER BY ra.date DESC", (since,)):
+        k = norm(horse)
+        if k in names and len(seen.setdefault(k, [])) < 6:
+            seen[k].append(sty[st])
+    return {k: (v.count(1), sum(v) / len(v), len(v)) for k, v in seen.items() if len(v) >= 2}
+
+
+def rule_h_pick(runners: dict, prices: dict, styles: dict) -> list:
+    """Rule H for one race: runners {sel: name}, prices {sel: 30-min price} (runners still in the race), styles from
+    loose_styles. Returns [(sel, price)] - PROMINENT racers at 8/1-20/1 in a race with NO NATURAL LEADER (no runner that
+    led in 2+ of its last 6 runs). Needs 5+ runners and a known style for 60%+ of them (as the backtest)."""
+    live = {s: n for s, n in runners.items() if prices.get(s)}
+    if len(live) < 5:
+        return []
+    known = {s: styles[norm(n)] for s, n in live.items() if norm(n) in styles}
+    if len(known) < max(4, 0.6 * len(live)):
+        return []
+    if any(led >= 2 for led, _a, _n in known.values()):
+        return []
+    return [(s, prices[s]) for s, (_led, avg, _n) in known.items() if avg < 2.5 and 9 < prices[s] <= 21]
+
+
 class LiveTest:
     def __init__(self, db, note, day: str, markets: list[dict], cards: list[dict] | None = None):
         self.db, self.note, self.day = db, note, day
@@ -303,6 +333,17 @@ class LiveTest:
                     self.note.send(today_text(e, f, g))
                 except Exception:  # noqa: BLE001
                     log.exception("livetest: rule E list")
+        self.hsty: dict = {}  # Harry 19 Dec rule H: running styles for the jumps races at the sharp tracks
+        try:
+            from .courses import _clean, group
+            hm = [m for m in markets if JUMPS.search(m.get("name") or "")
+                  and group(_clean(str(m.get("venue") or "")), "Hurdle") == "sharp"]
+            self.hsty = loose_styles(db, {norm(nm) for m in hm for nm in m["runners"].values()})
+            self.h_markets = {m["market_id"] for m in hm}
+            log.info("livetest: rule H - %d jumps races at sharp tracks, %d runners with a style", len(hm), len(self.hsty))
+        except Exception:  # noqa: BLE001
+            log.exception("livetest: rule H styles")
+            self.h_markets = set()
         self.snaps: dict = {}
         for mid, sel, snap, px in db.execute("SELECT market_id, sel, snap, price FROM livepx WHERE day=?", (day,)):
             self.snaps[(mid, sel, snap)] = px
@@ -343,7 +384,7 @@ class LiveTest:
                                     (self.day, m["market_id"], sel, snap, px))
                 self.taken_snap.add((m["market_id"], snap))
                 checks = ((self._rule_a, {}), (self._rule_c, {}), (self._rule_d, {}), (self._rule_e, {}),
-                          (self._rule_e, {"galloping": True}), (self._rule_g, {})) if snap == "p30" else \
+                          (self._rule_e, {"galloping": True}), (self._rule_g, {}), (self._rule_h, {})) if snap == "p30" else \
                     ((self._rule_b, {}),) if snap == "p10" else ()
                 for fn, kw in checks:  # one rule failing must not stop the others
                     try:
@@ -365,7 +406,8 @@ class LiveTest:
                "C": "⛰️ STIFF-TRACK NOVICE (rule C)", "D": "🧬 PEDIGREE SAYS SHORTER (rule D)",
                "E": "🌱 BEST PEDIGREE NOVICE HURDLE (rule E)",
                "F": "🏁 BEST PEDIGREE NOVICE HURDLE, GALLOPING (rule F)",
-               "G": "⚡ FLAT-BRED, SHARP TRACK (rule G)"}[rule]
+               "G": "⚡ FLAT-BRED, SHARP TRACK (rule G)",
+               "H": "🏃 PROMINENT, NO-LEADER RACE, SHARP TRACK (rule H)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
             sc = ""
@@ -459,6 +501,15 @@ class LiveTest:
             if fs and fs[0] >= 0.5 and p30 and 4 <= p30 <= 9:
                 self._log("G", m, sel, p30, fs[0])
 
+    def _rule_h(self, m: dict) -> None:
+        """Harry 19 Dec: jumps race at a SHARP track with NO NATURAL LEADER - every PROMINENT racer at 8/1-20/1 at 30 min
+        (backtest 2024-26: +38.5% on 428 test-track bets, +31.6% on 146 held-back)."""
+        if m["market_id"] not in getattr(self, "h_markets", set()):
+            return
+        prices = {sel: self.snaps.get((m["market_id"], sel, "p30")) for sel in m["runners"]}
+        for sel, px in rule_h_pick(m["runners"], prices, self.hsty):
+            self._log("H", m, sel, px)
+
     def _rule_b(self, m: dict) -> None:
         if not JUMPS.search(m["name"]) or not self.r6:
             return
@@ -475,7 +526,7 @@ def report(hist) -> str:
     ensure(db)
     rows = db.execute("SELECT day, rule, horse, venue, start, p60, p30, p10, taken FROM livetest ORDER BY start").fetchall()
     if not rows:
-        return ("🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice, D pedigree says shorter, E best pedigree novice hurdle, F same at galloping tracks 3/1-8/1, G flat-bred at sharp tracks 3/1-8/1): "
+        return ("🧪 LIVE TEST (locked rules A steamer, B rule 6, C stiff-track novice, D pedigree says shorter, E best pedigree novice hurdle, F same at galloping tracks 3/1-8/1, G flat-bred at sharp tracks 3/1-8/1, H prominent in no-leader jumps races at sharp tracks 8/1-20/1): "
                 "no paper bets yet.")
     days = {r[0] for r in rows}
     winners = set()
@@ -487,10 +538,11 @@ def report(hist) -> str:
     out = ["🧪 LIVE TEST - locked rules, real best-back prices, no money · A = handicap hurdle steamer, "
            "B = rule 6 + backed 30->10 min, C = stiff-track novice placed at a stiff track, D = pedigree says shorter, "
            "E = best pedigree novice hurdle (stiff), F = same at galloping tracks, 3/1-8/1 only, "
-           "G = flat-bred novice hurdler at a sharp track, 3/1-8/1"]
+           "G = flat-bred novice hurdler at a sharp track, 3/1-8/1, H = prominent racer in a no-leader jumps race at a "
+           "sharp track, 8/1-20/1"]
     tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0], "C": [0, 0, 0.0, 0], "D": [0, 0, 0.0, 0],
              "E": [0, 0, 0.0, 0], "F": [0, 0, 0.0, 0],
-             "G": [0, 0, 0.0, 0]}
+             "G": [0, 0, 0.0, 0], "H": [0, 0, 0.0, 0]}
     lines = []
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         res = None
@@ -541,7 +593,7 @@ def report(hist) -> str:
         out.append("  PEDIGREE RULES BY PRICE: " + " · ".join(
             f"{r} {b} {n} bets {w} won {pl:+.1f}pts" for (r, b), (n, w, pl) in sorted(band.items())))
     # Harry: also the tally at Exeter + Chepstow only
-    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0], "F": [0, 0, 0.0], "G": [0, 0, 0.0]}
+    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0], "F": [0, 0, 0.0], "G": [0, 0, 0.0], "H": [0, 0, 0.0]}
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         if str(venue or "") not in ("Exeter", "Chepstow") or not any(x == d for x, _ in winners):
             continue

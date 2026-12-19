@@ -186,3 +186,32 @@ def test_rule_g_flat_bred_sharp(tmp_path):
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     assert [r[0] for r in h.db.execute("SELECT horse FROM livetest")] == ["Speedy"]
     assert any("FLAT-BRED, SHARP TRACK" in s and "100% on the Flat" in s for s in note.sent)
+
+
+def test_rule_h_prominent_no_leader_sharp(tmp_path):
+    from datetime import date as _d
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    styles = {"Pace Pal": "P", "Sitter": "H", "Mid One": "M", "Prom Two": "P", "Backer": "H", "Shorty": "P"}
+    k = 0
+    for nm, st in styles.items():
+        for j in range(4):
+            k += 1
+            d = (_d.today() - timedelta(days=30 + j)).isoformat()
+            h.db.execute("INSERT INTO races2 (race_id, date, off, course, type) VALUES (?,?,?,'Fontwell','Hurdle')",
+                         (f"r{k}", d, d))
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, style) VALUES (?,?,?,2,0,?)",
+                         (f"r{k}", nm, nm, st))
+    h.db.commit()
+    start = datetime(2026, 12, 19, 14, 20, tzinfo=timezone.utc)
+    m = {"market_id": "1.8", "name": "2m4f Hcap Hrd", "venue": "Fontwell", "start": start,
+         "runners": {i + 1: nm for i, nm in enumerate(styles)}}
+    note = Note()
+    lt = livetest.LiveTest(h.db, note, "2026-12-19", [m])
+    book = {"1.8": {"inplay": False, "runners": {1: (12.0, 9), 2: (6.0, 9), 3: (10.0, 9), 4: (15.0, 9),
+                                                  5: (11.0, 9), 6: (4.0, 9)}}}
+    lt.step(start - timedelta(minutes=28), lambda ids: book)
+    got = sorted(r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='H'"))
+    assert got == ["Pace Pal", "Prom Two"]  # prominent at 8/1-20/1; Shorty prominent but 3/1
+    assert any("rule H" in s for s in note.sent)
