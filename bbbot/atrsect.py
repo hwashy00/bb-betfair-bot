@@ -70,3 +70,59 @@ def probe(day: str, url: str | None = None, jumps_course: str = "Uttoxeter") -> 
         kind = "JSON" if body.strip()[:1] in "[{" else "HTML/other"
         out.append(f"\n  try {u} -> HTTP {code2}, {len(body)} chars, {kind}\n    " + re.sub(r"\s+", " ", body[:700]))
     return "\n".join(out)
+
+
+RTV = "https://www.racingtv.com"
+
+
+def probe_rtv(day: str, course: str = "Uttoxeter") -> str:
+    """Harry 19 Dec: same probe on racingtv.com (ATR blocks servers). One normal request per page, 4s apart."""
+    s = requests.Session()
+    out = []
+    pages = [f"{RTV}/results/{day}", f"{RTV}/results"]
+    html, got = "", None
+    for u in pages:
+        code, html = _get(s, u)
+        out.append(f"results page {u} -> HTTP {code}, {len(html)} chars")
+        if code == 403:
+            out.append("  BLOCKED (403) - Racing TV refuses servers too")
+            return "\n".join(out)
+        if code == 200:
+            got = u
+            break
+    if not got:
+        return "\n".join(out)
+    links = sorted(set(re.findall(r'href="(/results/[^"#?]+)"', html)))
+    out.append(f"  result links found: {len(links)}")
+    out += [f"    {x}" for x in links[:15]]
+    apis = sorted(set(re.findall(r'["\'](https?://[^"\'\s<>]*api[^"\'\s<>]*)["\']', html, re.I)))
+    out.append(f"  api-looking URLs in the page: {len(apis)} · __NEXT_DATA__: {'__NEXT_DATA__' in html} · "
+               f"nuxt: {'__NUXT__' in html}")
+    out += [f"    {a}" for a in apis[:10]]
+    pick = [x for x in links if course.lower() in x.lower() and x.count("/") >= 4] or \
+        [x for x in links if x.count("/") >= 4]
+    if not pick:
+        out.append("  no individual race links - first 1200 chars:\n" + html[:1200])
+        return "\n".join(out)
+    u = RTV + pick[0]
+    code, page = _get(s, u)
+    low = page.lower()
+    out.append(f"\nrace page {u} -> HTTP {code}, {len(page)} chars")
+    out.append(f"  mentions: sectional x{low.count('sectional')} · raceiq x{low.count('raceiq')} · "
+               f"tpd x{low.count('tpd')} · furlong x{low.count('furlong')}")
+    cand = set(re.findall(r'["\'](/[^"\'\s<>]*sectional[^"\'\s<>]*)["\']', page, re.I))
+    cand |= set(re.findall(r'["\'](https?://[^"\'\s<>]*(?:sectional|raceiq|tpd|api)[^"\'\s<>]*)["\']', page, re.I))
+    out.append(f"  sectional/data links: {len(cand)}")
+    out += [f"    {c}" for c in sorted(cand)[:25]]
+    for m in list(re.finditer(r"sectional", page, re.I))[:3]:
+        out.append("  ...context: " + re.sub(r"\s+", " ", page[max(0, m.start() - 200): m.end() + 250]))
+    tried = 0
+    for c in sorted(cand):
+        if "sectional" not in c.lower() or tried >= 3:
+            continue
+        tried += 1
+        u2 = c if c.startswith("http") else RTV + c
+        code2, body = _get(s, u2)
+        kind = "JSON" if body.strip()[:1] in "[{" else "HTML/other"
+        out.append(f"\n  try {u2} -> HTTP {code2}, {len(body)} chars, {kind}\n    " + re.sub(r"\s+", " ", body[:700]))
+    return "\n".join(out)

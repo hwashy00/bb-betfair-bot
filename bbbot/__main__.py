@@ -2110,6 +2110,9 @@ def cmd_atrprobe(cfg: Config) -> None:
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() - _td(days=4)).isoformat())
     url = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--url=")), None)
     crs = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "Uttoxeter")
+    if "--rtv" in sys.argv:  # Harry 19 Dec: ATR blocks servers - try Racing TV
+        print(atrsect.probe_rtv(day, crs))
+        return
     print(atrsect.probe(day, url, crs))
 
 
@@ -2971,6 +2974,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--hda", help="styleclash --similar: match odds home,draw,away e.g. 1.65,4.2,4.8")
     ap.add_argument("--div", help="styleclash: football-data division (default E0)")
     ap.add_argument("--league", help="usshotsdl: Understat league (default EPL)")
+    ap.add_argument("--rtv", action="store_true", help="atrprobe: probe racingtv.com instead")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")
