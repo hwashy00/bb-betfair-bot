@@ -1698,7 +1698,8 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.novice_chase_switch(h, horses, tracks=tuple(sorted(tr)), all_years="--allyears" in sys.argv))
         return
     if "--timebest" in sys.argv:  # Harry 19 Dec: does the best time figure in the race beat the market?
-        print(rules.time_best_test(h, horses, combo="--combo" in sys.argv, pace="--bypace" in sys.argv))
+        print(rules.time_best_test(h, horses, combo="--combo" in sys.argv, pace="--bypace" in sys.argv,
+                                    quality="--quality" in sys.argv))
         return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
@@ -2973,6 +2974,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--chdebut", action="store_true", help="rules: first time over fences (galloping + sharp tracks)")
     ap.add_argument("--allyears", action="store_true", help="rules --nchase: every year 2016+, not just 2023+ racecards")
     ap.add_argument("--nchase", action="store_true", help="rules: novice chase quick switch + pedigree (stiff, 5/5)")
+    ap.add_argument("--quality", action="store_true", help="rules --timebest: rule I split by the quality of the fast run")
     ap.add_argument("--bypace", action="store_true", help="rules --timebest: split time picks by today's predicted pace")
     ap.add_argument("--timebest", action="store_true", help="rules: best time figure in the race v the market")
     ap.add_argument("--baseline", action="store_true", help="rules --pacetest: sharp-track 8/1-20/1 baseline for rule H")

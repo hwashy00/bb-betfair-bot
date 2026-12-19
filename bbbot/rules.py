@@ -2336,7 +2336,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     return "\n".join(x for x in out if x)
 
 
-def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False) -> str:
+def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2370,6 +2370,13 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     ranksim = np.zeros(n, np.int8)
     gapsim = np.full(n, np.nan)       # similar-track pick: seconds better than the 2nd-best similar-track figure
     tscen = np.zeros(n, np.int8)      # Harry 19 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
+    qclose = np.zeros(n, bool)        # the pick's fast similar-track run: won or beaten 5L or less
+    qhot = np.zeros(n, np.int8)       # 1 the horse that beat it won next time, 2 it didn't, 3 pick won itself, 0 unknown
+    runs_by: dict = {}
+    for r_ in rows:
+        for rn in r_["runners"]:
+            if rn.get("horse_id"):
+                runs_by.setdefault(rn["horse_id"], []).append((r_["day"][:10], str(rn.get("position") or "").strip()))
     hsty: dict = {}
     if pace:  # usual position from earlier runs (style on file from 2024): led 1, prominent 2, midfield 3, held up 4
         S4 = {"F": 1, "P": 2, "M": 3, "H": 4}
@@ -2390,15 +2397,17 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
         for r in rows[i_day:j]:  # score today's races from runs BEFORE today
             g_ = _grp(r["course"], "Hurdle")
             field = r["runners"]
-            sc, scs, ids = {}, {}, {}
+            sc, scs, ids, simrun = {}, {}, {}, {}
             for rn in field:
                 hid = rn.get("horse_id")
                 prev = [x for x in figs.get(hid, ()) if x[0] < day][-5:]
                 if prev:
-                    sc[hid] = min(f for _d, f, _g in prev)
-                    sim = [f for _d, f, gg in prev if gg == g_]
+                    sc[hid] = min(x[1] for x in prev)
+                    sim = [x for x in prev if x[2] == g_]
                     if sim:
-                        scs[hid] = min(sim)
+                        bx = min(sim, key=lambda x: x[1])
+                        scs[hid] = bx[1]
+                        simrun[hid] = bx
                 nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
                 i = idx.get((int(day.replace("-", "")), nm))
                 if i is not None:
@@ -2432,9 +2441,19 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                         bestsim[i], ranksim[i] = scs[hid], k + 1
                         if k == 0:
                             gapsim[i] = (scs[os_[1]] - scs[hid]) * r["dist"]
+                            bx = simrun[hid]
+                            qclose[i] = bx[3]
+                            wk = bx[4]
+                            if wk and wk[1] == hid:
+                                qhot[i] = 3  # it WON that race itself
+                            elif wk:  # did the horse that beat it win its NEXT run (before today)?
+                                nxt = [p_ for d2, p_ in runs_by.get(wk[1], ()) if wk[0] < d2 < day][:1]
+                                qhot[i] = 0 if not nxt else (1 if nxt[0] == "1" else 2)
         for r in rows[i_day:j]:  # then add today's runs to the horses' figures
             g_ = _grp(r["course"], "Hurdle")
             d = r["dist"]
+            wn = next((x for x in r["runners"] if str(x.get("position") or "").strip() == "1"), None)
+            wkey = (day, wn.get("horse_id")) if wn else None  # Harry 19 Dec: who beat it - did that winner win again?
             for rn in r["runners"]:
                 th = secs(rn.get("time"))
                 try:
@@ -2443,12 +2462,37 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                     w_ = None
                 if th and w_ and rn.get("horse_id"):
                     fig = r["rating"] + (th / d - r["spf"]) - LB_SPF * (w_ - 154)
-                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_))
+                    pos_ = str(rn.get("position") or "").strip()
+                    try:
+                        ovb = float(str(rn.get("ovr_btn") or rn.get("btn") or "").replace("-", "") or "nan")
+                    except ValueError:
+                        ovb = float("nan")
+                    close_ = pos_ == "1" or (ovb == ovb and ovb <= 5)
+                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_, close_, wkey))
         i_day = j
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if quality:  # Harry 19 Dec: was the fast run a GOOD run - close up, or beaten by a horse that won again?
+        sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
+        out = ["TIMES TEST - RULE I (similar-track pick, clear by 3s+) split by the QUALITY of the fast run it's picked on "
+               "· CLOSE = won it or beaten 5 lengths or less · HOT = the horse that beat it won its next run · 30-min "
+               "Betfair price, 20/1 or shorter · test v held-back tracks",
+               "\nRULE I, all (reference):",
+               ln(band & sim_clear & ~held, "  test", minn=30), ln(band & sim_clear & held, "  HELD-BACK", minn=20)]
+        for lab, m in (("fast run was CLOSE (won / beaten 5L or less)", qclose),
+                       ("fast run was NOT close (beaten more than 5L)", ~qclose),
+                       ("it WON the fast run itself", qhot == 3),
+                       ("beaten in it, the WINNER WON AGAIN next time (hot)", qhot == 1),
+                       ("beaten in it, the winner did NOT win next time", qhot == 2),
+                       ("beaten in it, winner hasn't run since", qhot == 0),
+                       ("CLOSE or HOT (won it / within 5L / winner won again)", qclose | (qhot == 1))):
+            out.append(f"\n{lab}:")
+            out.append(ln(band & sim_clear & m & ~held, "  test", years=False, minn=30))
+            out.append(ln(band & sim_clear & m & held, "  HELD-BACK", minn=20))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if pace:  # Harry 19 Dec: does a strongly-run race suit the horse with the quickest times?
         sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
         SN = {1: "STRONG pace (2+ natural leaders)", 2: "STEADY (one lone leader)", 3: "NO LEADER (likely slow)"}
