@@ -2541,3 +2541,60 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
         out.append(ln((p30 > 9) & (p30 <= 21) & m & ~held, "  8/1-20/1 - test", minn=30))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def time_figs_today(db, hids: set, day: str) -> dict:
+    """Harry 19 Dec rule I (live): for each horse_id in `hids`, its last 5 timed JUMPS runs before `day` as
+    [(figure, track type, close, hot)] - figure as time_best_test (race pace rating + own time behind the winner,
+    weight-adjusted, s/f, minus = quicker); close = won or beaten 5L or less; hot = 3 won it, 1 the winner won its
+    next run, 2 it didn't, 0 not run since."""
+    from .courses import group as _grp
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+    rows = [r for r in race_time_flags(db, tracks=None) if r["code"] in ("H", "C") and r.get("rating") is not None
+            and r["day"][:10] < day]
+    rows.sort(key=lambda r: (r["day"], r["off"]))
+    runs_by: dict = {}
+    for r in rows:
+        for rn in r["runners"]:
+            if rn.get("horse_id"):
+                runs_by.setdefault(rn["horse_id"], []).append((r["day"][:10], str(rn.get("position") or "").strip()))
+    out: dict = {}
+    for r in rows:
+        d = r["dist"]
+        g_ = _grp(r["course"], "Hurdle")
+        wn = next((x for x in r["runners"] if str(x.get("position") or "").strip() == "1"), None)
+        for rn in r["runners"]:
+            hid = rn.get("horse_id")
+            if hid not in hids:
+                continue
+            th = secs(rn.get("time"))
+            try:
+                w_ = float(rn.get("weight_lbs"))
+            except (TypeError, ValueError):
+                w_ = None
+            if not (th and w_):
+                continue
+            fig = r["rating"] + (th / d - r["spf"]) - LB_SPF * (w_ - 154)
+            pos_ = str(rn.get("position") or "").strip()
+            try:
+                ovb = float(str(rn.get("ovr_btn") or rn.get("btn") or "").replace("-", "") or "nan")
+            except ValueError:
+                ovb = float("nan")
+            close_ = pos_ == "1" or (ovb == ovb and ovb <= 5)
+            hot = 0
+            if wn and wn.get("horse_id") == hid:
+                hot = 3
+            elif wn and wn.get("horse_id"):
+                nxt = [p_ for d2, p_ in runs_by.get(wn["horse_id"], ()) if r["day"][:10] < d2 < day][:1]
+                hot = 0 if not nxt else (1 if nxt[0] == "1" else 2)
+            out.setdefault(hid, []).append((fig, g_, close_, hot))
+    return {h: v[-5:] for h, v in out.items()}

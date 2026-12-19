@@ -215,3 +215,17 @@ def test_rule_h_prominent_no_leader_sharp(tmp_path):
     got = sorted(r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='H'"))
     assert got == ["Pace Pal", "Prom Two"]  # prominent at 8/1-20/1; Shorty prominent but 3/1
     assert any("rule H" in s for s in note.sent)
+
+
+def test_rule_i_pick_quickest_similar_track_clear():
+    race = {"g": "sharp", "dist": 16.0,
+            "ids": {"fast": "h1", "slow": "h2", "mid": "h3", "other": "h4"},
+            "figs": {"h1": [(-0.5, "sharp", False, 2), (0.3, "stiff", True, 3)],
+                     "h2": [(0.1, "sharp", True, 3)], "h3": [(-0.2, "sharp", True, 1)], "h4": [(0.0, "stiff", True, 0)]},
+            "sty": {"h1": 1, "h2": 2, "h3": 2, "h4": 1}}
+    runners = {1: "Fast", 2: "Slow", 3: "Mid", 4: "Other"}
+    got = livetest.rule_i_pick(runners, {1: 8.0, 2: 5.0, 3: 4.0, 4: 6.0}, race)
+    assert got and got[0][0] == 1 and abs(got[0][2] - 4.8) < 1e-6 and got[0][3] is False and got[0][5] == "strong"
+    assert livetest.rule_i_pick(runners, {1: 30.0, 2: 5.0, 3: 4.0, 4: 6.0}, race) == []  # bigger than 20/1
+    race["figs"]["h3"] = [(-0.4, "sharp", True, 1)]  # only 1.6s clear now
+    assert livetest.rule_i_pick(runners, {1: 8.0, 2: 5.0, 3: 4.0, 4: 6.0}, race) == []
