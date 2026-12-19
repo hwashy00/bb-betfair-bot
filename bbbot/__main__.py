@@ -1698,7 +1698,7 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.novice_chase_switch(h, horses, tracks=tuple(sorted(tr)), all_years="--allyears" in sys.argv))
         return
     if "--timebest" in sys.argv:  # Harry 19 Dec: does the best time figure in the race beat the market?
-        print(rules.time_best_test(h, horses))
+        print(rules.time_best_test(h, horses, combo="--combo" in sys.argv))
         return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,

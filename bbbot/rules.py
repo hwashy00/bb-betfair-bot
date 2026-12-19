@@ -2336,7 +2336,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     return "\n".join(x for x in out if x)
 
 
-def time_best_test(hist, horse_names: dict) -> str:
+def time_best_test(hist, horse_names: dict, combo: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2368,6 +2368,7 @@ def time_best_test(hist, horse_names: dict) -> str:
     bestsim = np.full(n, np.nan)
     rank = np.zeros(n, np.int8)       # 1 = best figure in the race, 2 = second ...
     ranksim = np.zeros(n, np.int8)
+    gapsim = np.full(n, np.nan)       # similar-track pick: seconds better than the 2nd-best similar-track figure
     gap = np.full(n, np.nan)          # how much better than the 2nd-best figure (seconds over the trip)
     held = np.zeros(n, bool)
 
@@ -2406,10 +2407,13 @@ def time_best_test(hist, horse_names: dict) -> str:
                 if k == 0 and len(order) > 1:
                     gap[i] = (sc[order[1]] - sc[hid]) * r["dist"]
             if len(scs) >= 3:
-                for k, hid in enumerate(sorted(scs, key=lambda h: scs[h])):
+                os_ = sorted(scs, key=lambda h: scs[h])
+                for k, hid in enumerate(os_):
                     i = ids.get(hid)
                     if i is not None:
                         bestsim[i], ranksim[i] = scs[hid], k + 1
+                        if k == 0:
+                            gapsim[i] = (scs[os_[1]] - scs[hid]) * r["dist"]
         for r in rows[i_day:j]:  # then add today's runs to the horses' figures
             g_ = _grp(r["course"], "Hurdle")
             d = r["dist"]
@@ -2427,6 +2431,24 @@ def time_best_test(hist, horse_names: dict) -> str:
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if combo:  # Harry 19 Dec: time pick at SIMILAR tracks that is also CLEAR by 3s+ - by price, on BOTH track sets
+        sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
+        out = ["TIMES TEST - COMBO: time pick at SIMILAR tracks (same track type) that is CLEAR by 3s+ over the next "
+               "best similar-track figure · 30-min Betfair price · test v held-back tracks"]
+        for lab, m in (("SIMILAR-TRACK PICK, CLEAR BY 3s+ (the combo)", sim_clear),
+                       ("similar-track pick, not clear (compare)", (ranksim == 1) & ~sim_clear),
+                       ("similar-track pick, any margin", ranksim == 1),
+                       ("pick clear by 3s+, any track", (rank == 1) & (np.nan_to_num(gap) >= 3))):
+            out.append(f"\n{lab}:")
+            out.append(ln(band & m & ~held, "  20/1 or shorter - test", minn=50))
+            out.append(ln(band & m & held, "  20/1 or shorter - HELD-BACK", minn=30))
+            for lo, hi, pl in ((1, 4, "under 3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1")):
+                pm = ((p30 > 1) & (p30 < 4)) if lo == 1 else ((p30 >= 4) & (p30 <= 9)) if lo == 4 else \
+                    ((p30 > 9) & (p30 <= 21))
+                out.append(ln(pm & m & ~held, f"  {pl} - test", minn=30))
+                out.append(ln(pm & m & held, f"  {pl} - HELD-BACK", minn=20))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     out = ["TIMES TEST - JUMPS, race times on file (last ~12 months) · each runner's BEST weight-adjusted figure from its "
            "last 5 timed runs · 'time pick' = best figure in the race · 30-min Betfair price, 20/1 or shorter · test v "
            "held-back tracks",

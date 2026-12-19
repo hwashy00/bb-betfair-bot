@@ -338,6 +338,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "STRONG PACE" in rules.pace_test(h, {}, loose=True, refine=True, strong=True)
     assert "BASELINE CHECK" in rules.pace_test(h, {}, loose=True, baseline=True)
     assert "TIMES TEST" in rules.time_best_test(h, {})
+    assert "COMBO" in rules.time_best_test(h, {}, combo=True)
 
 
 def test_young_pedigree_runs(tmp_path):
