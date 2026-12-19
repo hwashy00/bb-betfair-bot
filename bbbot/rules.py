@@ -1798,7 +1798,7 @@ def hot_g3(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def race_time_flags(db, tracks=EXETER_GROUP) -> list[dict]:
+def race_time_flags(db, tracks=EXETER_GROUP, flat: bool = False) -> list[dict]:
     """Harry 18 Dec: FAST / AVERAGE / SLOW flag for every jumps race at the stiff tracks with a winning time on file
     (results keep times for the last ~12 months). Per race: seconds per furlong (spf) of the winner. STANDARD = for
     each course + code, a straight line of spf against trip fitted on all its races. GOING ALLOWANCE = per meeting
@@ -1824,7 +1824,9 @@ def race_time_flags(db, tracks=EXETER_GROUP) -> list[dict]:
         rc = _json.loads(raw)
         crs = _clean(str(rc.get("course") or ""))
         c = _code(str(rc.get("type") or ""))
-        if (tracks and crs not in tracks) or c not in ("H", "C", "B"):
+        if c == "F" and "(AW)" in str(rc.get("course") or ""):
+            c = "A"  # Harry 19 Dec: all-weather Flat gets its own standards, apart from turf Flat at the same course
+        if (tracks and crs not in tracks) or c not in (("H", "C", "B", "F", "A") if flat else ("H", "C", "B")):
             continue
         try:
             df = float(str(rc.get("dist_f") or "").rstrip("f"))
@@ -1879,12 +1881,15 @@ def race_time_flags(db, tracks=EXETER_GROUP) -> list[dict]:
         d = meet.get((r["course"], r["day"]), [])
         r["ga"] = sorted(d)[len(d) // 2] if len(d) >= 3 else 0.0
         r["rating"] = None if r["dev"] is None else r["dev"] - r["clsoff"] - r["ga"]
-    rated = sorted(r["rating"] for r in rows if r["rating"] is not None)
-    if rated:
-        lo, hi = rated[len(rated) // 3], rated[2 * len(rated) // 3]
-        for r in rows:
-            x = r["rating"]
-            r["flag"] = "" if x is None else "FAST" if x <= lo else "SLOW" if x >= hi else "average"
+    # thirds worked out separately for jumps and Flat, so adding the Flat leaves the jumps flags unchanged
+    for fam in (("H", "C", "B"), ("F", "A")):
+        rated = sorted(r["rating"] for r in rows if r["rating"] is not None and r["code"] in fam)
+        if rated:
+            lo, hi = rated[len(rated) // 3], rated[2 * len(rated) // 3]
+            for r in rows:
+                if r["code"] in fam:
+                    x = r["rating"]
+                    r["flag"] = "" if x is None else "FAST" if x <= lo else "SLOW" if x >= hi else "average"
     return rows
 
 
@@ -1915,6 +1920,7 @@ def time_flags_report(hist, course: str | None = None, last: int = 25) -> str:
 
 
 LB_SPF = 0.0075  # ~1.5lb a length, a length ~0.2s: each lb carried is worth ~0.0075 seconds per furlong
+LB_SPF_FLAT = 0.013  # Flat: ~3lb a length at 5f, ~2lb at 1m, a length ~0.2s -> ~0.013 s/f a lb (base 9st)
 
 
 def time_weight_rule(hist, horse_names: dict) -> str:
@@ -2040,7 +2046,7 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
             return float(t)
         except ValueError:
             return None
-    rows = race_time_flags(hist.db, tracks=None)
+    rows = race_time_flags(hist.db, tracks=None, flat=True)
     by: dict = {}
     for r in rows:
         for rn in r["runners"]:
@@ -2052,7 +2058,8 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
     out = [f"{card.get('course')} {card.get('off_time')} · {card.get('race_name')} · {card.get('race_class') or ''} · "
            f"{card.get('distance_f') or card.get('dist_f') or ''} · going {card.get('going')}",
            "  each past run: date track trip going class · pos/ran beaten · weight carried · RACE pace vs normal "
-           "(winner) · OWN time vs normal · OWN time weight-adjusted (each lb over 11st = credit) · minus = quicker"
+           "(winner) · OWN time vs normal · OWN time weight-adjusted (each lb over 11st jumps / 9st Flat = credit) · "
+           "minus = quicker · F = turf Flat, A = all-weather"
            + (" · STIFF-TRACK RUNS ONLY" if similar else " · * = stiff track")]
     # Harry 19 Dec: likely pace - each runner's usual position over its last 6 runs with a style (from 2024)
     STY = {"F": 1, "P": 2, "M": 3, "H": 4}
@@ -2102,14 +2109,17 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
                 w_ = float(me.get("weight_lbs"))
             except (TypeError, ValueError):
                 w_ = None
-            race_s = "" if r.get("rating") is None else f"{r['rating'] * d:+.0f}s " + (
-                "FAST" if r["rating"] <= -0.30 else "SLOW" if r["rating"] >= 0.30 else "avg")
+            fl = r["code"] in ("F", "A")
+            cut = 0.12 if fl else 0.30  # Flat races are shorter and closer: +-0.12 s/f is about 3-4 lengths at 6f
+            fmt = "{:+.1f}s" if fl else "{:+.0f}s"
+            race_s = "" if r.get("rating") is None else fmt.format(r['rating'] * d) + " " + (
+                "FAST" if r["rating"] <= -cut else "SLOW" if r["rating"] >= cut else "avg")
             own = own_w = ""
             if r.get("rating") is not None and th:
                 od = r["rating"] + (th / d - r["spf"])
-                own = f"{od * d:+.0f}s"
+                own = fmt.format(od * d)
                 if w_:
-                    own_w = f"{(od - LB_SPF * (w_ - 154)) * d:+.0f}s"
+                    own_w = fmt.format((od - (LB_SPF_FLAT * (w_ - 126) if fl else LB_SPF * (w_ - 154))) * d)
             wst = f"{int(w_ // 14)}st{int(w_ % 14)}" if w_ else "?"
             stf = "*" if r["course"] in EXETER_GROUP else " "
             out.append(f"    {stf}{r['day'][:10]} {r['course'][:10]:<10} {r['code']} {d:>4.1f}f {r['going'][:12]:<12} "
