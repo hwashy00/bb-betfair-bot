@@ -2336,7 +2336,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     return "\n".join(x for x in out if x)
 
 
-def time_best_test(hist, horse_names: dict, combo: bool = False) -> str:
+def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2369,6 +2369,13 @@ def time_best_test(hist, horse_names: dict, combo: bool = False) -> str:
     rank = np.zeros(n, np.int8)       # 1 = best figure in the race, 2 = second ...
     ranksim = np.zeros(n, np.int8)
     gapsim = np.full(n, np.nan)       # similar-track pick: seconds better than the 2nd-best similar-track figure
+    tscen = np.zeros(n, np.int8)      # Harry 19 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
+    hsty: dict = {}
+    if pace:  # usual position from earlier runs (style on file from 2024): led 1, prominent 2, midfield 3, held up 4
+        S4 = {"F": 1, "P": 2, "M": 3, "H": 4}
+        for hid_, d_, st_ in db.execute("SELECT ru.horse_id, ra.date, ru.style FROM runs ru JOIN races2 ra USING(race_id)"
+                                        " WHERE ru.style IN ('F','P','M','H') ORDER BY ra.date"):
+            hsty.setdefault(hid_, []).append((str(d_)[:10], S4[st_]))
     gap = np.full(n, np.nan)          # how much better than the 2nd-best figure (seconds over the trip)
     held = np.zeros(n, bool)
 
@@ -2398,12 +2405,23 @@ def time_best_test(hist, horse_names: dict, combo: bool = False) -> str:
                     ids[hid] = i
             if len(sc) < max(3, len(field) / 2):
                 continue
+            sc_pace = 0
+            if pace:  # same reading as the pace test / rule H (loose: a leader led in 2+ of its last 6 runs)
+                cls_ = {}
+                for rn in field:
+                    prev_s = [v for d_, v in hsty.get(rn.get("horse_id"), ()) if d_ < day][-6:]
+                    if len(prev_s) >= 2:
+                        cls_[rn.get("horse_id")] = 1 if prev_s.count(1) >= 2 else 2
+                if len(cls_) >= max(4, len(field) * 0.6):
+                    nl = sum(1 for c in cls_.values() if c == 1)
+                    sc_pace = 1 if nl >= 2 else 2 if nl == 1 else 3
             order = sorted(sc, key=lambda h: sc[h])
             for k, hid in enumerate(order):
                 i = ids.get(hid)
                 if i is None:
                     continue
                 best[i], rank[i], held[i] = sc[hid], k + 1, holdout(r["course"])
+                tscen[i] = sc_pace
                 if k == 0 and len(order) > 1:
                     gap[i] = (sc[order[1]] - sc[hid]) * r["dist"]
             if len(scs) >= 3:
@@ -2431,6 +2449,20 @@ def time_best_test(hist, horse_names: dict, combo: bool = False) -> str:
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if pace:  # Harry 19 Dec: does a strongly-run race suit the horse with the quickest times?
+        sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
+        SN = {1: "STRONG pace (2+ natural leaders)", 2: "STEADY (one lone leader)", 3: "NO LEADER (likely slow)"}
+        out = ["TIMES TEST - BY TODAY'S PREDICTED PACE: does a strongly run race suit the horse with the quickest "
+               "times? · 30-min Betfair price, 20/1 or shorter · test v held-back tracks"]
+        for lab, m in (("SIMILAR-TRACK PICK, CLEAR BY 3s+ (Rule I candidate)", sim_clear),
+                       ("similar-track pick, any margin", ranksim == 1), ("time pick, any track", rank == 1)):
+            out.append(f"\n{lab}:")
+            for sc_ in (1, 2, 3):
+                out.append(ln(band & m & (tscen == sc_) & ~held, f"  {SN[sc_]} - test", minn=30))
+                out.append(ln(band & m & (tscen == sc_) & held, f"  {SN[sc_]} - HELD-BACK", minn=20))
+            out.append(ln(band & m & (tscen == 0), "  (pace couldn't be read - too few styles)", minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if combo:  # Harry 19 Dec: time pick at SIMILAR tracks that is also CLEAR by 3s+ - by price, on BOTH track sets
         sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
         out = ["TIMES TEST - COMBO: time pick at SIMILAR tracks (same track type) that is CLEAR by 3s+ over the next "
