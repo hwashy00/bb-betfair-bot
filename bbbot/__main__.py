@@ -1390,6 +1390,9 @@ def cmd_livetest(cfg: Config) -> None:
         cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day)
         ped = livetest.pedigree_races(h.db, cards, livetest.sire_table(h.db, day), livetest.sire_flat(h.db, day))
         print(day)
+        if "--all" in sys.argv:  # Harry 19 Dec: every runner, not just the picks
+            print(livetest.all_runners_text(ped))
+            return
         print(livetest.today_text(livetest.rule_e_list(ped), livetest.rule_e_list(ped, stiff=False),
                                   livetest.rule_g_list(ped)))
         return

@@ -207,12 +207,15 @@ def pedigree_races(db, cards: list[dict], agg: dict, flat: dict | None = None) -
         shown = {}
         scores = {}
         flatsh = {}  # rule G: norm name -> (share of sire's stock runs on the Flat, display name)
+        allrn = []  # every runner: (norm name, display name, sire)
         for rn in rc.get("runners") or []:
             s_ = None
             if rn.get("horse_id"):
                 s_ = (db.execute("SELECT sire FROM horsesire WHERE horse_id=?", (rn["horse_id"],)).fetchone()
                       or [None])[0]
             s_ = s_ or rn.get("sire")
+            allrn.append((norm(rn.get("horse")), re.sub(r"\s*\(.*?\)", "", str(rn.get("horse") or "")).strip(),
+                          s_ or "?"))
             if flat and s_ and s_ in flat:
                 flatsh[norm(rn.get("horse"))] = (flat[s_], re.sub(r"\s*\(.*?\)", "", str(rn.get("horse") or "")).strip())
             a = agg.get((s_,) + key) if s_ else None
@@ -226,7 +229,7 @@ def pedigree_races(db, cards: list[dict], agg: dict, flat: dict | None = None) -
             pass
         out.append({"course": crs, "off": off, "scores": scores, "shown": shown, "nov_hrd": nov_hrd,
                     "stiff": crs in STIFF, "kind": "stiff" if crs in STIFF else "gallop" if crs in GALLOP else "sharp",
-                    "flat": flatsh,
+                    "flat": flatsh, "all": allrn,
                     "field": len(rc.get("runners") or []), "name": rname, "time": str(rc.get("off_time") or "")})
     return out
 
@@ -550,3 +553,27 @@ def report(hist) -> str:
     out.append("  EXETER + CHEPSTOW only: " + " · ".join(
         f"{r} {n} bets {w} won {pl:+.1f}pts" for r, (n, w, pl) in sub.items()))
     return "\n".join(out + lines)
+
+
+def all_runners_text(ped: list) -> str:
+    """Harry 19 Dec: every runner in today's novice hurdles at the stiff / galloping / sharp tracks, with its sire, sire
+    score (rule E/F scoring) and the share of the sire's stock runs on the Flat (rule G)."""
+    out = []
+    for r in sorted((r for r in ped if r.get("nov_hrd")), key=lambda r: (r["off"] is None, r["off"] or 0)):
+        when = r["off"].strftime("%H:%M") if r["off"] else r.get("time") or "?"
+        kind = {"stiff": "STIFF (rule E)", "gallop": "GALLOPING (rule F)", "sharp": "SHARP (rule G)"}.get(r.get("kind"), "")
+        out.append(f"{r['course']} {when} · {r.get('name', '')[:50]} · {kind}")
+        rows = []
+        for key, nm, sire in r.get("all", []):
+            sc = r["scores"].get(key)
+            fl = (r.get("flat") or {}).get(key)
+            rows.append((-(sc or 0), nm, sire, sc, fl))
+        best = max((x[3] for x in rows if x[3] is not None), default=None)
+        for _k, nm, sire, sc, fl in sorted(rows):
+            tag = " <- best pedigree" if sc is not None and sc == best else ""
+            tag += " <- FLAT-BRED" if fl and fl[0] >= 0.5 else ""
+            out.append(f"   {nm[:24]:<24} sire {sire[:22]:<22} score {sc:.2f}" if sc is not None else
+                       f"   {nm[:24]:<24} sire {sire[:22]:<22} score  -  ")
+            out[-1] += f"  Flat {fl[0]:.0%}" if fl else "  Flat  -"
+            out[-1] += tag
+    return "\n".join(out) if out else "No novice hurdles at the stiff, galloping or sharp tracks today."

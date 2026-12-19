@@ -180,6 +180,8 @@ def test_rule_g_flat_bred_sharp(tmp_path):
     note = Note()
     lt = livetest.LiveTest(h.db, note, "2026-12-17", [m], [card])
     assert any("RULE G today" in s and "Speedy (100% Flat)" in s for s in note.sent)
+    txt = livetest.all_runners_text(lt.ped)
+    assert "Stout" in txt and "Other Two" in txt and "FLAT-BRED" in txt
     book = {"1.7": {"inplay": False, "runners": {1: (6.0, 9), 2: (5.0, 9), 3: (3.0, 9), 4: (8.0, 9)}}}
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     assert [r[0] for r in h.db.execute("SELECT horse FROM livetest")] == ["Speedy"]
