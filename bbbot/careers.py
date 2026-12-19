@@ -87,3 +87,33 @@ def unpack(raw) -> list[dict]:
 def career(hist, horse_id: str) -> list[dict]:
     row = hist.db.execute("SELECT raw FROM careers WHERE horse_id=?", (horse_id,)).fetchone()
     return unpack(row[0]) if row else []
+
+
+def time_coverage(db, n: int = 3000) -> str:
+    """Harry 19 Dec: do the stored careers (Racing API /v1/horses/{id}/results, back to ~2014) carry each run's
+    finishing TIME? If so we have years of raw times already, not just the last 12 months."""
+    import collections
+    yrs = collections.defaultdict(lambda: [0, 0, 0])  # runs, with own time, with winner/race time
+    sample = None
+    for hid, raw in db.execute("SELECT horse_id, raw FROM careers LIMIT ?", (n,)):
+        for r in unpack(raw):
+            me = r
+            if isinstance(r.get("runners"), list):
+                me = next((x for x in r["runners"] if x.get("horse_id") == hid), r)
+            y = str(r.get("date") or r.get("day") or "")[:4]
+            if not y:
+                continue
+            k = yrs[y]
+            k[0] += 1
+            k[1] += str(me.get("time") or "").strip() not in ("", "-", "None")
+            k[2] += bool(str(r.get("winning_time_detail") or r.get("winning_time") or "").strip())
+            if sample is None:
+                sample = (sorted(r.keys()), sorted(me.keys()) if me is not r else None,
+                          {k_: r.get(k_) for k_ in r if "time" in k_.lower()},
+                          {k_: me.get(k_) for k_ in me if "time" in k_.lower()} if me is not r else None)
+    out = [f"careers checked: {n} horses"]
+    for y in sorted(yrs):
+        a, b, c = yrs[y]
+        out.append(f"  {y}  {a:6d} runs  own time {b / a:4.0%}  race/winning time {c / a:4.0%}")
+    out.append(f"sample run fields: {sample}")
+    return "\n".join(out)

@@ -1651,6 +1651,10 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--careertimes" in sys.argv:  # Harry 19 Dec: do the stored horse careers (2014+) carry finishing times?
+        from . import careers
+        print(careers.time_coverage(h.db))
+        return
     if "--timecheck" in sys.argv:  # Harry 18 Dec: are raw race times in our stored results? coverage + a sample
         import collections
         import json as _json
@@ -2983,6 +2987,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rtv", action="store_true", help="atrprobe: probe racingtv.com instead")
     ap.add_argument("--rtvjs", action="store_true", help="atrprobe: API paths in Racing TV's JavaScript")
     ap.add_argument("--rtvapi", action="store_true", help="atrprobe: Racing TV results data fields")
+    ap.add_argument("--careertimes", action="store_true", help="rules: finishing times in stored careers?")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")
