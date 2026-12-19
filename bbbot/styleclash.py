@@ -25,6 +25,10 @@ MIN_PREV = 6
 STATS = {"shots": "shots", "sot": "shots on target", "fouls": "fouls"}
 FEATS = ["avg", "b1", "home", "t_xg", "o_xga", "t_ppda", "o_ppda", "t_deep", "o_deep_al", "t_fouls", "o_fdrawn",
          "clash_press", "clash_xg"]
+# Harry 19 Dec: Understat down -> same test from football-data alone. Style proxies: corners won/allowed (territory),
+# share of the game's shots (dominance), shots on target per shot (chance quality), fouls committed/drawn, cards
+FEATS_FD = ["avg", "b1", "home", "t_corners", "o_corners_al", "t_dom", "o_dom", "t_acc", "o_acc_al", "t_fouls",
+            "o_fdrawn", "t_cards", "clash_open", "clash_dom"]
 ODDS = ["win_p"]
 
 
@@ -39,11 +43,11 @@ def _num(x):
 def load(db, div: str = "E0") -> list[dict]:
     rows = db.execute(
         """SELECT f.season, f.date, f.home, f.away, f.fthg, f.ftag, f.hs, f.as_, f.hst, f.ast, f.hf, f.af,
-                  f.ph, f.pd, f.pa, f.avh, f.avd, f.ava, x.xgh, x.xga, x.ppdah, x.ppdaa, x.deeph, x.deepa
+                  f.ph, f.pd, f.pa, f.avh, f.avd, f.ava, f.hc, f.ac, f.hy, f.ay, x.xgh, x.xga, x.ppdah, x.ppdaa, x.deeph, x.deepa
            FROM fb f LEFT JOIN xg x ON x.div=f.div AND x.date=f.date AND x.home=f.home AND x.away=f.away
            WHERE f.div=? ORDER BY f.date""", (div,)).fetchall()
     keys = ["season", "date", "home", "away", "hg", "ag", "hs", "as", "hst", "ast", "hf", "af", "ph", "pd", "pa",
-            "avh", "avd", "ava", "xgh", "xga", "ppdah", "ppdaa", "deeph", "deepa"]
+            "avh", "avd", "ava", "hc", "ac", "hy", "ay", "xgh", "xga", "ppdah", "ppdaa", "deeph", "deepa"]
     return [dict(zip(keys, r)) for r in rows]
 
 
@@ -58,21 +62,27 @@ def _win_p(m: dict, side: str):
     return inv[0] / s if side == "h" else inv[2] / s
 
 
-def build(matches: list[dict]) -> list[dict]:
-    """One row per team per match: the team's stats in the match + pre-match profiles of it and its opponent."""
+def build(matches: list[dict], use_xg: bool = True) -> list[dict]:
+    """One row per team per match: the team's stats in the match + pre-match profiles of it and its opponent.
+    use_xg=False: football-data only (no Understat) - xG / pressing / territory are left out, proxies used."""
     hist: dict = defaultdict(lambda: deque(maxlen=N_PREV))
     league = {k: deque(maxlen=380) for k in ("shots", "sot", "fouls")}
     out = []
     for m in matches:
-        vals = [_num(m.get(k)) for k in ("hs", "as", "hst", "ast", "hf", "af", "xgh", "xga", "ppdah", "ppdaa",
-                                          "deeph", "deepa")]
-        if any(v is None for v in vals):
-            continue  # needs both football-data stats and Understat tactics
-        hs, as_, hst, ast, hf, af, xgh, xga, ppdah, ppdaa, deeph, deepa = vals
+        fd = [_num(m.get(k)) for k in ("hs", "as", "hst", "ast", "hf", "af", "hc", "ac", "hy", "ay")]
+        us = [_num(m.get(k)) for k in ("xgh", "xga", "ppdah", "ppdaa", "deeph", "deepa")]
+        if any(v is None for v in fd) or (use_xg and any(v is None for v in us)):
+            continue  # needs the football-data stats (and Understat tactics when use_xg)
+        hs, as_, hst, ast, hf, af, hc, ac, hy, ay = fd
+        xgh, xga, ppdah, ppdaa, deeph, deepa = us if use_xg else (0, 0, 1, 1, 0, 0)
         rec = {"h": {"shots": hs, "shots_al": as_, "sot": hst, "sot_al": ast, "fouls": hf, "fdrawn": af,
-                     "xg": xgh, "xga": xga, "ppda": ppdah, "deep": deeph, "deep_al": deepa},
+                     "xg": xgh, "xga": xga, "ppda": ppdah, "deep": deeph, "deep_al": deepa,
+                     "corners": hc, "corners_al": ac, "cards": hy, "dom": hs / (hs + as_) if hs + as_ else 0.5,
+                     "acc": hst / hs if hs else 0.3, "acc_al": ast / as_ if as_ else 0.3},
                "a": {"shots": as_, "shots_al": hs, "sot": ast, "sot_al": hst, "fouls": af, "fdrawn": hf,
-                     "xg": xga, "xga": xgh, "ppda": ppdaa, "deep": deepa, "deep_al": deeph}}
+                     "xg": xga, "xga": xgh, "ppda": ppdaa, "deep": deepa, "deep_al": deeph,
+                     "corners": ac, "corners_al": hc, "cards": ay, "dom": as_ / (hs + as_) if hs + as_ else 0.5,
+                     "acc": ast / as_ if as_ else 0.3, "acc_al": hst / hs if hs else 0.3}}
         teams = {"h": m["home"], "a": m["away"]}
         lg = {k: (sum(v) / len(v) if len(v) >= 50 else None) for k, v in league.items()}
         prof = {}
@@ -94,7 +104,11 @@ def build(matches: list[dict]) -> list[dict]:
                             "o_fdrawn": op["fdrawn"],
                             # both press hard (low PPDA both sides) -> open, end-to-end game
                             "clash_press": (1 / t["ppda"]) * (1 / op["ppda"]) * 100,
-                            "clash_xg": t["xg"] * op["xga"]})
+                            "clash_xg": t["xg"] * op["xga"],
+                            "t_corners": t["corners"], "o_corners_al": op["corners_al"], "t_dom": t["dom"],
+                            "o_dom": op["dom"], "t_acc": t["acc"], "o_acc_al": op["acc_al"], "t_cards": t["cards"],
+                            # both sides normally take lots of shots -> open game; dominant side v dominant side
+                            "clash_open": t["shots"] * op["shots"] / 100, "clash_dom": t["dom"] * op["dom"]})
                 out.append(row)
         for s in "ha":
             hist[teams[s]].append(rec[s])
@@ -136,33 +150,45 @@ NAMES = {"avg": "team's own average", "b1": "attack x opponent's defence", "home
          "o_ppda": "opponent's pressing (PPDA)", "t_deep": "team's deep completions (territory)",
          "o_deep_al": "opponent's deep completions allowed", "t_fouls": "team's usual fouls",
          "o_fdrawn": "opponent's usual fouls drawn", "clash_press": "CLASH: both teams press hard",
-         "clash_xg": "CLASH: team's xG x opponent's xG allowed", "win_p": "market win chance (Pinnacle)"}
+         "clash_xg": "CLASH: team's xG x opponent's xG allowed", "win_p": "market win chance (Pinnacle)",
+         "t_corners": "team's corners won (territory)", "o_corners_al": "opponent's corners allowed",
+         "t_dom": "team's share of shots (dominance)", "o_dom": "opponent's share of shots",
+         "t_acc": "team's shots on target per shot", "o_acc_al": "opponent's SOT per shot allowed",
+         "t_cards": "team's usual cards", "clash_open": "CLASH: both sides usually shoot a lot (open game)",
+         "clash_dom": "CLASH: both sides usually dominate"}
 
 
 def report(db, div: str = "E0") -> str:
-    rows = build(load(db, div))
+    matches = load(db, div)
+    n_xg = sum(1 for m in matches if _num(m.get("xgh")) is not None)
+    use_xg = n_xg >= 1500
+    feats = FEATS if use_xg else FEATS_FD
+    rows = build(matches, use_xg)
     if not rows:
-        return "no matches with both football-data stats and Understat xG - run fbdl and xgdl first"
+        return (f"no usable matches: {len(matches)} {div} matches in football-data, {n_xg} with Understat xG - "
+                "run fbdl first")
     rows_o = [r for r in rows if r["win_p"] is not None]
     tr = [r for r in rows if r["season"] <= TRAIN_TO]
     te = [r for r in rows if r["season"] > TRAIN_TO]
     tro = [r for r in rows_o if r["season"] <= TRAIN_TO]
     teo = [r for r in rows_o if r["season"] > TRAIN_TO]
     seas = sorted({r["season"] for r in rows})
-    out = [f"STYLE CLASH TEST 1 - {div} · {len(rows) // 2} matches with stats + xG ({seas[0]}-{seas[-1]}) · "
+    out = [("" if use_xg else f"UNDERSTAT xG/PRESSING NOT AVAILABLE ({n_xg} matches have it) - FOOTBALL-DATA ONLY: "
+            "style = corners (territory), share of shots (dominance), shots on target per shot, fouls, cards\n")
+           + f"STYLE CLASH TEST 1 - {div} · {len(rows) // 2} matches with stats ({seas[0]}-{seas[-1]}) · "
            f"fitted on {len({r['season'] for r in tr})} seasons to {TRAIN_TO} ({len(tr) // 2} matches), "
            f"BLIND check on {len({r['season'] for r in te})} later seasons ({len(te) // 2} matches)",
            "profiles = each team's previous 10 league games only. Score = average miss per team per match "
            "(lower = better); 'gap closed' = how much of B0's miss each step removes", ""]
-    tactic_cols = [c for c in FEATS if c not in ("avg", "b1", "home")]
+    tactic_cols = [c for c in feats if c not in ("avg", "b1", "home")]
     for st, label in STATS.items():
         y = np.array([r[f"y_{st}"] for r in te], float)
         yo = np.array([r[f"y_{st}"] for r in teo], float)
         b0 = np.array([r[f"{st}_avg"] for r in te])
         mb1 = fit(tr, st, ["b1", "home"])
-        m1 = fit(tr, st, FEATS)
-        m2 = fit(tro, st, FEATS + ODDS)
-        m1o = fit(tro, st, FEATS)
+        m1 = fit(tr, st, feats)
+        m2 = fit(tro, st, feats + ODDS)
+        m1o = fit(tro, st, feats)
         p_b1, p_m1 = predict(mb1, te, st), predict(m1, te, st)
         p_m1o, p_m2 = predict(m1o, teo, st), predict(m2, teo, st)
         base = float(np.abs(y - y.mean()).mean())
@@ -188,42 +214,34 @@ def report(db, div: str = "E0") -> str:
 
 
 def preview(db, home: str, away: str, div: str = "E0") -> str:
-    """Predicted shots / SOT / fouls for an upcoming match from the latest profiles (model M1, fitted on all seasons)."""
+    """Predicted shots / SOT / fouls for an upcoming match from the latest profiles (model M1, fitted on all seasons).
+    Works by adding the fixture as a dummy last match, so its profiles are built exactly as in the test."""
     matches = load(db, div)
-    rows = build(matches)
-    hist: dict = defaultdict(lambda: deque(maxlen=N_PREV))
-    for m in matches:
-        vals = [_num(m.get(k)) for k in ("hs", "as", "hst", "ast", "hf", "af", "xgh", "xga", "ppdah", "ppdaa",
-                                          "deeph", "deepa")]
-        if any(v is None for v in vals):
-            continue
-        hs, as_, hst, ast, hf, af, xgh, xga, ppdah, ppdaa, deeph, deepa = vals
-        hist[m["home"]].append({"shots": hs, "shots_al": as_, "sot": hst, "sot_al": ast, "fouls": hf, "fdrawn": af,
-                                "xg": xgh, "xga": xga, "ppda": ppdah, "deep": deeph, "deep_al": deepa})
-        hist[m["away"]].append({"shots": as_, "shots_al": hs, "sot": ast, "sot_al": hst, "fouls": af, "fdrawn": hf,
-                                "xg": xga, "xga": xgh, "ppda": ppdaa, "deep": deepa, "deep_al": deeph})
+    n_xg = sum(1 for m in matches if _num(m.get("xgh")) is not None)
+    use_xg = n_xg >= 1500
+    feats = FEATS if use_xg else FEATS_FD
+    names = {m["home"] for m in matches[-400:]} | {m["away"] for m in matches[-400:]}
 
     def find(name):
         n = name.lower()
-        return next((t for t in hist if t.lower() == n), None) or next((t for t in hist if n in t.lower()), None)
+        return next((t for t in names if t.lower() == n), None) or next((t for t in names if n in t.lower()), None)
     th, ta = find(home), find(away)
     if not th or not ta:
         return f"team not found ({home} / {away}) - names as football-data spells them, e.g. 'Man City', 'Tottenham'"
-    recent = rows[-760:]
-    lg = {st: sum(r[f"y_{st}"] for r in recent) / len(recent) for st in STATS}
-    prof = {t: {k: sum(x[k] for x in hist[t]) / len(hist[t]) for k in hist[t][0]} for t in (th, ta)}
-    out = [f"{th} v {ta} - predicted from each side's last {N_PREV} league games (model M1, untested on this match)"]
-    for t, o, home_ in ((th, ta, 1.0), (ta, th, 0.0)):
-        p, q = prof[t], prof[o]
-        row = {"home": home_, "t_xg": p["xg"], "o_xga": q["xga"], "t_ppda": p["ppda"], "o_ppda": q["ppda"],
-               "t_deep": p["deep"], "o_deep_al": q["deep_al"], "t_fouls": p["fouls"], "o_fdrawn": q["fdrawn"],
-               "clash_press": (1 / p["ppda"]) * (1 / q["ppda"]) * 100, "clash_xg": p["xg"] * q["xga"]}
+    dummy = {k: 1 for k in matches[-1]}
+    dummy.update({"season": "9999", "date": "9999-12-31", "home": th, "away": ta, "ph": None, "pd": None, "pa": None,
+                  "avh": None, "avd": None, "ava": None})
+    rows = build(matches + [dummy], use_xg)
+    fx = [r for r in rows if r["date"] == "9999-12-31"]
+    hist = [r for r in rows if r["date"] != "9999-12-31"]
+    if len(fx) != 2:
+        return f"not enough recent games on file for {th} / {ta} (need {MIN_PREV}+ each)"
+    out = [f"{th} v {ta} - predicted from each side's last {N_PREV} league games "
+           f"({'with' if use_xg else 'WITHOUT'} Understat tactics; model M1, a guide not a tested price)"]
+    for r in fx:
         bits = []
         for st, label in STATS.items():
-            allowed = {"shots": "shots_al", "sot": "sot_al", "fouls": "fdrawn"}[st]
-            row[f"{st}_avg"] = p[st]
-            row[f"{st}_b1"] = p[st] * q[allowed] / lg[st]
-            m1 = fit(rows, st, FEATS)
-            bits.append(f"{label} {float(predict(m1, [row], st)[0]):.1f} (own avg {p[st]:.1f})")
-        out.append(f"  {t}: " + " · ".join(bits) + f" · presses PPDA {p['ppda']:.1f} · xG {p['xg']:.2f}")
+            m1 = fit(hist, st, feats)
+            bits.append(f"{label} {float(predict(m1, [r], st)[0]):.1f} (own avg {r[f'{st}_avg']:.1f})")
+        out.append(f"  {r['team']}: " + " · ".join(bits))
     return "\n".join(out)

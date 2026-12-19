@@ -25,7 +25,8 @@ def _db():
                 vals = {"season": season, "div": "E0", "date": date, "home": h, "away": a, "fthg": 1, "ftag": 1,
                         "hs": round(hs), "as_": round(as_), "hst": round(hs / 3), "ast": round(as_ / 3),
                         "hf": round(random.gauss(11, 2)), "af": round(random.gauss(11, 2)),
-                        "ph": 2.2, "pd": 3.4, "pa": 3.3}
+                        "ph": 2.2, "pd": 3.4, "pa": 3.3, "hc": round(hs / 2.5), "ac": round(as_ / 2.5),
+                        "hy": random.randint(0, 4), "ay": random.randint(0, 4)}
                 cols = ",".join(f'"{k}"' for k in vals)
                 db.execute(f"INSERT INTO fb ({cols}) VALUES ({','.join('?' * len(vals))})", list(vals.values()))
                 db.execute("INSERT INTO xg VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -43,3 +44,11 @@ def test_report_runs_and_style_helps():
 def test_preview():
     out = styleclash.preview(_db(), "T1", "T2")
     assert "T1 v T2" in out and "shots on target" in out
+
+
+def test_without_understat():
+    db = _db()
+    db.execute("DELETE FROM xg")
+    out = styleclash.report(db)
+    assert "FOOTBALL-DATA ONLY" in out and "M1 + style clash" in out
+    assert "WITHOUT" in styleclash.preview(db, "T1", "T2")
