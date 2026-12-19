@@ -1506,11 +1506,13 @@ def cmd_rules(cfg: Config) -> None:
         from .pace import RacingApi
         crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "Ascot").lower()
         tm = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--time=")), "")
-        cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), _d.today().isoformat())
+        from datetime import timedelta as _td
+        day_ = (_d.today() + _td(days=1 if "--tomorrow" in sys.argv else 0)).isoformat()  # Harry 19 Dec: tomorrow's card
+        cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day_)
         hits = [c for c in cards if crs_ in str(c.get("course") or "").lower()
                 and (not tm or str(c.get("off_time") or "").lstrip("0").endswith(tm.lstrip("0")))]
         if not hits:
-            print(f"no race found for {crs_} {tm} today - times on the card: " + ", ".join(
+            print(f"no race found for {crs_} {tm} on {day_} - times on the card: " + ", ".join(
                 sorted({str(c.get('off_time')) for c in cards if crs_ in str(c.get('course') or '').lower()})))
             return
         for c in hits:
