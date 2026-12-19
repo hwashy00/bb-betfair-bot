@@ -126,3 +126,34 @@ def probe_rtv(day: str, course: str = "Uttoxeter") -> str:
         kind = "JSON" if body.strip()[:1] in "[{" else "HTML/other"
         out.append(f"\n  try {u2} -> HTTP {code2}, {len(body)} chars, {kind}\n    " + re.sub(r"\s+", " ", body[:700]))
     return "\n".join(out)
+
+
+def probe_rtv_js(day: str) -> str:
+    """Racing TV's pages are an app shell: the data comes from api.racingtv.com. Read the site's own JavaScript (the
+    page's script files) and list the API paths it calls - results, sectionals, race pages."""
+    s = requests.Session()
+    out = []
+    code, html = _get(s, f"{RTV}/results/{day}")
+    srcs = re.findall(r'<script[^>]+src="([^"]+)"', html)
+    srcs = [x if x.startswith("http") else RTV + x for x in srcs if "racingtv" in x or x.startswith("/")]
+    out.append(f"results page HTTP {code} · own script files: {len(srcs)}")
+    out += [f"    {x}" for x in srcs[:12]]
+    found: dict = {}
+    for u in srcs[:6]:
+        c2, js = _get(s, u)
+        out.append(f"  {u[-60:]} -> HTTP {c2}, {len(js)} chars")
+        for m in re.finditer(r'["\'`](/?(?:v\d+/)?[a-z0-9_\-/]*(?:result|sectional|race|meeting|raceiq|tracking)'
+                             r'[a-z0-9_\-/${}.:]*)["\'`]', js, re.I):
+            p = m.group(1)
+            if 4 < len(p) < 120 and "/" in p:
+                found.setdefault(p, re.sub(r"\s+", " ", js[max(0, m.start() - 80): m.end() + 80]))
+        for m in re.finditer(r"sectional", js, re.I):
+            k = "ctx:" + js[max(0, m.start() - 60): m.end() + 60]
+            if len([x for x in found if x.startswith("ctx:")]) < 8:
+                found.setdefault(k, "")
+    paths = [p for p in found if not p.startswith("ctx:")]
+    out.append(f"\nAPI-looking paths in the site's JavaScript: {len(paths)}")
+    out += [f"    {p}" for p in sorted(paths)[:60]]
+    out.append("\n'sectional' in the JavaScript (context):")
+    out += [f"    {re.sub(chr(10), ' ', k[4:])}" for k in found if k.startswith("ctx:")]
+    return "\n".join(out)
