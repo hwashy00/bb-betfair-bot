@@ -22,7 +22,7 @@ def _db():
                 # pressing makes the OPPONENT foul less and shoot less; both pressing -> more shots
                 hs = max(0, random.gauss(13 + 20 / press[h] - 10 / press[a] + 15 / (press[h] * press[a]) * 10, 3))
                 as_ = max(0, random.gauss(11 + 20 / press[a] - 10 / press[h] + 15 / (press[h] * press[a]) * 10, 3))
-                vals = {"season": season, "div": "E0", "date": date, "home": h, "away": a, "fthg": 1, "ftag": 1,
+                vals = {"season": season, "div": "E0", "date": date, "home": h, "away": a, "fthg": int(hs > as_ + 2) + random.randint(0, 1), "ftag": int(as_ > hs + 2),
                         "hs": round(hs), "as_": round(as_), "hst": round(hs / 3), "ast": round(as_ / 3),
                         "hf": round(random.gauss(11, 2)), "af": round(random.gauss(11, 2)),
                         "ph": 2.2, "pd": 3.4, "pa": 3.3, "hc": round(hs / 2.5), "ac": round(as_ / 2.5),
@@ -52,3 +52,8 @@ def test_without_understat():
     out = styleclash.report(db)
     assert "FOOTBALL-DATA ONLY" in out and "M1 + style clash" in out
     assert "WITHOUT" in styleclash.preview(db, "T1", "T2")
+
+
+def test_links_report():
+    out = styleclash.links_report(_db())
+    assert "LINK TEST A" in out and "UNDERDOG SHOTS OVER" in out and "LIFT" in out

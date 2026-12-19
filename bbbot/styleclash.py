@@ -92,7 +92,9 @@ def build(matches: list[dict], use_xg: bool = True) -> list[dict]:
         if prof["h"] and prof["a"] and all(lg.values()):
             for s, o in (("h", "a"), ("a", "h")):
                 t, op = prof[s], prof[o]
+                gl = {"h": _num(m.get("hg")), "a": _num(m.get("ag"))}
                 row = {"season": m["season"], "date": m["date"], "team": teams[s], "opp": teams[o], "side": s,
+                       "gf": gl[s], "ga": gl[o],
                        "home": 1.0 if s == "h" else 0.0, "win_p": _win_p(m, s)}
                 for st in STATS:
                     allowed = {"shots": "shots_al", "sot": "sot_al", "fouls": "fdrawn"}[st]
@@ -244,4 +246,73 @@ def preview(db, home: str, away: str, div: str = "E0") -> str:
             m1 = fit(hist, st, feats)
             bits.append(f"{label} {float(predict(m1, [r], st)[0]):.1f} (own avg {r[f'{st}_avg']:.1f})")
         out.append(f"  {r['team']}: " + " · ".join(bits))
+    return "\n".join(out)
+
+
+def links_report(db, div: str = "E0") -> str:
+    """Harry 19 Dec - bet builder Test A: are the legs LINKED? For each match the favourite (higher de-margined
+    Pinnacle win chance) and the underdog; each side's shots / SOT / fouls line = the half-line nearest our predicted
+    number (model M2, fitted on the early seasons only), so each 'over' is roughly a coin flip on its own.
+    LIFT = P(both legs land) / (P(leg 1) x P(leg 2)). 1.00 = unrelated. Above 1 = they help each other (a bet builder
+    priced as if unrelated would be too BIG - value). Below 1 = they fight each other (avoid). Early seasons and the
+    blind later seasons shown separately - a link only counts if it holds in both."""
+    matches = load(db, div)
+    use_xg = sum(1 for m in matches if _num(m.get("xgh")) is not None) >= 1500
+    feats = (FEATS if use_xg else FEATS_FD) + ODDS
+    rows = [r for r in build(matches, use_xg) if r["win_p"] is not None and r["gf"] is not None]
+    tr = [r for r in rows if r["season"] <= TRAIN_TO]
+    for st in STATS:
+        mdl = fit(tr, st, feats)
+        for r, pr in zip(rows, predict(mdl, rows, st)):
+            r[f"p_{st}"] = float(pr)
+            r[f"line_{st}"] = max(0.5, round(float(pr) - 0.5) + 0.5)
+    # pair the two rows of each match
+    by: dict = {}
+    for r in rows:
+        by.setdefault((r["date"], r["team"] if r["side"] == "h" else r["opp"]), {})[r["side"]] = r
+    games = []
+    for g in by.values():
+        if "h" in g and "a" in g:
+            h, a = g["h"], g["a"]
+            fav, dog = (h, a) if h["win_p"] >= a["win_p"] else (a, h)
+            games.append({"season": h["season"], "fav": fav, "dog": dog, "fav_p": fav["win_p"],
+                          "fav_win": fav["gf"] > fav["ga"]})
+
+    def over(r, st):
+        return r[f"y_{st}"] > r[f"line_{st}"]
+    combos = [("Fav wins + UNDERDOG shots over", lambda g: over(g["dog"], "shots")),
+              ("Fav wins + UNDERDOG shots on target over", lambda g: over(g["dog"], "sot")),
+              ("Fav wins + FAVOURITE shots over", lambda g: over(g["fav"], "shots")),
+              ("Fav wins + FAVOURITE shots on target over", lambda g: over(g["fav"], "sot")),
+              ("Fav wins + FAVOURITE fouls over", lambda g: over(g["fav"], "fouls")),
+              ("Fav wins + UNDERDOG fouls over", lambda g: over(g["dog"], "fouls"))]
+    bands = [("all favourites", 0, 1), ("fav under 55%", 0, .55), ("fav 55-70%", .55, .70), ("fav 70%+", .70, 1)]
+    out = [f"LINK TEST A - {div} · {len(games)} matches · lines = nearest half-line to our predicted number, so each "
+           "'over' is ~50/50 alone",
+           "LIFT = how often both land / (leg 1 x leg 2). 1.00 unrelated · above 1 = legs help each other (bookie "
+           "pricing them as unrelated = too generous) · below 1 = they fight. early = to 2021/22, BLIND = later", ""]
+    for name, leg2 in combos:
+        out.append(name.upper())
+        for bname, lo, hi in bands:
+            cells = []
+            for per, gs in (("early", [g for g in games if g["season"] <= TRAIN_TO]),
+                            ("BLIND", [g for g in games if g["season"] > TRAIN_TO])):
+                gs = [g for g in gs if lo <= g["fav_p"] < hi or (hi == 1 and g["fav_p"] >= lo)]
+                n = len(gs)
+                if n < 80:
+                    cells.append(f"{per} n={n} too few")
+                    continue
+                pa = sum(g["fav_win"] for g in gs) / n
+                pb = sum(leg2(g) for g in gs) / n
+                pab = sum(g["fav_win"] and leg2(g) for g in gs) / n
+                lift = pab / (pa * pb) if pa * pb else 0
+                # rough +- for the lift (binomial on the joint count)
+                se = (pab * (1 - pab) / n) ** 0.5 / (pa * pb) if pa * pb else 0
+                cells.append(f"{per} n={n}: fav win {pa:.0%} · over {pb:.0%} · both {pab:.0%} · LIFT {lift:.2f} "
+                             f"(±{se:.2f})")
+            out.append(f"  {bname:<14} " + "  |  ".join(cells))
+        out.append("")
+    out.append("HOW TO USE: lift 1.15 means the pair lands 15% more often than the two prices multiplied together - "
+               "so fair bet builder odds are ~15% SHORTER than the legs multiplied. If a bookie's bet builder price "
+               "is close to the legs multiplied (or bigger), that pair is the one to use a free bet on.")
     return "\n".join(out)

@@ -2112,6 +2112,9 @@ def cmd_styleclash(cfg: Config) -> None:
         h_, a_ = [x.strip() for x in mt.split(",", 1)]
         print(styleclash.preview(db, h_, a_, div))
         return
+    if "--links" in sys.argv:  # Harry 19 Dec - Test A: are bet builder legs linked (fav wins + shots / SOT / fouls)?
+        print(styleclash.links_report(db, div))
+        return
     print(styleclash.report(db, div))
 
 
