@@ -332,6 +332,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "GOOD TIME CARRYING WEIGHT" in rules.time_weight_rule(h, {})
     assert "PACE TEST" in rules.pace_test(h, {})
     assert "LED IN 2+" in rules.pace_test(h, {}, loose=True)
+    assert "REFINE" in rules.pace_test(h, {}, loose=True, refine=True)
 
 
 def test_young_pedigree_runs(tmp_path):

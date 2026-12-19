@@ -2128,7 +2128,7 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
     return "\n".join(out)
 
 
-def pace_test(hist, horse_names: dict, loose: bool = False) -> str:
+def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2159,6 +2159,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False) -> str:
     jumps = np.zeros(n, bool)
     flat = np.zeros(n, bool)
     held = np.zeros(n, bool)
+    grp = np.zeros(n, "U10")  # Harry 19 Dec refine: track type of the race (stiff / galloping / sharp)
 
     def holdout(course: str) -> bool:
         return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
@@ -2191,11 +2192,32 @@ def pace_test(hist, horse_names: dict, loose: bool = False) -> str:
             if i is None:
                 continue
             scen[i], sty[i], held[i] = sc, c, ho
+            grp[i] = r[5]
             jumps[i] = r[2] in "HC"
             flat[i] = r[2] == "F"
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
+    if refine:  # Harry 19 Dec: where is the jumps no-leader / prominent edge concentrated?
+        base = jumps & (scen == 3) & (sty == 2)
+        out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)" if loose else "LEADER = strict (avg 1.6 or under)"),
+               "PACE TEST - REFINE: JUMPS, NO NATURAL LEADER, back the PROMINENT racers · 30-min Betfair price · "
+               "test tracks v held-back tracks (a split only counts if it holds on both)",
+               ln(base & band & ~held, "ALL (20/1 or shorter) - test tracks", minn=50),
+               ln(base & band & held, "ALL (20/1 or shorter) - HELD-BACK tracks", minn=30),
+               "\nBY TRACK TYPE (20/1 or shorter):"]
+        for g_, lab in (("stiff", "STIFF"), ("galloping", "GALLOPING"), ("sharp", "SHARP")):
+            out.append(ln(base & band & (grp == g_) & ~held, f"  {lab} - test tracks", minn=50))
+            out.append(ln(base & band & (grp == g_) & held, f"  {lab} - HELD-BACK tracks", minn=30))
+        out.append("\nBY PRICE (30 min before the off):")
+        for lo, hi, lab in ((1, 4, "under 3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1")):
+            pm = (p30 > lo) & (p30 <= hi) if lo > 1 else (p30 > 1) & (p30 < 4)
+            if lo == 4:
+                pm = (p30 >= 4) & (p30 <= 9)
+            out.append(ln(base & pm & ~held, f"  {lab} - test tracks", years=True, minn=50))
+            out.append(ln(base & pm & held, f"  {lab} - HELD-BACK tracks", years=True, minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     SN = {1: "STRONG PACE (2+ natural leaders)", 2: "STEADY (one lone leader)", 3: "NO LEADER (likely slow)"}
     STN = {1: "leaders", 2: "prominent", 3: "midfield", 4: "held up"}
     out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)\n" if loose else "LEADER = nearly always leads (avg 1.6 or "
