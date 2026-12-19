@@ -2128,7 +2128,8 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
     return "\n".join(out)
 
 
-def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False, similar: bool = False) -> str:
+def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False, similar: bool = False,
+              shorter: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2166,6 +2167,13 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     hb_tracks: dict = {"J": set(), "F": set()}
     good: dict = {}   # Harry 19 Dec: hid -> [(ord, track type)] jumps runs in a NO-LEADER race where it won / was beaten 5L or less
     todo: list = []   # (i, hid, ord, track type) - runners to check for a similar good run BEFORE this race
+    jwins: dict = {}  # Harry 19 Dec: hid -> [(ord, trip in furlongs)] of its jumps WINS (all years on file)
+    for rid, r in races.items():
+        if r[2] in "HC":
+            for hid, p_, _ov, _st in r[4]:
+                if p_ == 1 and r[8]:
+                    jwins.setdefault(hid, []).append((r[0], float(r[8])))
+    trip = np.zeros(n)
     for rid, r in races.items():
         if len(r[4]) < 5 or r[2] not in "HCF":
             continue
@@ -2199,12 +2207,35 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
                 continue
             scen[i], sty[i], held[i] = sc, c, ho
             grp[i] = r[5]
+            trip[i] = float(r[8] or 0)
             todo.append((i, hid, r[0], r[5]))
             jumps[i] = r[2] in "HC"
             flat[i] = r[2] == "F"
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
+    if shorter:  # Harry 19 Dec: prominent in a no-leader jumps race + has WON over a SHORTER trip (speed to quicken)
+        won_sh = np.zeros(n, bool)
+        won_any = np.zeros(n, bool)
+        for i, hid, od, _g in todo:
+            prev = [d for o2, d in jwins.get(hid, ()) if o2 < od]
+            won_any[i] = bool(prev)
+            won_sh[i] = trip[i] > 0 and any(d <= trip[i] - 2 for d in prev)
+        base = jumps & (scen == 3) & (sty == 2)
+        sb = (grp == "sharp") & (p30 > 9) & (p30 <= 21)
+        out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)" if loose else "LEADER = strict (avg 1.6 or under)"),
+               "PACE TEST - JUMPS, NO NATURAL LEADER, PROMINENT racers: HAS IT WON OVER A SHORTER TRIP? = an earlier "
+               "jumps WIN at least 2f shorter than today (speed for a slow-run race) · 30-min Betfair price · test v "
+               "held-back tracks"]
+        for title, m0, mn in (("\nALL TRACKS, 20/1 or shorter:", band, (50, 30)),
+                              ("\nSHARP TRACKS, 8/1-20/1 (the Rule H candidate):", sb, (30, 20))):
+            out.append(title)
+            for lab, m in (("WON OVER 2f+ SHORTER", won_sh), ("won before, but not 2f+ shorter", won_any & ~won_sh),
+                           ("never won over jumps", ~won_any)):
+                out.append(ln(base & m0 & m & ~held, f"  {lab} - test tracks", years=True, minn=mn[0]))
+                out.append(ln(base & m0 & m & held, f"  {lab} - HELD-BACK tracks", years=True, minn=mn[1]))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if similar:  # Harry 19 Dec: prominent in a no-leader jumps race + has RUN WELL in similar conditions before
         sim = np.zeros(n, bool)
         for i, hid, od, g_ in todo:
