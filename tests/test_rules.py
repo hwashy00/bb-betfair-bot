@@ -341,6 +341,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "COMBO" in rules.time_best_test(h, {}, combo=True)
     assert "PREDICTED PACE" in rules.time_best_test(h, {}, pace=True)
     assert "QUALITY" in rules.time_best_test(h, {}, quality=True)
+    assert "FLAT TIMES" in rules.flat_time_test(h, {})
 
 
 def test_young_pedigree_runs(tmp_path):

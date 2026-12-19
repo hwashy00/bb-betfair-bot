@@ -2598,3 +2598,125 @@ def time_figs_today(db, hids: set, day: str) -> dict:
                 hot = 0 if not nxt else (1 if nxt[0] == "1" else 2)
             out.setdefault(hid, []).append((fig, g_, close_, hot))
     return {h: v[-5:] for h, v in out.items()}
+
+
+def flat_time_test(hist, horse_names: dict) -> str:
+    """Harry 19 Dec: the rule I idea on the FLAT. Each runner's figure for a past run = race pace rating (winner v the
+    course+surface/trip standard, after class + the day's going) + its own time behind the winner, weight-adjusted
+    (LB_SPF_FLAT s/f a lb over 9st). Today: each runner's best figure from its last 5 timed Flat runs before today
+    ('time pick'), and the version using only runs on the SAME SURFACE and TRACK TYPE ('similar-track pick'). Needs
+    3+ runners with a figure and half the field. Split turf v all-weather, sprints (up to 6.5f) v 7f+, and by how
+    clear the pick is (1s+, 2s+). 30-min Betfair price, 20/1 or shorter, test v held-back tracks."""
+    import hashlib
+    from .courses import group as _grp
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+
+    def tkey(r):  # similar = same surface + same track type
+        c = r["code"]
+        return c, _grp(r["course"] + (" (AW)" if c == "A" else ""), "Flat")
+    rows = [r for r in race_time_flags(db, tracks=None, flat=True) if r["code"] in ("F", "A") and r.get("rating") is not None]
+    rows.sort(key=lambda r: (r["day"], r["off"]))
+    figs: dict = {}
+    rank = np.zeros(n, np.int8)
+    ranksim = np.zeros(n, np.int8)
+    gap = np.full(n, np.nan)
+    gapsim = np.full(n, np.nan)
+    aw = np.zeros(n, bool)
+    sprint = np.zeros(n, bool)
+    held = np.zeros(n, bool)
+    scored = np.zeros(n, bool)
+
+    def holdout(course: str) -> bool:
+        return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
+    i_day = 0
+    while i_day < len(rows):
+        day = rows[i_day]["day"][:10]
+        j = i_day
+        while j < len(rows) and rows[j]["day"][:10] == day:
+            j += 1
+        for r in rows[i_day:j]:
+            k_ = tkey(r)
+            field = r["runners"]
+            sc, scs, ids = {}, {}, {}
+            for rn in field:
+                hid = rn.get("horse_id")
+                prev = [x for x in figs.get(hid, ()) if x[0] < day][-5:]
+                if prev:
+                    sc[hid] = min(x[1] for x in prev)
+                    sim = [x[1] for x in prev if x[2] == k_]
+                    if sim:
+                        scs[hid] = min(sim)
+                nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
+                i = idx.get((int(day.replace("-", "")), nm))
+                if i is not None:
+                    ids[hid] = i
+            if len(sc) < max(3, len(field) / 2):
+                continue
+            order = sorted(sc, key=lambda h: sc[h])
+            for k, hid in enumerate(order):
+                i = ids.get(hid)
+                if i is None:
+                    continue
+                rank[i], held[i], scored[i] = k + 1, holdout(r["course"]), True
+                aw[i], sprint[i] = r["code"] == "A", r["dist"] <= 6.5
+                if k == 0 and len(order) > 1:
+                    gap[i] = (sc[order[1]] - sc[hid]) * r["dist"]
+            if len(scs) >= 3:
+                os_ = sorted(scs, key=lambda h: scs[h])
+                for k, hid in enumerate(os_):
+                    i = ids.get(hid)
+                    if i is not None:
+                        ranksim[i] = k + 1
+                        if k == 0:
+                            gapsim[i] = (scs[os_[1]] - scs[hid]) * r["dist"]
+        for r in rows[i_day:j]:
+            k_ = tkey(r)
+            d = r["dist"]
+            for rn in r["runners"]:
+                th = secs(rn.get("time"))
+                try:
+                    w_ = float(rn.get("weight_lbs"))
+                except (TypeError, ValueError):
+                    w_ = None
+                if th and w_ and rn.get("horse_id"):
+                    fig = r["rating"] + (th / d - r["spf"]) - LB_SPF_FLAT * (w_ - 126)
+                    figs.setdefault(rn["horse_id"], []).append((day, fig, k_))
+        i_day = j
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 > 1) & (p30 <= 21) & scored
+    gs, g_ = np.nan_to_num(gapsim), np.nan_to_num(gap)
+    out = ["FLAT TIMES TEST - rule I idea on the Flat · figures weight-adjusted (9st base) · 30-min Betfair price, "
+           "20/1 or shorter · test v held-back tracks · times on file for the last ~12 months"]
+
+    def blk(title, m):
+        out.append(f"\n{title}:")
+        out.append(ln(band & m & ~held, "  test", years=False, minn=30))
+        out.append(ln(band & m & held, "  HELD-BACK", minn=20))
+    blk("time pick, any track (reference)", rank == 1)
+    blk("SIMILAR-TRACK PICK (same surface + track type), any margin", ranksim == 1)
+    blk("similar-track pick, 1s+ clear", (ranksim == 1) & (gs >= 1))
+    blk("similar-track pick, 2s+ clear", (ranksim == 1) & (gs >= 2))
+    blk("time pick, any track, 1s+ clear", (rank == 1) & (g_ >= 1))
+    for lab, m in (("TURF", ~aw), ("ALL-WEATHER", aw)):
+        for lab2, m2 in (("sprints 5-6f", sprint), ("7f+", ~sprint)):
+            blk(f"similar-track pick 1s+ clear - {lab} {lab2}", (ranksim == 1) & (gs >= 1) & m & m2)
+    sim1 = (ranksim == 1) & (gs >= 1)
+    blk("similar-track pick 1s+ clear - 8/1-20/1 only", sim1 & (p30 > 9))
+    blk("similar-track pick 1s+ clear - up to 8/1", sim1 & (p30 <= 9))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

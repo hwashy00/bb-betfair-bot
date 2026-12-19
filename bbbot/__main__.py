@@ -1699,6 +1699,9 @@ def cmd_rules(cfg: Config) -> None:
         tr = rules.NCH_HOLDOUT if "--holdout" in sys.argv else rules.NCH_TEST
         print(rules.novice_chase_switch(h, horses, tracks=tuple(sorted(tr)), all_years="--allyears" in sys.argv))
         return
+    if "--flattimes" in sys.argv:  # Harry 19 Dec: the rule I idea on the Flat
+        print(rules.flat_time_test(h, horses))
+        return
     if "--timebest" in sys.argv:  # Harry 19 Dec: does the best time figure in the race beat the market?
         print(rules.time_best_test(h, horses, combo="--combo" in sys.argv, pace="--bypace" in sys.argv,
                                     quality="--quality" in sys.argv))
@@ -2976,6 +2979,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--chdebut", action="store_true", help="rules: first time over fences (galloping + sharp tracks)")
     ap.add_argument("--allyears", action="store_true", help="rules --nchase: every year 2016+, not just 2023+ racecards")
     ap.add_argument("--nchase", action="store_true", help="rules: novice chase quick switch + pedigree (stiff, 5/5)")
+    ap.add_argument("--flattimes", action="store_true", help="rules: rule I time test on the Flat")
     ap.add_argument("--quality", action="store_true", help="rules --timebest: rule I split by the quality of the fast run")
     ap.add_argument("--bypace", action="store_true", help="rules --timebest: split time picks by today's predicted pace")
     ap.add_argument("--timebest", action="store_true", help="rules: best time figure in the race v the market")
