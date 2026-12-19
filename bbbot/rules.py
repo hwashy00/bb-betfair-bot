@@ -2126,3 +2126,87 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
                        f"C{r['cls'] or '?'} · {pos}/{ru} {me.get('btn') or '-'}L · {wst} · race {race_s or '-'} · "
                        f"own {own or '-'} · own w/adj {own_w or '-'}")
     return "\n".join(out)
+
+
+def pace_test(hist, horse_names: dict) -> str:
+    """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
+    position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
+    <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
+    For each pace x running style: winners vs the market's expectation (A/E) and ROI at the 30-min Betfair price,
+    20/1 or shorter. Jumps and Flat separately; about a quarter of the tracks held back (fixed by name) for a blind
+    check. Style is on file from 2024, so this covers mid-2024 on."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    names = {}
+    for hid, sq in seqs.items():
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+    STY = {"F": 1, "P": 2, "M": 3, "H": 4}
+    hstyles: dict = {}
+    for rid, r in races.items():
+        for hid, _p, _o, st in r[4]:
+            if st in STY:
+                hstyles.setdefault(hid, []).append((r[0], STY[st]))
+    for v in hstyles.values():
+        v.sort()
+    scen = np.zeros(n, np.int8)  # 1 strong, 2 steady (lone leader), 3 no leader
+    sty = np.zeros(n, np.int8)   # 1 leads, 2 prominent, 3 midfield, 4 held up
+    jumps = np.zeros(n, bool)
+    flat = np.zeros(n, bool)
+    held = np.zeros(n, bool)
+
+    def holdout(course: str) -> bool:
+        return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
+    hb_tracks: dict = {"J": set(), "F": set()}
+    for rid, r in races.items():
+        if len(r[4]) < 5 or r[2] not in "HCF":
+            continue
+        cls_ = {}
+        for hid, *_ in r[4]:
+            prev = [v for dd, v in hstyles.get(hid, ()) if dd < r[0]]
+            if len(prev) >= 2:
+                a = sum(prev[-6:]) / len(prev[-6:])
+                cls_[hid] = 1 if a <= 1.6 else 2 if a < 2.5 else 3 if a < 3.3 else 4
+        if len(cls_) < max(4, len(r[4]) * 0.6):
+            continue  # pace can't be read if too few runners have a known style
+        nl = sum(1 for c in cls_.values() if c == 1)
+        sc = 1 if nl >= 2 else 2 if nl == 1 else 3
+        ho = holdout(r[6])
+        if ho:
+            hb_tracks["F" if r[2] == "F" else "J"].add(r[6])
+        for hid, c in cls_.items():
+            dn = names.get((rid, hid))
+            if not dn:
+                continue
+            i = idx.get((int(dn[0].replace("-", "")), dn[1]))
+            if i is None:
+                continue
+            scen[i], sty[i], held[i] = sc, c, ho
+            jumps[i] = r[2] in "HC"
+            flat[i] = r[2] == "F"
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 > 1) & (p30 <= 21)
+    SN = {1: "STRONG PACE (2+ natural leaders)", 2: "STEADY (one lone leader)", 3: "NO LEADER (likely slow)"}
+    STN = {1: "leaders", 2: "prominent", 3: "midfield", 4: "held up"}
+    out = [f"PACE TEST - pace read before the race from each runner's usual position · 30-min Betfair price, 20/1 or "
+           f"shorter · A/E = winners / what the market expected (above 1 = the market underrates them)",
+           f"  held-back tracks (blind check): jumps {', '.join(sorted(hb_tracks['J'])) or '-'} · Flat "
+           f"{', '.join(sorted(hb_tracks['F'])) or '-'}"]
+    for cname, cm in (("JUMPS (hurdles + chases)", jumps), ("FLAT (turf + all-weather)", flat)):
+        out.append(f"\n{cname}")
+        out.append(ln(band & cm & (scen > 0) & ~held, "every runner, test tracks (baseline)", minn=50))
+        for sc in (1, 2, 3):
+            out.append(f"  {SN[sc]}: races' share of runners "
+                       f"{(cm & (scen == sc)).sum() / max(1, (cm & (scen > 0)).sum()):.0%}")
+            for s_ in (1, 2, 3, 4):
+                m = band & cm & (scen == sc) & (sty == s_)
+                out.append(ln(m & ~held, f"  {STN[s_]} - test tracks", minn=50))
+                out.append(ln(m & held, f"  {STN[s_]} - HELD-BACK tracks", minn=30))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
