@@ -551,3 +551,31 @@ def _report(hist, since: str, title: str) -> str:
             if table == "bsppaper" and dec == "bet" and n:
                 parts += _tag_lines(hist, since)
     return f"{title} (1pt at BSP, 2% commission) – " + (" | ".join(parts) or "nothing settled yet")
+
+
+def bets_text(hist, since: str = NEW_RULES) -> str:
+    """Harry 19 Dec: every paper bet the three bots made since `since`, one line each, with the result."""
+    names = {"value": "🤖 VALUE paper bets (old model's picks after the skip rules)",
+             "holdup": "🐢 HELD-UP + LATE MONEY paper bets (held-up jumper, 10%+ shorter 10 min -> 1 min, 30/1 or under)",
+             "flat": "🏇 FLAT paper bets (GB Class 5-7 Flat list)"}
+    out = [f"PAPER BETS since {since} - 1pt at BSP, 2% commission · pending = no result yet"]
+    for kind, table in TABLES.items():
+        try:
+            rows = hist.db.execute(f"SELECT day, race_id, horse_id, horse, race, p10, p1, bsp FROM {table}"
+                                   " WHERE decision='bet' AND day >= ? ORDER BY day, race", (since,)).fetchall()
+        except Exception:  # noqa: BLE001
+            continue
+        settled = {(d, h): (w, pl) for d, h, _dec, w, pl, _p1 in _settled_rows(hist, table, ("bet",), since)}
+        tot, n, wins = 0.0, 0, 0
+        out.append(f"\n{names[kind]}: {len(rows)} bets")
+        for day, _rid, hid, horse, race, p10, p1, bsp in rows:
+            s = settled.get((day, hid))
+            res = "pending" if not s else ("WON" if s[0] else "lost") + f" {s[1]:+.1f}pt"
+            if s:
+                n += 1
+                wins += s[0]
+                tot += s[1]
+            out.append(f"  {day} {race or ''} {horse} · 10m {p10 or '-'} → 1m {p1 or '-'} · BSP {bsp or '-'} · {res}")
+        if n:
+            out.append(f"  = {n} settled · {wins} won · {tot:+.1f}pt (ROI {tot / n:+.0%})")
+    return "\n".join(out)

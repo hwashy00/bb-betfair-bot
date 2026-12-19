@@ -1315,6 +1315,11 @@ def cmd_bspbot(cfg: Config) -> None:
         print(txt)
         Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(txt)
         return
+    if "--bets" in sys.argv:  # Harry 19 Dec: every paper bet since the new rules (or --day=YYYY-MM-DD), one line each
+        from .bspbot import NEW_RULES, bets_text
+        since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), NEW_RULES)
+        print(bets_text(History(str(base / "history.sqlite")), since))
+        return
     if "--report" in sys.argv:  # Harry 19 Dec: the old value model's results (logged list + paper bets), no Betfair
         from . import values
         from .bspbot import report as bsp_report
@@ -2938,6 +2943,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--horse", help="rules --racedive: horse name")
     ap.add_argument("--n", help="rules --racedive: how many recent races")
     ap.add_argument("--match", help="styleclash: upcoming match 'Home,Away' - predicted shots / SOT / fouls")
+    ap.add_argument("--bets", action="store_true", help="bspbot: every paper bet since the new rules, one line each")
     ap.add_argument("--hda", help="styleclash --similar: match odds home,draw,away e.g. 1.65,4.2,4.8")
     ap.add_argument("--div", help="styleclash: football-data division (default E0)")
     ap.add_argument("--league", help="usshotsdl: Understat league (default EPL)")
