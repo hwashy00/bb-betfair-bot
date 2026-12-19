@@ -57,3 +57,8 @@ def test_without_understat():
 def test_links_report():
     out = styleclash.links_report(_db())
     assert "LINK TEST A" in out and "UNDERDOG SHOTS OVER" in out and "LIFT" in out
+
+
+def test_similar():
+    out = styleclash.similar_report(_db(), "T1", "T2", k=60, odds="1.8,3.8,4.5")
+    assert "most similar past" in out and "WIN + T1 SOT OVER" in out and "closest examples" in out

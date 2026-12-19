@@ -316,3 +316,90 @@ def links_report(db, div: str = "E0") -> str:
                "so fair bet builder odds are ~15% SHORTER than the legs multiplied. If a bookie's bet builder price "
                "is close to the legs multiplied (or bigger), that pair is the one to use a free bet on.")
     return "\n".join(out)
+
+
+def similar_report(db, home: str, away: str, div: str = "E0", k: int = 150, odds: str = "") -> str:
+    """Harry 19 Dec: find the past matches that looked most like this one before kick-off and show what happened.
+    Each side described by its last 10 league games (attack v defence shots and SOT, share of shots, SOT per shot,
+    corners, fouls; + pressing and xG when Understat is there; + the match odds if given as --hda=H,D,A).
+    Nearest k past matches by those numbers (all scaled to the same size), home side v home side."""
+    matches = load(db, div)
+    use_xg = sum(1 for m in matches if _num(m.get("xgh")) is not None) >= 1500
+    names = {m["home"] for m in matches[-400:]} | {m["away"] for m in matches[-400:]}
+
+    def find(name):
+        n = name.lower()
+        return next((t for t in names if t.lower() == n), None) or next((t for t in names if n in t.lower()), None)
+    th, ta = find(home), find(away)
+    if not th or not ta:
+        return f"team not found ({home} / {away}) - names as football-data spells them, e.g. 'Man City', 'Tottenham'"
+    dummy = {kk: 1 for kk in matches[-1]}
+    o = [x.strip() for x in odds.split(",")] if odds else []
+    dummy.update({"season": "9999", "date": "9999-12-31", "home": th, "away": ta,
+                  "ph": o[0] if len(o) == 3 else None, "pd": o[1] if len(o) == 3 else None,
+                  "pa": o[2] if len(o) == 3 else None, "avh": None, "avd": None, "ava": None})
+    rows = build(matches + [dummy], use_xg)
+    pair: dict = {}
+    for r in rows:
+        pair.setdefault((r["date"], r["team"] if r["side"] == "h" else r["opp"]), {})[r["side"]] = r
+    games = [g for g in pair.values() if "h" in g and "a" in g]
+    fx = next((g for g in games if g["h"]["date"] == "9999-12-31"), None)
+    if not fx:
+        return f"not enough recent games on file for {th} / {ta} (need {MIN_PREV}+ each)"
+    past = [g for g in games if g["h"]["date"] != "9999-12-31" and g["h"]["gf"] is not None]
+
+    def vec(g):
+        h, a = g["h"], g["a"]
+        v = [h["shots_b1"], h["sot_b1"], a["shots_b1"], a["sot_b1"], h["t_dom"], a["t_dom"], h["t_acc"], a["t_acc"],
+             h["t_corners"], a["t_corners"], h["t_fouls"], a["t_fouls"]]
+        if use_xg:
+            v += [h["t_ppda"], a["t_ppda"], h["t_xg"], a["t_xg"]]
+        return v
+    use_odds = fx["h"]["win_p"] is not None
+    X = np.array([vec(g) for g in past], float)
+    mu, sd = X.mean(0), X.std(0)
+    sd[sd == 0] = 1
+    Z = (X - mu) / sd
+    z0 = (np.array(vec(fx), float) - mu) / sd
+    d = ((Z - z0) ** 2).sum(1)
+    if use_odds:  # the market's view of strength counts as much as three of the style numbers
+        wp = np.array([g["h"]["win_p"] if g["h"]["win_p"] is not None else np.nan for g in past])
+        sdw = np.nanstd(wp) or 0.1
+        d = d + 3 * np.nan_to_num(((wp - fx["h"]["win_p"]) / sdw) ** 2, nan=25.0)
+    near = [past[i] for i in np.argsort(d)[:k]]
+    n = len(near)
+
+    def pct(f):
+        return sum(1 for g in near if f(g)) / n
+
+    hw, dr, aw = pct(lambda g: g["h"]["gf"] > g["h"]["ga"]), pct(lambda g: g["h"]["gf"] == g["h"]["ga"]), \
+        pct(lambda g: g["h"]["gf"] < g["h"]["ga"])
+    out = [f"{th} v {ta} - the {n} most similar past {div} matches (home side like {th} now, away side like {ta} "
+           f"now, judged on each side's last {N_PREV} games" + (" + pressing/xG" if use_xg else ", no pressing data")
+           + (" + these match odds" if use_odds else "; add --hda=H,D,A (match odds) to match on strength too") + ")",
+           f"  this match - {th}: shots {fx['h']['shots_avg']:.1f} SOT {fx['h']['sot_avg']:.1f} share of shots "
+           f"{fx['h']['t_dom']:.0%} · {ta}: shots {fx['a']['shots_avg']:.1f} SOT {fx['a']['sot_avg']:.1f} share "
+           f"{fx['a']['t_dom']:.0%}" + (f" · {th} win chance {fx['h']['win_p']:.0%}" if use_odds else ""),
+           f"  RESULT in those matches: home win {hw:.0%} · draw {dr:.0%} · away win {aw:.0%} · over 2.5 goals "
+           f"{pct(lambda g: g['h']['gf'] + g['h']['ga'] > 2.5):.0%} · both scored "
+           f"{pct(lambda g: g['h']['gf'] > 0 and g['h']['ga'] > 0):.0%}"]
+    for side, nm in (("h", th), ("a", ta)):
+        sot = [g[side]["y_sot"] for g in near]
+        out.append(f"  {nm}-type SHOTS ON TARGET: average {sum(sot) / n:.1f} · over 3.5 "
+                   f"{pct(lambda g: g[side]['y_sot'] > 3.5):.0%} · over 4.5 {pct(lambda g: g[side]['y_sot'] > 4.5):.0%}"
+                   f" · over 5.5 {pct(lambda g: g[side]['y_sot'] > 5.5):.0%} · over 6.5 "
+                   f"{pct(lambda g: g[side]['y_sot'] > 6.5):.0%} · shots average "
+                   f"{sum(g[side]['y_shots'] for g in near) / n:.1f} · fouls average "
+                   f"{sum(g[side]['y_fouls'] for g in near) / n:.1f}")
+    out.append(f"  {th} WIN + {th} SOT OVER (both together, and the link = together / (win x over)):")
+    for line in (3.5, 4.5, 5.5, 6.5):
+        po = pct(lambda g: g["h"]["y_sot"] > line)
+        pj = pct(lambda g: g["h"]["gf"] > g["h"]["ga"] and g["h"]["y_sot"] > line)
+        lift = pj / (hw * po) if hw * po else 0
+        out.append(f"     over {line}: together {pj:.0%} -> fair bet builder odds {1 / pj if pj else 0:.2f} · "
+                   f"link {lift:.2f}")
+    out.append("  closest examples: " + " · ".join(
+        f"{g['h']['date'][:7]} {g['h']['team']} {int(g['h']['gf'])}-{int(g['h']['ga'])} {g['a']['team']} "
+        f"(SOT {int(g['h']['y_sot'])}-{int(g['a']['y_sot'])})" for g in near[:6]))
+    out.append(f"  (with {n} matches every % is about ±{100 * (0.25 / n) ** 0.5:.0f} points - a guide, not exact)")
+    return "\n".join(out)

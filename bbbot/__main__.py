@@ -2110,6 +2110,10 @@ def cmd_styleclash(cfg: Config) -> None:
     mt = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--match=")), "")
     if mt:
         h_, a_ = [x.strip() for x in mt.split(",", 1)]
+        if "--similar" in sys.argv:  # Harry 19 Dec: past matches that looked like this one - what happened
+            od = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--hda=")), "")
+            print(styleclash.similar_report(db, h_, a_, div, odds=od))
+            return
         print(styleclash.preview(db, h_, a_, div))
         return
     if "--links" in sys.argv:  # Harry 19 Dec - Test A: are bet builder legs linked (fav wins + shots / SOT / fouls)?
@@ -2928,6 +2932,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--horse", help="rules --racedive: horse name")
     ap.add_argument("--n", help="rules --racedive: how many recent races")
     ap.add_argument("--match", help="styleclash: upcoming match 'Home,Away' - predicted shots / SOT / fouls")
+    ap.add_argument("--hda", help="styleclash --similar: match odds home,draw,away e.g. 1.65,4.2,4.8")
     ap.add_argument("--div", help="styleclash: football-data division (default E0)")
     ap.add_argument("--league", help="usshotsdl: Understat league (default EPL)")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
