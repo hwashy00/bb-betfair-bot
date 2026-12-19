@@ -294,8 +294,12 @@ class Bot:
                     price_projection=f.price_projection(price_data=f.price_data(sp_available=True))):
                 for r in b.runners:
                     sp = getattr(getattr(r, "sp", None), "actual_sp", None)
-                    if sp and sp > 1:
-                        out[(b.market_id, r.selection_id)] = float(sp)
+                    try:  # Betfair sends 'NaN' / 'Infinity' as TEXT before the SP is known (19 Dec: crashed every step)
+                        sp = float(sp)
+                    except (TypeError, ValueError):
+                        continue
+                    if sp == sp and 1 < sp < 10000:
+                        out[(b.market_id, r.selection_id)] = sp
         return out
 
     def load(self) -> list[dict]:
@@ -349,6 +353,13 @@ class Bot:
 
     def step(self, picks: list[dict], now: datetime) -> bool:
         """One pass. Returns True while there is still something to do."""
+        # 19 Dec: the live test runs FIRST and on its own - a BSP error used to abort the whole step every 20s,
+        # so the live test took 30-min prices for only 4 races all day
+        if getattr(self, "live", None):
+            try:
+                self.live.step(now, self.prices)
+            except Exception:  # noqa: BLE001
+                log.exception("bspbot: livetest step")
         for p in picks:
             if p.get("_dirty"):
                 self.save(p)
@@ -376,17 +387,15 @@ class Bot:
         want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
                     and now < p["start"] + GIVE_UP_BSP]
         if want_bsp:
-            sps = self.bsps(sorted({p["market_id"] for p in want_bsp}))
-            for p in want_bsp:
-                sp = sps.get((p["market_id"], p["sel"]))
-                if sp:
-                    p["bsp"] = sp
-                    self.save(p)
-        if getattr(self, "live", None):
             try:
-                self.live.step(now, self.prices)
+                sps = self.bsps(sorted({p["market_id"] for p in want_bsp}))
+                for p in want_bsp:
+                    sp = sps.get((p["market_id"], p["sel"]))
+                    if sp:
+                        p["bsp"] = sp
+                        self.save(p)
             except Exception:  # noqa: BLE001
-                log.exception("bspbot: livetest step")
+                log.exception("bspbot: value-pick BSP")
         more_bsp = self.capture_all_bsp(now)
         return more_bsp or any(p["decision"] is None or p.get("_dirty")
                                or (p["bsp"] is None and now < p["start"] + GIVE_UP_BSP) for p in picks)
