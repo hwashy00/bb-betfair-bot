@@ -336,6 +336,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "SIMILAR CONDITIONS" in rules.pace_test(h, {}, loose=True, similar=True)
     assert "SHORTER TRIP" in rules.pace_test(h, {}, loose=True, shorter=True)
     assert "STRONG PACE" in rules.pace_test(h, {}, loose=True, refine=True, strong=True)
+    assert "BASELINE CHECK" in rules.pace_test(h, {}, loose=True, baseline=True)
 
 
 def test_young_pedigree_runs(tmp_path):

@@ -2129,7 +2129,7 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
 
 
 def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False, similar: bool = False,
-              shorter: bool = False, strong: bool = False) -> str:
+              shorter: bool = False, strong: bool = False, baseline: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2174,9 +2174,19 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
                 if p_ == 1 and r[8]:
                     jwins.setdefault(hid, []).append((r[0], float(r[8])))
     trip = np.zeros(n)
+    # Harry 19 Dec baseline: EVERY jumps runner (race pace readable or not) - track type + held-back flag
+    allj = np.zeros(n, bool)
+    grp_all = np.zeros(n, "U10")
+    held_all = np.zeros(n, bool)
     for rid, r in races.items():
         if len(r[4]) < 5 or r[2] not in "HCF":
             continue
+        if baseline and r[2] in "HC":
+            for hid, *_ in r[4]:
+                dn = names.get((rid, hid))
+                i = idx.get((int(dn[0].replace("-", "")), dn[1])) if dn else None
+                if i is not None:
+                    allj[i], grp_all[i], held_all[i] = True, r[5], holdout(r[6])
         cls_ = {}
         for hid, *_ in r[4]:
             prev = [v for dd, v in hstyles.get(hid, ()) if dd < r[0]]
@@ -2214,6 +2224,28 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
+    if baseline:  # Harry 19 Dec: is Rule H's edge the PACE, or just "sharp jumps tracks at 8/1-20/1" in general?
+        pb = (p30 > 9) & (p30 <= 21)
+        sh = pb & (grp_all == "sharp")
+        sh2 = pb & (grp == "sharp")
+        SN2 = {1: "STRONG pace", 2: "STEADY (lone leader)", 3: "NO LEADER"}
+        out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)" if loose else "LEADER = strict (avg 1.6 or under)"),
+               "BASELINE CHECK - SHARP jumps tracks, 8/1-20/1 at 30 min: is Rule H the pace angle, or sharp tracks in "
+               "general? · test v held-back tracks",
+               "\n1. EVERY jumps runner at sharp tracks, 8/1-20/1 (any pace, any style):",
+               ln(allj & sh & ~held_all, "  every runner - test tracks", years=True, minn=50),
+               ln(allj & sh & held_all, "  every runner - HELD-BACK tracks", years=True, minn=30),
+               ln(allj & pb & (grp_all != "sharp") & ~held_all, "  (other tracks, every runner - test, compare)", minn=50),
+               "\n2. BY RACE PACE (every running style):"]
+        for sc_ in (3, 2, 1):
+            out.append(ln(jumps & sh2 & (scen == sc_) & ~held, f"  {SN2[sc_]} - test tracks", minn=50))
+            out.append(ln(jumps & sh2 & (scen == sc_) & held, f"  {SN2[sc_]} - HELD-BACK tracks", minn=30))
+        out.append("\n3. NO-LEADER RACES BY RUNNING STYLE (prominent = Rule H):")
+        for s_, lab in ((2, "PROMINENT (Rule H)"), (3, "midfield"), (4, "held up")):
+            out.append(ln(jumps & sh2 & (scen == 3) & (sty == s_) & ~held, f"  {lab} - test tracks", minn=50))
+            out.append(ln(jumps & sh2 & (scen == 3) & (sty == s_) & held, f"  {lab} - HELD-BACK tracks", minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if shorter:  # Harry 19 Dec: prominent in a no-leader jumps race + has WON over a SHORTER trip (speed to quicken)
         won_sh = np.zeros(n, bool)
         won_any = np.zeros(n, bool)
