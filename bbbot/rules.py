@@ -2054,11 +2054,36 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
            "  each past run: date track trip going class · pos/ran beaten · weight carried · RACE pace vs normal "
            "(winner) · OWN time vs normal · OWN time weight-adjusted (each lb over 11st = credit) · minus = quicker"
            + (" · STIFF-TRACK RUNS ONLY" if similar else " · * = stiff track")]
+    # Harry 19 Dec: likely pace - each runner's usual position over its last 6 runs with a style (from 2024)
+    STY = {"F": 1, "P": 2, "M": 3, "H": 4}
+    usual = {}
+    for rn in card.get("runners") or []:
+        hid = rn.get("horse_id")
+        if not hid:
+            continue
+        sts = [STY[x[0]] for x in hist.db.execute(
+            "SELECT ru.style FROM runs ru JOIN races2 ra USING(race_id) WHERE ru.horse_id=? AND ru.style IN"
+            " ('F','P','M','H') ORDER BY ra.date DESC LIMIT 6", (hid,))]
+        if len(sts) >= 2:
+            a = sum(sts) / len(sts)
+            usual[hid] = ("LEADS" if a <= 1.6 else "prominent" if a < 2.5 else "midfield" if a < 3.3 else "held up",
+                          sts.count(1))
+    leaders = [rn.get("horse") for rn in card.get("runners") or [] if usual.get(rn.get("horse_id"), ("",))[0] == "LEADS"]
+    proms = [rn.get("horse") for rn in card.get("runners") or []
+             if usual.get(rn.get("horse_id"), ("",))[0] == "prominent"]
+    pace = ("STRONG - 2+ natural leaders" if len(leaders) >= 2 else
+            "EVEN - one leader with prominent company" if len(leaders) == 1 and len(proms) >= 2 else
+            "STEADY - one lone leader" if len(leaders) == 1 else
+            "UNCERTAIN - no natural leader, could be slow" if len(proms) <= 2 else "EVEN - no leader but several prominent")
+    out.append(f"  LIKELY PACE: {pace} · leaders: {', '.join(leaders) or 'none'} · prominent: "
+               f"{', '.join(proms) or 'none'} (usual position over last 6 runs, style on file from 2024)")
     for rn in card.get("runners") or []:
         hid = rn.get("horse_id")
         wt = rn.get("lbs") or rn.get("weight_lbs")
         claim = rn.get("jockey_claim") or rn.get("claim") or ""
+        us = usual.get(hid)
         out.append(f"  {rn.get('horse')}  · today {rn.get('weight') or wt or '?'}"
+                   f" · usually {us[0] if us else '?'}"
                    f"{' (claim ' + str(claim) + ')' if claim and str(claim) not in ('0', '') else ''}"
                    f" · OR {rn.get('ofr') or rn.get('or') or '-'}")
         allr = by.get(hid, [])
