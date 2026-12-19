@@ -2128,7 +2128,7 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
     return "\n".join(out)
 
 
-def pace_test(hist, horse_names: dict) -> str:
+def pace_test(hist, horse_names: dict, loose: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2171,7 +2171,11 @@ def pace_test(hist, horse_names: dict) -> str:
             prev = [v for dd, v in hstyles.get(hid, ()) if dd < r[0]]
             if len(prev) >= 2:
                 a = sum(prev[-6:]) / len(prev[-6:])
-                cls_[hid] = 1 if a <= 1.6 else 2 if a < 2.5 else 3 if a < 3.3 else 4
+                if loose:  # Harry 19 Dec: a natural leader = LED in 2+ of its last 6 runs with a style
+                    led = sum(1 for v in prev[-6:] if v == 1)
+                    cls_[hid] = 1 if led >= 2 else 2 if a < 2.5 else 3 if a < 3.3 else 4
+                else:
+                    cls_[hid] = 1 if a <= 1.6 else 2 if a < 2.5 else 3 if a < 3.3 else 4
         if len(cls_) < max(4, len(r[4]) * 0.6):
             continue  # pace can't be read if too few runners have a known style
         nl = sum(1 for c in cls_.values() if c == 1)
@@ -2194,7 +2198,9 @@ def pace_test(hist, horse_names: dict) -> str:
     band = (p30 > 1) & (p30 <= 21)
     SN = {1: "STRONG PACE (2+ natural leaders)", 2: "STEADY (one lone leader)", 3: "NO LEADER (likely slow)"}
     STN = {1: "leaders", 2: "prominent", 3: "midfield", 4: "held up"}
-    out = [f"PACE TEST - pace read before the race from each runner's usual position · 30-min Betfair price, 20/1 or "
+    out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)\n" if loose else "LEADER = nearly always leads (avg 1.6 or "
+            "under, strict)\n") + f"PACE TEST - pace read before the race from each runner's usual position · 30-min "
+           f"Betfair price, 20/1 or "
            f"shorter · A/E = winners / what the market expected (above 1 = the market underrates them)",
            f"  held-back tracks (blind check): jumps {', '.join(sorted(hb_tracks['J'])) or '-'} · Flat "
            f"{', '.join(sorted(hb_tracks['F'])) or '-'}"]

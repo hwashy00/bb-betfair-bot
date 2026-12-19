@@ -331,6 +331,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "GRADE 3 HURDLE" in rules.hot_g3(h, {})
     assert "GOOD TIME CARRYING WEIGHT" in rules.time_weight_rule(h, {})
     assert "PACE TEST" in rules.pace_test(h, {})
+    assert "LED IN 2+" in rules.pace_test(h, {}, loose=True)
 
 
 def test_young_pedigree_runs(tmp_path):
