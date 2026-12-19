@@ -2110,6 +2110,9 @@ def cmd_atrprobe(cfg: Config) -> None:
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() - _td(days=4)).isoformat())
     url = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--url=")), None)
     crs = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "Uttoxeter")
+    if "--rtvapi" in sys.argv:  # call Racing TV's own data paths: results list, one race, its fields
+        print(atrsect.probe_rtv_api(day, crs))
+        return
     if "--rtvjs" in sys.argv:  # Racing TV is an app shell: which API paths does its JavaScript call?
         print(atrsect.probe_rtv_js(day))
         return
@@ -2979,6 +2982,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--league", help="usshotsdl: Understat league (default EPL)")
     ap.add_argument("--rtv", action="store_true", help="atrprobe: probe racingtv.com instead")
     ap.add_argument("--rtvjs", action="store_true", help="atrprobe: API paths in Racing TV's JavaScript")
+    ap.add_argument("--rtvapi", action="store_true", help="atrprobe: Racing TV results data fields")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")

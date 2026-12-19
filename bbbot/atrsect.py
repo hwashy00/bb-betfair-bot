@@ -157,3 +157,78 @@ def probe_rtv_js(day: str) -> str:
     out.append("\n'sectional' in the JavaScript (context):")
     out += [f"    {re.sub(chr(10), ' ', k[4:])}" for k in found if k.startswith("ctx:")]
     return "\n".join(out)
+
+
+API = "https://api.racingtv.com"
+
+
+def _keys(o, path="", out=None, depth=0):
+    """every key path in a JSON object (lists: first item only)."""
+    out = [] if out is None else out
+    if depth > 7 or len(out) > 400:
+        return out
+    if isinstance(o, dict):
+        for k, v in o.items():
+            p = f"{path}.{k}" if path else k
+            out.append((p, type(v).__name__, str(v)[:60] if not isinstance(v, (dict, list)) else ""))
+            _keys(v, p, out, depth + 1)
+    elif isinstance(o, list) and o:
+        out.append((path + "[]", f"list of {len(o)}", ""))
+        _keys(o[0], path + "[]", out, depth + 1)
+    return out
+
+
+def probe_rtv_api(day: str, course: str = "Uttoxeter") -> str:
+    """Call Racing TV's own data paths (as its website does): the day's results list, then one race result, and
+    report its fields - looking for sectional / furlong times. Stops if a login is needed (401/403)."""
+    s = requests.Session()
+    h = dict(HDR, Accept="application/json", Origin=RTV, Referer=RTV + "/")
+    out = []
+
+    def get(u):
+        time.sleep(PAUSE)
+        try:
+            r = s.get(u, headers=h, timeout=30)
+            return r.status_code, r.text
+        except requests.RequestException as e:
+            return -1, str(e)
+    import json as _j
+    code, body = get(f"{API}/racing/results/list/{day}")
+    out.append(f"{API}/racing/results/list/{day} -> HTTP {code}, {len(body)} chars")
+    if code in (401, 403):
+        out.append("  NEEDS A LOGIN - stopping here")
+        return "\n".join(out)
+    try:
+        js = _j.loads(body)
+    except ValueError:
+        out.append("  not JSON: " + body[:600])
+        return "\n".join(out)
+    ks = _keys(js)
+    out.append("  fields (first 40):")
+    out += [f"    {p} ({t}) {v}" for p, t, v in ks[:40]]
+    # find a race link for the course: any string like /results/<date>/<track>/<time>
+    txt = _j.dumps(js)
+    m = re.findall(r'results/(\d{4}-\d{2}-\d{2})/([a-z0-9\-]+)/(\d{3,4})', txt, re.I)
+    m = [x for x in m if course.lower() in x[1].lower()] or m
+    out.append(f"  race paths found: {len(set(m))} e.g. {sorted(set(m))[:4]}")
+    if not m:
+        return "\n".join(out)
+    d_, t_, tm = m[0]
+    for path in (f"racing/results/{d_}/{t_}/{tm}", f"racing/iq-races/{d_}/{t_}/{tm}/pace-maps"):
+        code, body = get(f"{API}/{path}")
+        out.append(f"\n{API}/{path} -> HTTP {code}, {len(body)} chars")
+        if code in (401, 403):
+            out.append("  NEEDS A LOGIN")
+            continue
+        try:
+            js = _j.loads(body)
+        except ValueError:
+            out.append("  not JSON: " + body[:400])
+            continue
+        ks = _keys(js)
+        hit = [k for k in ks if re.search(r"section|furlong|split|sectional|speed|finish|pace|time", k[0], re.I)]
+        out.append(f"  {len(ks)} fields · sectional/time-looking: {len(hit)}")
+        out += [f"    {p} ({t}) {v}" for p, t, v in hit[:50]]
+        if not hit:
+            out += [f"    {p} ({t}) {v}" for p, t, v in ks[:40]]
+    return "\n".join(out)
