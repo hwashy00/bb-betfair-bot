@@ -2129,7 +2129,7 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
 
 
 def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False, similar: bool = False,
-              shorter: bool = False) -> str:
+              shorter: bool = False, strong: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2261,10 +2261,12 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
                f"\n  ({time.time() - t0:.0f}s)"]
         return "\n".join(x for x in out if x)
     if refine:  # Harry 19 Dec: where is the jumps no-leader / prominent edge concentrated?
-        base = jumps & (scen == 3) & (sty == 2)
+        # --strong: the opposite - STRONG pace (2+ natural leaders), back the HELD-UP horses
+        base = jumps & (scen == 1) & (sty == 4) if strong else jumps & (scen == 3) & (sty == 2)
         out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)" if loose else "LEADER = strict (avg 1.6 or under)"),
-               "PACE TEST - REFINE: JUMPS, NO NATURAL LEADER, back the PROMINENT racers · 30-min Betfair price · "
-               "test tracks v held-back tracks (a split only counts if it holds on both)",
+               ("PACE TEST - REFINE: JUMPS, STRONG PACE (2+ natural leaders), back the HELD-UP horses" if strong else
+                "PACE TEST - REFINE: JUMPS, NO NATURAL LEADER, back the PROMINENT racers")
+               + " · 30-min Betfair price · test tracks v held-back tracks (a split only counts if it holds on both)",
                ln(base & band & ~held, "ALL (20/1 or shorter) - test tracks", minn=50),
                ln(base & band & held, "ALL (20/1 or shorter) - HELD-BACK tracks", minn=30),
                "\nBY TRACK TYPE (20/1 or shorter):"]
