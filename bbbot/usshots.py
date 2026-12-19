@@ -196,3 +196,34 @@ def coverage(db, league: str = "EPL") -> str:
         out.append(f"  check: {r[2] / r[0]:.1f} shots and {r[1] / r[0]:.1f} on target per match "
                    "(Premier League is normally ~25 shots, ~8-9 on target)")
     return "\n".join(out)
+
+
+def probe() -> str:
+    """Harry 19 Dec: which free sources of player shots data answer from this server right now."""
+    import requests
+    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/131.0 Safari/537.36", "Accept": "application/json, text/html"}
+    tests = [("Understat (league data)", "https://understat.com/getLeagueData/EPL/2026", {"X-Requested-With": "XMLHttpRequest"}),
+             ("Understat (home page)", "https://understat.com/", {}),
+             ("FotMob (Premier League)", "https://www.fotmob.com/api/leagues?id=47", {}),
+             ("Sofascore (Premier League)", "https://api.sofascore.com/api/v1/unique-tournament/17/seasons", {}),
+             ("FBref (Premier League)", "https://fbref.com/en/comps/9/Premier-League-Stats", {})]
+    out = ["SHOTS DATA SOURCES from this server (OK = gives data; BLOCKED/ERROR = no):"]
+    for name, url, extra in tests:
+        try:
+            r = requests.get(url, headers={**ua, **extra}, timeout=20)
+            body = r.text[:3000].lower()
+            if r.status_code == 200 and r.text.lstrip().startswith(("{", "[")):
+                verdict = "OK - JSON data"
+            elif r.status_code == 200 and "errors.css" in body:
+                verdict = "ERROR PAGE (site down or blocking this server)"
+            elif r.status_code in (403, 429) or "cloudflare" in body or "just a moment" in body:
+                verdict = "BLOCKED (bot protection)"
+            elif r.status_code == 200:
+                verdict = "OK - page"
+            else:
+                verdict = f"ERROR {r.status_code}"
+            out.append(f"  {name:<28} {r.status_code} · {verdict}")
+        except Exception as e:  # noqa: BLE001
+            out.append(f"  {name:<28} no answer ({str(e)[:60]})")
+    return "\n".join(out)

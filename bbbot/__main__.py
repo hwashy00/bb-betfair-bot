@@ -2089,6 +2089,9 @@ def cmd_usshotsdl(cfg: Config) -> None:
     if "--check" in sys.argv:
         print(usshots.coverage(connect(str(base / "football.sqlite")), lg))
         return
+    if "--probe" in sys.argv:
+        print(usshots.probe())
+        return
     first = int(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), "2014"))
     t = time.time()
     print(usshots.download(str(base / "football.sqlite"), lg, first))
