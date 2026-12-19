@@ -1315,6 +1315,12 @@ def cmd_bspbot(cfg: Config) -> None:
         print(txt)
         Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(txt)
         return
+    if "--report" in sys.argv:  # Harry 19 Dec: the old value model's results (logged list + paper bets), no Betfair
+        from . import values
+        from .bspbot import report as bsp_report
+        h_ = History(str(base / "history.sqlite"))
+        print(values.report(h_) + "\n" + bsp_report(h_))
+        return
     if "--prices" in sys.argv:  # how much of the every-runner price log we have
         from . import pricelog
         print(pricelog.status(History(str(base / "history.sqlite")).db))
