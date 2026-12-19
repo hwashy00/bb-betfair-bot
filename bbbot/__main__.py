@@ -1390,6 +1390,18 @@ def cmd_livetest(cfg: Config) -> None:
         cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day)
         ped = livetest.pedigree_races(h.db, cards, livetest.sire_table(h.db, day), livetest.sire_flat(h.db, day))
         print(day)
+        if "--meetings" in sys.argv:  # Harry 19 Dec: every meeting today, every race, which track group
+            from .courses import _clean
+            grp = lambda c: ("STIFF" if c in livetest.STIFF else "GALLOPING" if c in livetest.GALLOP  # noqa: E731
+                             else "SHARP" if c in livetest.SHARP else "not in a group")
+            by = {}
+            for c in cards:
+                by.setdefault(str(c.get("course") or "?"), []).append(c)
+            for crs in sorted(by):
+                print(f"{crs} - {grp(_clean(crs))}")
+                for c in sorted(by[crs], key=lambda c: str(c.get("off_dt") or "")):
+                    print(f"   {c.get('off_time')}  {str(c.get('race_name') or '')[:70]}")
+            return
         if "--all" in sys.argv:  # Harry 19 Dec: every runner, not just the picks
             print(livetest.all_runners_text(ped))
             return
@@ -2867,6 +2879,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--course", default="Exeter", help="course: which track (default Exeter)")
     ap.add_argument("--blind5", action="store_true", help="rules --bestped: run on the 5 blind stiff tracks")
     ap.add_argument("--novonly", action="store_true", help="rules --bestped: novice-type races only (both rules)")
+    ap.add_argument("--meetings", action="store_true", help="livetest --today: every meeting and race today")
     ap.add_argument("--today", action="store_true", help="livetest: today's rule E best-pedigree list")
     ap.add_argument("--stiff10", action="store_true", help="rules --bestped: all 10 stiff tracks")
     ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
