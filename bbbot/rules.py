@@ -2128,7 +2128,7 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
     return "\n".join(out)
 
 
-def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False) -> str:
+def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False, similar: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2164,6 +2164,8 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     def holdout(course: str) -> bool:
         return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
     hb_tracks: dict = {"J": set(), "F": set()}
+    good: dict = {}   # Harry 19 Dec: hid -> [(ord, track type)] jumps runs in a NO-LEADER race where it won / was beaten 5L or less
+    todo: list = []   # (i, hid, ord, track type) - runners to check for a similar good run BEFORE this race
     for rid, r in races.items():
         if len(r[4]) < 5 or r[2] not in "HCF":
             continue
@@ -2181,6 +2183,10 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
             continue  # pace can't be read if too few runners have a known style
         nl = sum(1 for c in cls_.values() if c == 1)
         sc = 1 if nl >= 2 else 2 if nl == 1 else 3
+        if sc == 3 and r[2] in "HC":
+            for hid, p_, ov_, _st in r[4]:
+                if p_ is not None and (p_ == 1 or (ov_ is not None and ov_ <= 5)):
+                    good.setdefault(hid, []).append((r[0], r[5]))
         ho = holdout(r[6])
         if ho:
             hb_tracks["F" if r[2] == "F" else "J"].add(r[6])
@@ -2193,11 +2199,36 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
                 continue
             scen[i], sty[i], held[i] = sc, c, ho
             grp[i] = r[5]
+            todo.append((i, hid, r[0], r[5]))
             jumps[i] = r[2] in "HC"
             flat[i] = r[2] == "F"
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
+    if similar:  # Harry 19 Dec: prominent in a no-leader jumps race + has RUN WELL in similar conditions before
+        sim = np.zeros(n, bool)
+        for i, hid, od, g_ in todo:
+            sim[i] = any(o2 < od and g2 == g_ for o2, g2 in good.get(hid, ()))
+        base = jumps & (scen == 3) & (sty == 2)
+        sb = (grp == "sharp") & (p30 > 9) & (p30 <= 21)
+        out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)" if loose else "LEADER = strict (avg 1.6 or under)"),
+               "PACE TEST - JUMPS, NO NATURAL LEADER, PROMINENT racers: HAS IT RUN WELL IN SIMILAR CONDITIONS? = an "
+               "earlier jumps run (since 2024) at the SAME TRACK TYPE in a race with NO NATURAL LEADER where it won or was "
+               "beaten 5 lengths or less · 30-min Betfair price · test v held-back tracks",
+               "\nALL TRACKS, 20/1 or shorter:",
+               ln(base & band & sim & ~held, "  RAN WELL IN SIMILAR - test tracks", years=True, minn=50),
+               ln(base & band & sim & held, "  RAN WELL IN SIMILAR - HELD-BACK tracks", years=True, minn=30),
+               ln(base & band & ~sim & ~held, "  not (compare) - test tracks", minn=50),
+               ln(base & band & ~sim & held, "  not (compare) - HELD-BACK tracks", minn=30),
+               "\nSHARP TRACKS, 8/1-20/1 (the best split so far):",
+               ln(base & sb & sim & ~held, "  RAN WELL IN SIMILAR - test tracks", years=True, minn=30),
+               ln(base & sb & sim & held, "  RAN WELL IN SIMILAR - HELD-BACK tracks", years=True, minn=20),
+               ln(base & sb & ~sim & ~held, "  not (compare) - test tracks", minn=30),
+               ln(base & sb & ~sim & held, "  not (compare) - HELD-BACK tracks", minn=20),
+               ln(base & sb & ~held, "  (all of them, for reference) - test tracks", minn=30),
+               ln(base & sb & held, "  (all of them, for reference) - HELD-BACK tracks", minn=20),
+               f"\n  ({time.time() - t0:.0f}s)"]
+        return "\n".join(x for x in out if x)
     if refine:  # Harry 19 Dec: where is the jumps no-leader / prominent edge concentrated?
         base = jumps & (scen == 3) & (sty == 2)
         out = [("LEADER = LED IN 2+ OF ITS LAST 6 RUNS (loose)" if loose else "LEADER = strict (avg 1.6 or under)"),

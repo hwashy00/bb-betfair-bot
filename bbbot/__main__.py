@@ -1698,7 +1698,8 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.novice_chase_switch(h, horses, tracks=tuple(sorted(tr)), all_years="--allyears" in sys.argv))
         return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
-        print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv))
+        print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
+                               similar="--simrun" in sys.argv))
         return
     if "--flatbred" in sys.argv:  # Harry 17 Dec: flat-bred horses in novice hurdles (sharp tracks by default)
         tr = (rules.SHARP_HOLDOUT if "--holdout" in sys.argv else
@@ -2968,6 +2969,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--chdebut", action="store_true", help="rules: first time over fences (galloping + sharp tracks)")
     ap.add_argument("--allyears", action="store_true", help="rules --nchase: every year 2016+, not just 2023+ racecards")
     ap.add_argument("--nchase", action="store_true", help="rules: novice chase quick switch + pedigree (stiff, 5/5)")
+    ap.add_argument("--simrun", action="store_true", help="rules --pacetest: prominent + ran well in similar conditions")
     ap.add_argument("--refine", action="store_true", help="rules --pacetest: jumps no-leader prominent by track type + price")
     ap.add_argument("--loose", action="store_true", help="rules --pacetest: leader = led in 2+ of its last 6 runs")
     ap.add_argument("--pacetest", action="store_true", help="rules: does predicted race pace matter (by running style)")

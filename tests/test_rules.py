@@ -333,6 +333,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "PACE TEST" in rules.pace_test(h, {})
     assert "LED IN 2+" in rules.pace_test(h, {}, loose=True)
     assert "REFINE" in rules.pace_test(h, {}, loose=True, refine=True)
+    assert "SIMILAR CONDITIONS" in rules.pace_test(h, {}, loose=True, similar=True)
 
 
 def test_young_pedigree_runs(tmp_path):
