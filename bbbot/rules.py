@@ -3412,12 +3412,39 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
     steps = np.zeros(n, np.int8)
     held = np.zeros(n, bool)
     scen_ = np.zeros(n, np.int8)  # Harry 20 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
-    hsty: dict = {}
-    if pace:
+    pscen = np.zeros(n, np.int8)
+    if pace:  # read from the FULL fields (runs/races2) exactly as the pace test / Rule H do - careers fields are partial
+        races_, seqs_ = _career(db, horse_names)
+        nm_ = {}
+        for hid_, sq in seqs_.items():
+            for _dd, rid_, _p, dstr, nmx in sq:
+                nm_[(rid_, hid_)] = (dstr, nmx)
         S4 = {"F": 1, "P": 2, "M": 3, "H": 4}
-        for hid_, d_, st_ in db.execute("SELECT ru.horse_id, ra.date, ru.style FROM runs ru JOIN races2 ra "
-                                        "USING(race_id) WHERE ru.style IN ('F','P','M','H') ORDER BY ra.date"):
-            hsty.setdefault(hid_, []).append((str(d_)[:10], S4[st_]))
+        hst: dict = {}
+        for rid_, r_ in races_.items():
+            for hid_, _p, _o, st in r_[4]:
+                if st in S4:
+                    hst.setdefault(hid_, []).append((r_[0], S4[st]))
+        for v in hst.values():
+            v.sort()
+        for rid_, r_ in races_.items():
+            if len(r_[4]) < 5 or r_[2] not in "HC":
+                continue
+            lead, known = 0, 0
+            for hid_, *_ in r_[4]:
+                pv = [v for dd, v in hst.get(hid_, ()) if dd < r_[0]][-6:]
+                if len(pv) >= 2:
+                    known += 1
+                    lead += pv.count(1) >= 2
+            if known < max(4, len(r_[4]) * 0.6):
+                continue
+            sc_r = 1 if lead >= 2 else 2 if lead == 1 else 3
+            for hid_, *_ in r_[4]:
+                dn = nm_.get((rid_, hid_))
+                i = idx.get((int(dn[0].replace("-", "")), dn[1])) if dn else None
+                if i is not None:
+                    pscen[i] = sc_r
+        del races_, seqs_, hst
 
     def holdout(course: str) -> bool:
         return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
@@ -3428,17 +3455,6 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
         while j < len(rows) and rows[j]["day"][:10] == day:
             j += 1
         for r in rows[i_day:j]:  # today's races: who steps up in class, and was its last time good enough?
-            sc_ = 0
-            if pace:
-                field = [rn for rn in r["runners"] if rn.get("horse_id")]
-                lead, known = 0, 0
-                for rn in field:
-                    pv = [v for d_, v in hsty.get(rn["horse_id"], ()) if d_ < day][-6:]
-                    if len(pv) >= 2:
-                        known += 1
-                        lead += pv.count(1) >= 2
-                if len(field) >= 5 and known >= max(4, 0.6 * len(field)):
-                    sc_ = 1 if lead >= 2 else 2 if lead == 1 else 3
             c0, tab = r.get("cls"), r.get("cls_tab")
             if not c0 or not tab:
                 continue
@@ -3453,7 +3469,7 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
                 if i is None:
                     continue
                 up[i], steps[i], lastwon[i], held[i] = True, lr[1] - c0, lr[3], holdout(r["course"])
-                scen_[i] = sc_
+                scen_[i] = pscen[i]
                 if par is not None and lr[2] is not None and lr[4] == r["code"]:
                     margin[i] = par - lr[2]
                     good[i] = lr[2] <= par
@@ -3490,7 +3506,8 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
             out.append(f"\n{lab}:")
             out.append(ln(band & m & ~held, "  test", years=False, minn=20))
             out.append(ln(band & m & held, "  HELD-BACK", years=False, minn=15))
-        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        out.append(f"\n  (pace read for {(up & (scen_ > 0) & band).sum()} of {(up & band).sum()} up-in-class runners in 2024; "
+                   f"{time.time() - t0:.0f}s)")
         return "\n".join(x for x in out if x)
     out = ["CLASS-RISE TEST - up in class today; its last run (lower class) was run in a RAW time (own time v the "
            "standard, after the day's going - no weight/class adjustment) as quick as an average winner of TODAY's "
