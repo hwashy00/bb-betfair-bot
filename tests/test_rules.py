@@ -356,6 +356,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "WINNERS" in rules.hidden_form_test(h, {}, examples=True)
     assert "split" in rules.hidden_form_test(h, {}, split=True)
     assert "CHANGED" in rules.hidden_form_test(h, {}, profile=True)
+    assert "BLIND 2024" in rules.blind_dnf_test(h, {})
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)
 
 

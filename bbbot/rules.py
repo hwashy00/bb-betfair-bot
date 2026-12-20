@@ -3799,3 +3799,110 @@ def hidden_form_test(hist, horse_names: dict, examples: bool = False, split: boo
         out.append(ln(band & m & held, "  HELD-BACK", years=False, minn=30))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def blind_dnf_test(hist, horse_names: dict) -> str:
+    """Harry 20 Dec: BLIND check on 2024 (unseen by the out-of-form work) of the simple frozen rule:
+    a DNF (fell / unseated / pulled up / refused...) in one of its last 2 jumps runs + today's pace suits it
+    (prominent in a NO-LEADER race, or held up in a STRONG-pace race). Styles = the style file where it has one,
+    topped up from the in-running COMMENTS (careers). Jumps, 30-min Betfair price, 20/1 or shorter. No tweaks."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    names = {}
+    for hid, sq in seqs.items():
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+    STY = {"F": 1, "P": 2, "M": 3, "H": 4}
+    cst: dict = {}
+    from .careers import _ensure as _cens, unpack as _unp
+    _cens(db)
+    for _h, raw in db.execute("SELECT horse_id, raw FROM careers"):
+        try:
+            rcs = _unp(raw)
+        except Exception:  # noqa: BLE001
+            continue
+        for rc in rcs:
+            rid = rc.get("race_id")
+            if rid not in races:
+                continue
+            for rn in rc.get("runners") or []:
+                h_ = rn.get("horse_id")
+                if h_ and (rid, h_) not in cst:
+                    st_ = style_from_comment(rn.get("comment"))
+                    if st_:
+                        cst[(rid, h_)] = st_
+    hst: dict = {}
+    nfile = ncom = 0
+    for rid, r in races.items():
+        for hid, _p, _o, st in r[4]:
+            if st in STY:
+                hst.setdefault(hid, []).append((r[0], STY[st]))
+                nfile += 1
+            elif (rid, hid) in cst:
+                hst.setdefault(hid, []).append((r[0], STY[cst[(rid, hid)]]))
+                ncom += 1
+    del cst
+    for v in hst.values():
+        v.sort()
+    scen = np.zeros(n, np.int8)
+    sty = np.zeros(n, np.int8)
+    held = np.zeros(n, bool)
+    for rid, r in races.items():
+        if r[2] not in ("H", "C") or len(r[4]) < 5:
+            continue
+        cls_ = {}
+        for hid, *_ in r[4]:
+            pv = [v for dd, v in hst.get(hid, ()) if dd < r[0]][-6:]
+            if len(pv) >= 2:
+                a = sum(pv) / len(pv)
+                cls_[hid] = 1 if pv.count(1) >= 2 else 2 if a < 2.5 else 3 if a < 3.3 else 4
+        if len(cls_) < max(4, len(r[4]) * 0.6):
+            continue
+        nl = sum(1 for c in cls_.values() if c == 1)
+        sc = 1 if nl >= 2 else 2 if nl == 1 else 3
+        ho = int(hashlib.md5(r[6].encode()).hexdigest(), 16) % 2 == 0
+        for hid, c in cls_.items():
+            dn = names.get((rid, hid))
+            i = idx.get((int(dn[0].replace("-", "")), dn[1])) if dn else None
+            if i is not None:
+                scen[i], sty[i], held[i] = sc, c, ho
+    dnf = np.zeros(n, bool)
+    jumps = np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(len(jr)):
+            i = idx.get((int(jr[k][3].replace("-", "")), jr[k][4]))
+            if i is None:
+                continue
+            jumps[i] = True
+            if k >= 2:
+                dnf[i] = jr[k - 1][2] is None or jr[k - 2][2] is None
+            elif k == 1:
+                dnf[i] = jr[0][2] is None
+    suits = ((scen == 3) & (sty == 2)) | ((scen == 1) & (sty == 4))
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    yr = np.asarray(o["day"]) // 10000
+    band = (p30 > 1) & (p30 <= 21) & jumps & (yr == 2024)
+    rd = band & (scen > 0)
+    out = ["BLIND 2024 - DNF in one of its last 2 jumps runs + TODAY'S PACE SUITS (prominent, no leader / held up, "
+           "strong pace) · styles = style file + in-running comments · jumps · 30-min Betfair price, 20/1 or shorter "
+           "· frozen, no tweaks",
+           f"  style source: {nfile} runs from the style file, {ncom} from comments · 2024 jumps runners with the "
+           f"pace read: {rd.sum()} of {band.sum()}"]
+    for lab, m in (("THE RULE: DNF in last 2 + pace suits", dnf & suits),
+                   ("  prominent, no leader", dnf & (scen == 3) & (sty == 2)),
+                   ("  held up, strong pace", dnf & (scen == 1) & (sty == 4)),
+                   ("reference: pace suits, NO DNF in last 2", ~dnf & suits),
+                   ("reference: DNF in last 2, pace does NOT suit", dnf & ~suits & (scen > 0))):
+        out.append(f"\n{lab}:")
+        out.append(ln(band & m, "  ALL 2024", years=False, minn=20))
+        out.append(ln(band & m & ~held, "  test half", years=False, minn=20))
+        out.append(ln(band & m & held, "  held-back half", years=False, minn=20))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
