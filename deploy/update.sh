@@ -19,6 +19,8 @@ echo '0 3 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot mine >> /tmp/mi
 # Sunday 04:30 UTC: refit our own odds for the daily value list (after the miner)
 echo '30 4 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
 echo '15 5 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit --flat >> /tmp/valuefit.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# 10:00 UK: rule I at the 10am price (paper; Harry 20 Dec - time edge is in the early price, gone by 30 min)
+echo '0 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot livetest --am >> /tmp/ruleI.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # 10:55 UK: paper BSP bot watches today's value list until the last race (flock: never two at once)
 echo '55 10 * * * bbbot cd /opt/bbbot && flock -n /tmp/bspbot.lock .venv/bin/python -m bbbot bspbot >> /tmp/bspbot.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # DARTS (own database darts.sqlite - never touches history.sqlite; all light jobs):

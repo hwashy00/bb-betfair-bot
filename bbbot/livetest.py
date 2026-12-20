@@ -21,7 +21,7 @@ actually get, not the last trade) for every GB/IRE win market 60, 30 and 10 minu
      than 8/1 = connections don't fancy it). NOT proven: the galloping blind check of 3/1-20/1 failed; the 3/1-8/1
      band was picked after seeing it was the best band in all three tests - live is its only honest test
   H) PROMINENT, NO-LEADER RACE, SHARP TRACK (added 19 Dec): 8/1-20/1 at 30 min
-  I) TIME PICK, SIMILAR TRACKS (added 19 Dec): jumps race; each runner's best weight-adjusted time figure from its last
+  I) (20 Dec: now at 10am, no last-time-out winners - see rule_i_morning) TIME PICK, SIMILAR TRACKS (added 19 Dec): jumps race; each runner's best weight-adjusted time figure from its last
      5 timed runs at the SAME TRACK TYPE as today (stiff / galloping / sharp); back the quickest if 3s+ clear of the
      next, 20/1 or shorter at 30 min (backtest +13.5% on 904 test-track bets, +23.1% on 315 held-back)
 Settled from the results (and Betfair SP) the next day. `bbbot livetest` prints the tally.
@@ -484,7 +484,7 @@ class LiveTest:
                "F": "🏁 BEST PEDIGREE NOVICE HURDLE, GALLOPING (rule F)",
                "G": "⚡ FLAT-BRED, SHARP TRACK (rule G)",
                "H": "🏃 PROMINENT, NO-LEADER RACE, SHARP TRACK (rule H)",
-               "I": "⏱️ QUICKEST ON THE CLOCK, SIMILAR TRACKS (rule I)"}[rule]
+               "I": "⏱️ QUICKEST ON THE CLOCK, SIMILAR TRACKS, 10am (rule I)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
             sc = ""
@@ -496,8 +496,9 @@ class LiveTest:
                 sc = f" · sire score {score:.2f}{' (above 1.5)' if score > 1.5 else ''}"
                 if 4 <= taken <= 11:
                     sc += " · in 3/1-10/1"
-            self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f}{sc} "
-                           f"(60m {g('p60') or '-'} → 30m {g('p30') or '-'} → 10m {g('p10') or '-'})")
+            trail = "" if rule == "I" else \
+                f" (60m {g('p60') or '-'} → 30m {g('p30') or '-'} → 10m {g('p10') or '-'})"
+            self.note.send(f"🧪 LIVE TEST {lab} · {m['venue']} {when} {horse} · paper bet at {taken:.2f}{sc}{trail}")
         except Exception:  # noqa: BLE001
             log.exception("livetest note")
 
@@ -741,3 +742,58 @@ def all_runners_text(ped: list) -> str:
             out[-1] += f"  Flat {fl[0]:.0%}" if fl else "  Flat  -"
             out[-1] += tag
     return "\n".join(out) if out else "No novice hurdles at the stiff, galloping or sharp tracks today."
+
+
+def lto_winners(db, hids: set, day: str) -> set:
+    """horse_ids whose LAST run before `day` (any code, results on file) was a win."""
+    hids = [h for h in hids if h]
+    last: dict = {}
+    for i in range(0, len(hids), 500):
+        chunk = hids[i:i + 500]
+        q = ",".join("?" * len(chunk))
+        for h, pos, d in db.execute(f"SELECT ru.horse_id, ru.pos, ra.date FROM runs ru JOIN races2 ra USING(race_id) "
+                                    f"WHERE ru.horse_id IN ({q}) AND ra.date < ?", (*chunk, day)):
+            if h not in last or str(d) > last[h][0]:
+                last[h] = (str(d), pos)
+    return {h for h, (_d, pos) in last.items() if str(pos).split(".")[0] == "1"}
+
+
+def rule_i_morning(db, note, day: str, markets: list[dict], cards: list[dict], prices, dry: bool = False) -> str:
+    """Harry 20 Dec: RULE I AT 10am (paper). Backtest 2019-26 at the 10am Betfair price, no LTO winners: +5.3% on
+    4,934 test-track bets, +6.2% on 1,674 held-back (+2.8% / +3.8% a tick worse). Jumps race; each runner's best
+    weight-adjusted time at the SAME TRACK GROUP from its last 5 timed runs (past year); back the quickest if 3s+
+    clear, 20/1 or shorter at 10am, and NOT a last-time-out winner. Logs the money available at the price."""
+    from .courses import _clean
+    races = time_races(db, cards, day)
+    hids = {h for r in races for h in r["ids"].values()}
+    lto = lto_winners(db, hids, day)
+    jm = [m for m in markets if JUMPS.search(m.get("name") or "")]
+    books = prices([m["market_id"] for m in jm]) if jm else {}
+    lt = None if dry else LiveTest(db, note, day, markets, cards)
+    out = [f"RULE I AT 10am - {day} · {len(races)} jumps races with time figures · {len(jm)} jumps markets"]
+    for m in sorted(jm, key=lambda m: m["start"]):
+        crs = _clean(str(m.get("venue") or ""))
+        race = next((r for r in races if r["course"] == crs and r["off"] is not None
+                     and abs((r["off"] - m["start"]).total_seconds()) <= 300), None)
+        b = books.get(m["market_id"]) or {}
+        if not race or b.get("inplay"):
+            continue
+        run = b.get("runners") or {}
+        px = {sel: v[0] for sel, v in run.items()}
+        for sel, p, gap, close, hot, pace in rule_i_pick(m["runners"], px, race):
+            hid = race["ids"].get(norm(m["runners"].get(sel, "")))
+            horse = m["runners"].get(sel, str(sel))
+            size = run.get(sel, (0, 0))[1]
+            when = m["start"].strftime("%H:%M")
+            if hid in lto:
+                out.append(f"  skip {m['venue']} {when} {horse} @ {p} - won last time out")
+                continue
+            tag = (f"{'close' if close else 'not close'} · pace {pace} · not LTO winner · "
+                   f"£{size:.0f} available at {p} at 10am")
+            out.append(f"  BET  {m['venue']} {when} {horse} @ {p} · {gap:.0f}s clear · {tag}")
+            if lt is not None:
+                lt.snaps[(m["market_id"], sel, "am")] = p
+                lt._log("I", m, sel, p, gap, tag)
+    if lt is not None:
+        db.commit()
+    return "\n".join(out)

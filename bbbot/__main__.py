@@ -1395,6 +1395,17 @@ def cmd_livetest(cfg: Config) -> None:
     from .history import History
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
+    if "--am" in sys.argv:  # Harry 20 Dec: rule I at 10am (cron 10:00 UK); --dry prints the picks, logs nothing
+        from datetime import date as _d
+        from .bspbot import Bot
+        from .notify import Notifier
+        from .pace import RacingApi
+        day = _d.today().isoformat()
+        note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+        bot = Bot(_bf(cfg), h.db, note, day)
+        cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day)
+        print(livetest.rule_i_morning(h.db, note, day, bot.markets(), cards, bot.prices, dry="--dry" in sys.argv))
+        return
     if "--today" in sys.argv:  # Harry: which horse has the best pedigree in today's rule E races
         from datetime import date as _d
         from .pace import RacingApi
@@ -3001,6 +3012,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rtvjs", action="store_true", help="atrprobe: API paths in Racing TV's JavaScript")
     ap.add_argument("--rtvapi", action="store_true", help="atrprobe: Racing TV results data fields")
     ap.add_argument("--careertimes", action="store_true", help="rules: finishing times in stored careers?")
+    ap.add_argument("--am", action="store_true", help="livetest: rule I at 10am (paper)")
+    ap.add_argument("--dry", action="store_true", help="livetest --am: print picks, log nothing")
     ap.add_argument("--filters", action="store_true", help="rules --timebest --longrun: rule I side filters")
     ap.add_argument("--final", action="store_true", help="... --filters: open the locked 2025-26 check")
     ap.add_argument("--lto", action="store_true", help="rules: last-time-out winners v the rest")

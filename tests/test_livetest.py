@@ -229,3 +229,14 @@ def test_rule_i_pick_quickest_similar_track_clear():
     assert livetest.rule_i_pick(runners, {1: 30.0, 2: 5.0, 3: 4.0, 4: 6.0}, race) == []  # bigger than 20/1
     race["figs"]["h3"] = [(-0.4, "sharp", True, 1)]  # only 1.6s clear now
     assert livetest.rule_i_pick(runners, {1: 8.0, 2: 5.0, 3: 4.0, 4: 6.0}, race) == []
+
+
+def test_lto_winners_last_run_only(tmp_path):
+    import sqlite3
+    db = sqlite3.connect(str(tmp_path / "x.sqlite"))
+    db.execute("CREATE TABLE races2 (race_id TEXT, date TEXT)")
+    db.execute("CREATE TABLE runs (race_id TEXT, horse_id TEXT, pos INTEGER)")
+    db.executemany("INSERT INTO races2 VALUES (?,?)", [("r1", "2026-11-01"), ("r2", "2026-12-01"), ("r3", "2026-12-25")])
+    db.executemany("INSERT INTO runs VALUES (?,?,?)", [("r1", "a", 1), ("r2", "a", 4), ("r1", "b", 3), ("r2", "b", 1),
+                                                       ("r3", "c", 1)])
+    assert livetest.lto_winners(db, {"a", "b", "c"}, "2026-12-20") == {"b"}
