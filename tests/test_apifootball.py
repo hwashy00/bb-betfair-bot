@@ -105,9 +105,14 @@ def test_player_table(tmp_path):
         fx.append((100 + i, 39, 2026, d, "Arsenal" if h == 1 else "Manchester United", "Leeds", h, a, "FT", 1, 0, None))
         pl.append((100 + i, h, "x", 10 + h, "Striker" + str(h), "F", 0, 90, 3, 1, 0, 0, 0, 0, 0, 0))
         pl.append((100 + i, 3, "Leeds", 30, "Leeds man", "M", 0, 90, 1, 0, 0, 0, 0, 0, 0, 0))
+    # an upcoming fixture (no stats yet) must not count as a played match
+    fx.append((999, 39, 2026, (today + datetime.timedelta(days=3)).isoformat(), "Leeds", "Arsenal", 3, 1, "NS",
+               None, None, None))
     db.executemany("INSERT INTO af_fix VALUES (" + ",".join("?" * 12) + ")", fx)
     db.executemany("INSERT INTO af_pl VALUES (" + ",".join("?" * 16) + ")", pl)
+    db.executemany("INSERT INTO af_done VALUES (?)", [(f[0],) for f in fx if f[8] == "FT"])
     db.commit()
     txt = af.player_table(db, "Arsenal", "Manchester United")
+    assert "x0.33/x0.33" not in txt
     assert "Striker1" in txt and "Striker2" in txt and "1+sh" in txt
     assert "no team matching" in af.player_table(db, "Chelsea", "Arsenal")

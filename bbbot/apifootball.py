@@ -267,13 +267,14 @@ def player_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) 
     def conceded_pos(tid):
         """Shots / SOT the team concedes per match to each shooter position (D, M, F), last 10 matches."""
         rows = db.execute("""SELECT p.position, COUNT(DISTINCT f.fixture_id), SUM(p.shots), SUM(p.sot)
-                             FROM (SELECT fixture_id FROM af_fix WHERE home_id = ? OR away_id = ?
+                             FROM (SELECT fixture_id FROM af_fix WHERE (home_id = ? OR away_id = ?)
+                                   AND fixture_id IN (SELECT fixture_id FROM af_done)
                                    ORDER BY date DESC LIMIT 10) f10
                              JOIN af_fix f ON f.fixture_id = f10.fixture_id
                              JOIN af_pl p ON p.fixture_id = f.fixture_id AND p.team_id != ?
                              GROUP BY p.position""", (tid, tid, tid)).fetchall()
         nm = db.execute("""SELECT COUNT(*) FROM (SELECT fixture_id FROM af_fix WHERE (home_id = ? OR away_id = ?)
-                           AND fixture_id IN (SELECT fixture_id FROM af_pl) ORDER BY date DESC LIMIT 10)""",
+                           AND fixture_id IN (SELECT fixture_id FROM af_done) ORDER BY date DESC LIMIT 10)""",
                         (tid, tid)).fetchone()[0] or 1
         return {r[0]: (r[2] / nm, r[3] / nm) for r in rows}, nm
 
