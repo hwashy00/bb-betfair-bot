@@ -1678,7 +1678,7 @@ def cmd_rules(cfg: Config) -> None:
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
     if "--hiddenform" in sys.argv:  # Harry 20 Dec: looks out of form, but the pace was against it
-        print(rules.hidden_form_test(h, horses))
+        print(rules.hidden_form_test(h, horses, examples="--examples" in sys.argv))
         return
     if "--pacebase" in sys.argv:  # Harry 20 Dec: pace of every race first, then test ideas inside it
         tr = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--where=")), "")

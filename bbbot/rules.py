@@ -3645,7 +3645,7 @@ def pace_base(hist, horse_names: dict, tracks: list | None = None, scen_pick: in
     return "\n".join(x for x in out if x)
 
 
-def hidden_form_test(hist, horse_names: dict) -> str:
+def hidden_form_test(hist, horse_names: dict, examples: bool = False) -> str:
     """Harry 20 Dec: horses that LOOK out of form but aren't. Looks out of form = unplaced (4th or worse, or didn't
     finish) in BOTH of its last 2 jumps runs. Excuse = the pace was against it in that run (from the saved pace
     baseline): held up / midfield in a NO-LEADER race (nothing to run at), or a front-runner in a STRONG-pace race
@@ -3672,6 +3672,7 @@ def hidden_form_test(hist, horse_names: dict) -> str:
     nexc = np.full(n, -1, np.int8)  # how many of those 2 bad runs had a pace excuse (-1 = pace unknown)
     suits = np.zeros(n, bool)   # today's pace suits its style (held up in a strong pace / leader-prominent, no leader)
     held = np.zeros(n, bool)
+    info: dict = {}  # i -> (course, last 2 positions, today's pace, today's style)
     for hid, sq in seqs.items():
         jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
         for k in range(2, len(jr)):
@@ -3688,9 +3689,26 @@ def hidden_form_test(hist, horse_names: dict) -> str:
                 nexc[i] = int(e1) + int(e2)
             sc, st = pscen.get(now[1]), psty.get((now[1], hid))
             suits[i] = bool(sc and st and ((sc == 1 and st == 4) or (sc == 3 and st in (1, 2))))
+            info[i] = (races[now[1]][6], a[2], b[2], sc, st)
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21) & oof & (nexc >= 0)
+    if examples:  # Harry 20 Dec: the WINNERS from 'no excuse, today's pace suits it'
+        SC = {1: "strong pace", 3: "no leader"}
+        ST = {1: "leads", 2: "prominent", 4: "held up"}
+        pf = lambda p_: str(p_) if p_ else "DNF"  # noqa: E731
+        w = [i for i in np.where(band & (nexc == 0) & suits & (o["won"] == 1))[0]]
+        w.sort(key=lambda i: o["day"][i], reverse=True)
+        out = [f"OUT OF FORM + TODAY'S PACE SUITS - the {len(w)} WINNERS (newest first) · last 2 = its last two "
+               "jumps finishing positions, oldest first · price = Betfair 30 min before the off"]
+        for i in w:
+            c_, a_, b_, sc_, st_ = info[i]
+            d_ = str(o["day"][i])
+            out.append(f"  {d_[:4]}-{d_[4:6]}-{d_[6:]}  {c_:<14} {o['name'][i]:<24} {o['p30'][i]:>5.1f}  "
+                       f"last 2: {pf(a_)}-{pf(b_)}  · {ST.get(st_, '?')} in a {SC.get(sc_, '?')} race")
+        nb = int((band & (nexc == 0) & suits).sum())
+        out.append(f"\n  {len(w)} winners from {nb} bets")
+        return "\n".join(out)
     out = ["HIDDEN FORM - unplaced (4th or worse / didn't finish) in BOTH last 2 jumps runs · excuse = pace against "
            "it in that run (held up/midfield with NO leader, or a front-runner in a STRONG pace) · jumps · 30-min "
            "Betfair price, 20/1 or shorter · HALF the tracks held back",
