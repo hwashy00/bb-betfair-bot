@@ -1653,7 +1653,7 @@ def cmd_rules(cfg: Config) -> None:
         return
     if "--avgtimes" in sys.argv:  # Harry 20 Dec: average winning time by type / trip / going at one course
         crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "fakenham")
-        print(rules.course_times(h.db, crs_))
+        print(rules.course_times(h.db, crs_, similar="--similar" in sys.argv))
         return
     if "--careertimes" in sys.argv:  # Harry 19 Dec: do the stored horse careers (2014+) carry finishing times?
         from . import careers

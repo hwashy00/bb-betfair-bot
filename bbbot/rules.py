@@ -2974,12 +2974,25 @@ def _going_band(g: str) -> str:
     return g or "?"
 
 
-def course_times(db, course: str, since: str = "2016-01-01") -> str:
+def similar_nh_tracks(course: str) -> list[str]:
+    """Harry 20 Dec: UK jumps tracks like this one - shape Sharp / V Sharp / Tight, profile Flat or Undulating
+    (geegeez tables in courses.UK), i.e. not galloping, stiff, uphill or very undulating."""
+    from .courses import UK
+    out = [c for (c, k), (shape, prof) in UK.items()
+           if k == "NH" and shape in ("Sharp", "V Sharp", "Tight") and prof in ("Flat", "Undulating")]
+    if course.title() not in out:
+        out.append(course.title())
+    return sorted(out)
+
+
+def course_times(db, course: str, since: str = "2016-01-01", similar: bool = False) -> str:
     """Harry 20 Dec: average WINNING time at one course, by race type, trip and going (all years on file, from the
     stored results + the horse careers). Winning time per race = the results' winning time, else the winner's time."""
     import statistics as _st
     from .courses import _clean
     from .factors import code as _code
+    if similar:
+        return _similar_times(db, course, since)
     want = _clean(course).lower()
     grp: dict = {}
     for day, rc in career_races(db, since=since, flat=True):
@@ -3014,4 +3027,68 @@ def course_times(db, course: str, since: str = "2016-01-01") -> str:
         out.append(f"  {typ:<6} {trip:<7} {g:<13} n{len(v):<4} avg {mt(_st.mean(ts))}  median {mt(_st.median(ts))}  "
                    f"range {mt(min(ts))}-{mt(max(ts))}  per f {_st.mean(ts) / df:5.2f}s  ({min(y for _, y in v)}-"
                    f"{max(y for _, y in v)})")
+    return "\n".join(out)
+
+
+def _similar_times(db, course: str, since: str) -> str:
+    """Average winning times at every track like `course` (sharp / tight, flat or undulating), jumps only:
+    a summary of seconds-per-furlong by track (good ground, and good to soft), then each track's times by trip."""
+    import statistics as _st
+    from .courses import UK, _clean
+    from .factors import code as _code
+    tracks = similar_nh_tracks(course)
+    want = {t.lower(): t for t in tracks}
+    grp: dict = {}
+    for day, rc in career_races(db, since=since):
+        crs = _clean(str(rc.get("course") or "")).lower()
+        if crs not in want:
+            continue
+        t = _wsecs(rc.get("wtime"))
+        if not t:
+            w = next((r for r in rc["runners"] if str(r.get("position")) == "1"), None)
+            t = _wsecs(w.get("time")) if w else None
+        try:
+            df = float(str(rc.get("dist_f") or "").rstrip("f"))
+        except ValueError:
+            continue
+        g = _going_band(rc.get("going"))
+        if not t or df <= 0 or g not in ("good", "good to soft", "soft", "good to firm"):
+            continue
+        c = {"H": "Hurdle", "C": "Chase", "B": "Bumper"}.get(_code(str(rc.get("type") or "")))
+        if c:
+            grp.setdefault((want[crs], c, df, g), []).append(t)
+
+    def mt(x):
+        return f"{int(x // 60)}:{x % 60:05.2f}"
+
+    def spf(track, typ, g):
+        v = [t / df for (tr, ty, df, gg), ts in grp.items() if tr == track and ty == typ and gg == g
+             and 15.5 <= df <= 21.5 for t in ts]  # 2m-2m5f only, so a track's mix of trips doesn't skew it
+        return (_st.mean(v), len(v)) if v else (None, 0)
+    ref = {(ty, g): spf(course.title(), ty, g)[0] for ty in ("Hurdle", "Chase") for g in ("good", "good to soft")}
+    out = [f"TRACKS LIKE {course.upper()} (UK jumps, sharp / tight, flat or undulating - geegeez shapes) · average WINNING "
+           f"times, {since[:4]} on · s/f = average seconds a furlong · vs = quicker (-) or slower (+) "
+           f"than {course.title()} on the same ground, per furlong",
+           "\nSUMMARY, 2m-2m5f races only (s/f, races):  hurdles good | hurdles good to soft | chases good | chases good to soft"]
+    for tr in tracks:
+        shape, prof = UK.get((tr, "NH"), ("?", "?"))
+        cells = []
+        for ty in ("Hurdle", "Chase"):
+            for g in ("good", "good to soft"):
+                m, n_ = spf(tr, ty, g)
+                r_ = ref.get((ty, g))
+                cells.append("-" if m is None else f"{m:.2f} n{n_}" + (f" ({m - r_:+.2f})" if r_ and tr != course.title()
+                                                                        else ""))
+        out.append(f"  {tr:<13} {shape + ' ' + prof:<20} " + " | ".join(cells))
+    out.append("\nBY TRACK, TRIP AND GOING (avg winning time, races):")
+    for tr in tracks:
+        lines = []
+        for (t_, ty, df, g) in sorted(k for k in grp if k[0] == tr):
+            v = grp[(t_, ty, df, g)]
+            mi, fu = int(df // 8), df % 8
+            trip = f"{mi}m{fu:g}f" if fu else f"{mi}m"
+            lines.append(f"    {ty:<6} {trip:<7} {g:<13} avg {mt(_st.mean(v))} n{len(v)}")
+        if lines:
+            out.append(f"  {tr}:")
+            out += lines
     return "\n".join(out)
