@@ -1826,6 +1826,8 @@ def career_races(db, since: str = "2016-01-01", flat: bool = False) -> list[tupl
             h = rn.get("horse_id")
             if h and h not in r["runners"]:
                 r["runners"][h] = {k: rn.get(k) for k in RUNNER_KEYS}
+    from .careers import _ensure as _cens
+    _cens(db)
     for _h, raw in db.execute("SELECT horse_id, raw FROM careers"):
         try:
             for rc in unpack(raw):
