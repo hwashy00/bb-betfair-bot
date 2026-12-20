@@ -77,3 +77,53 @@ def test_impossible_builders_left_out():
     assert not bb.possible((nm["draw"], nm["under 2.5 goals"], nm["BTTS no"])) is False  # 0-0 is fine
     assert bb.possible((nm["draw"], nm["under 2.5 goals"], nm["BTTS no"]))
     assert (nm["under 1.5 goals"], nm["BTTS yes"]) not in bb.PAIRS
+
+
+def test_check_builder(tmp_path):
+    from bbbot import football as fb
+    path = _sim(tmp_path)
+    db = fb.connect(path)
+    fx = [("E0T1", "E0T2", "15:00 UTC", (0.5, 0.25, 0.25), 0.55), ("Nobody FC", "E0T3", "17:30 UTC", (0.4, 0.3, 0.3), 0.5)]
+    txt = bb.check(db, fx, k=300)
+    assert "E0T1 v E0T2" in txt and "corners: over 8.5 corners" in txt and "not enough history" in txt
+    one = bb.check(db, fx, "home win, over 2.5 goals, BTTS yes", "t1", k=300)
+    assert "can't all land" not in one and "FAIR ODDS" in one
+    assert "can't all land" in bb.check(db, fx, "under 1.5 goals, BTTS yes", "t1", k=300)
+    assert "didn't understand: corners lots" in bb.check(db, fx, "home win, corners lots", "t1", k=300)
+    assert "can't all land" in bb.check(db, fx, "home win, under 2.5 goals, BTTS yes", "t1", k=300)
+
+
+def test_betfair_fixtures_parsing():
+    cats = [{"marketId": "1.1", "event": {"id": "e1", "name": "Arsenal v Chelsea"},
+             "competition": {"name": "English Premier League"}, "marketStartTime": "2026-12-20T14:00:00.000Z",
+             "description": {"marketType": "MATCH_ODDS"},
+             "runners": [{"selectionId": 1, "runnerName": "Arsenal", "sortPriority": 1},
+                         {"selectionId": 2, "runnerName": "Chelsea", "sortPriority": 2},
+                         {"selectionId": 3, "runnerName": "The Draw", "sortPriority": 3}]},
+            {"marketId": "1.2", "event": {"id": "e1", "name": "Arsenal v Chelsea"},
+             "competition": {"name": "English Premier League"}, "marketStartTime": "2026-12-20T14:00:00.000Z",
+             "description": {"marketType": "OVER_UNDER_25"},
+             "runners": [{"selectionId": 4, "runnerName": "Under 2.5 Goals", "sortPriority": 1},
+                         {"selectionId": 5, "runnerName": "Over 2.5 Goals", "sortPriority": 2}]},
+            {"marketId": "1.3", "event": {"id": "e2", "name": "X v Y"}, "competition": {"name": "La Liga"},
+             "description": {"marketType": "MATCH_ODDS"}, "runners": []}]
+
+    def rb(sel, b, l):
+        return {"selectionId": sel, "ex": {"availableToBack": [{"price": b}], "availableToLay": [{"price": l}]}}
+    books = [{"marketId": "1.1", "runners": [rb(1, 1.8, 1.82), rb(2, 4.6, 4.7), rb(3, 3.9, 4.0)]},
+             {"marketId": "1.2", "runners": [rb(4, 2.1, 2.12), rb(5, 1.9, 1.92)]}]
+
+    class Bet:
+        def list_market_catalogue(self, **k):
+            return cats
+
+        def list_market_book(self, market_ids, **k):
+            return [b for b in books if b["marketId"] in market_ids]
+
+    class B:
+        client = type("C", (), {"betting": Bet()})()
+    fx = bb.betfair_fixtures(B())
+    assert len(fx) == 1
+    home, away, ko, f3, fo = fx[0]
+    assert (home, away, ko) == ("Arsenal", "Chelsea", "14:00 UTC")
+    assert 0.53 < f3[0] < 0.56 and f3[0] > f3[1] > f3[2] and 0.51 < fo < 0.54

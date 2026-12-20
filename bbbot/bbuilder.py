@@ -77,8 +77,9 @@ def _fair_ou(r):
     return None
 
 
-def load(db):
-    """-> (meta list (div, season, date, home, away), features X, outcomes O (n x NL bool))."""
+def load(db, keep: dict | None = None):
+    """-> (meta list (div, season, date, home, away), features X, outcomes O (n x NL bool)).
+    keep: filled with the rolling team / referee / league state after the last match (for upcoming fixtures)."""
     cols = ["div", "season", "date", "home", "away", "fthg", "ftag", "hc", "ac", "hy", "ay", "hr", "ar", "referee",
             "pch", "pcd", "pca", "avch", "avcd", "avca", "ph", "pd", "pa", "avh", "avd", "ava",
             "pco", "pcu", "avco", "avcu", "po", "pu", "avo", "avu"]
@@ -121,7 +122,161 @@ def load(db):
             if rf:
                 ref[rf].append(cards)
             lg_cards[r["div"]].append(cards)
+    if keep is not None:
+        keep.update(team=team, ref=ref, lg_cards=lg_cards)
     return meta, np.array(X, dtype=float), np.array(O, dtype=np.float32)
+
+
+def features_for(keep, div, home, away, f3, fo, referee=None):
+    """Feature vector for an upcoming match from the rolling state (None if a team has too little history)."""
+    th, ta = keep["team"].get((div, home)), keep["team"].get((div, away))
+    if not th or not ta or len(th) < MIN_HIST or len(ta) < MIN_HIST:
+        return None
+    h_cf = sum(x[0] for x in th) / len(th)
+    h_ca = sum(x[1] for x in th) / len(th)
+    a_cf = sum(x[0] for x in ta) / len(ta)
+    a_ca = sum(x[1] for x in ta) / len(ta)
+    exp_h, exp_a = (h_cf + a_ca) / 2, (a_cf + h_ca) / 2
+    exp_k = (sum(x[2] + x[3] for x in th) / len(th) + sum(x[2] + x[3] for x in ta) / len(ta)) / 2
+    lgk = keep["lg_cards"].get(div)
+    base = sum(lgk) / len(lgk) if lgk else exp_k
+    rf = keep["ref"].get(referee) if referee else None
+    rk = sum(rf) / len(rf) if rf and len(rf) >= 5 else base
+    return [f3[0], f3[1], fo, exp_h + exp_a, exp_h / max(exp_h + exp_a, 1e-9), exp_k, rk], (exp_h, exp_a, exp_k)
+
+
+ALIAS = {"man utd": "Man United", "nottm forest": "Nott'm Forest", "nottingham forest": "Nott'm Forest",
+         "sheff utd": "Sheffield United", "spurs": "Tottenham", "wolverhampton": "Wolves", "newcastle utd": "Newcastle",
+         "west ham utd": "West Ham", "brighton and hove albion": "Brighton", "leeds utd": "Leeds"}
+
+
+def fd_name(name, known):
+    """Betfair team name -> football-data name."""
+    import difflib
+    n = name.strip()
+    if n.lower() in ALIAS:
+        return ALIAS[n.lower()]
+    if n in known:
+        return n
+    m = difflib.get_close_matches(n, list(known), n=1, cutoff=0.6)
+    return m[0] if m else None
+
+
+def leg_index(text):
+    """'home win, over 2.5 goals, over 9.5 corners' -> leg indexes (None for any not understood)."""
+    names = {nm.lower(): i for i, (_, nm, _) in enumerate(LEGS)}
+    out = []
+    for part in text.split(","):
+        t = " ".join(part.strip().lower().split())
+        t = t.replace("btts", "btts").replace("o2.5", "over 2.5 goals")
+        out.append(names.get(t) if t in names else names.get(t.replace("btts", "BTTS".lower())))
+    return out
+
+
+def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
+    """fixtures: [(home, away, kickoff, (fair h, d, a), fair over 2.5)] -> chances for the common legs per match, or
+    one builder's chance + fair odds for the chosen match."""
+    keep = {}
+    meta, X, O = load(db, keep)
+    sd = X.std(0) + 1e-9
+    known = {t for (d, t) in keep["team"] if d == TEST_LEAGUE}
+    out = []
+    for home, away, ko, f3, fo in fixtures:
+        if match_q and match_q.lower() not in f"{home} {away}".lower():
+            continue
+        h, a = fd_name(home, known), fd_name(away, known)
+        ff = features_for(keep, TEST_LEAGUE, h, a, f3, fo) if h and a else None
+        if not ff:
+            out.append(f"{home} v {away}: not enough history for {home if not h else away}")
+            continue
+        x, (eh, ea, ek) = ff
+        single, pair, trip, kk = predict(X, O, np.array(x), sd, k)
+        out.append(f"⚽ {home} v {away} {ko} · fair H {f3[0]:.0%} D {f3[1]:.0%} A {f3[2]:.0%} · O2.5 {fo:.0%} · "
+                   f"exp corners {eh + ea:.1f} · exp cards {ek:.1f}")
+        if legs_text:
+            ix = leg_index(legs_text)
+            if None in ix:
+                bad = [p.strip() for p, i in zip(legs_text.split(","), ix) if i is None]
+                out.append(f"   didn't understand: {', '.join(bad)} - use the leg names below")
+                out.append("   legs: " + ", ".join(nm for _, nm, _ in LEGS))
+                continue
+            if not possible(ix):
+                out.append("   those legs can't all land together")
+                continue
+            ind = float(np.prod([single[i] for i in ix]))
+            if len(ix) == 1:
+                joint = single[ix[0]]
+            elif len(ix) == 2:
+                joint = pair[ix[0], ix[1]]
+            elif len(ix) == 3:
+                joint = trip[ix[0], ix[1], ix[2]]
+            else:
+                idx = np.argpartition((((X - np.array(x)) / sd) ** 2).sum(1), k)[:k]
+                joint = float(np.prod(O[idx][:, ix], axis=1).mean())
+            p = (joint * kk + SMOOTH * ind) / (kk + SMOOTH)
+            out.append(f"   {' + '.join(LEGS[i][1] for i in ix)}")
+            out.append(f"   true chance {p:.1%} · FAIR ODDS {1 / max(p, 1e-6):.2f} (legs multiplied {ind:.1%})")
+            out.append("   bookie price above fair odds = the free bet keeps more of its value")
+        else:
+            for g in ("result", "goals", "btts", "corners", "cards"):
+                cells = [f"{nm} {1 / max(single[i], 1e-6):.2f}" for i, (gg, nm, _) in enumerate(LEGS) if gg == g]
+                out.append(f"   {g}: " + " · ".join(cells))
+        out.append("")
+    return "\n".join(out).rstrip() or "no Premier League matches found"
+
+
+def betfair_fixtures(bf, hours=30, competition="English Premier League"):
+    """Upcoming PL matches from Betfair: fair 1X2 (from MATCH_ODDS) and fair over 2.5 (OVER_UNDER_25), mid prices."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    flt = {"eventTypeIds": ["1"], "marketTypeCodes": ["MATCH_ODDS", "OVER_UNDER_25"],
+           "marketStartTime": {"from": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                               "to": (now + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")}}
+    cats = bf.client.betting.list_market_catalogue(
+        filter=flt, market_projection=["COMPETITION", "EVENT", "MARKET_START_TIME", "RUNNER_DESCRIPTION",
+                                       "MARKET_DESCRIPTION"], max_results=1000, lightweight=True) or []
+    cats = [c for c in cats if (c.get("competition") or {}).get("name") == competition]
+    ids = [c["marketId"] for c in cats]
+    books = {}
+    for i in range(0, len(ids), 20):
+        for b in bf.client.betting.list_market_book(
+                market_ids=ids[i:i + 20], price_projection={"priceData": ["EX_BEST_OFFERS"]}, lightweight=True) or []:
+            books[b["marketId"]] = b
+
+    def mid(r):
+        ex = r.get("ex") or {}
+        bk = (ex.get("availableToBack") or [{}])[0].get("price")
+        ly = (ex.get("availableToLay") or [{}])[0].get("price")
+        if bk and ly:
+            return (bk + ly) / 2
+        return bk or ly or r.get("lastPriceTraded")
+    ev = {}
+    for c in cats:
+        e = c["event"]["id"]
+        d = ev.setdefault(e, {"name": c["event"]["name"], "ko": c.get("marketStartTime", "")})
+        b = books.get(c["marketId"])
+        if not b:
+            continue
+        pr = {r["selectionId"]: mid(r) for r in b.get("runners") or []}
+        names = {r["selectionId"]: r.get("runnerName", "") for r in c.get("runners") or []}
+        srt = {r["selectionId"]: r.get("sortPriority", 9) for r in c.get("runners") or []}
+        mt = (c.get("description") or {}).get("marketType")
+        if mt == "MATCH_ODDS":
+            sel = sorted(pr, key=lambda s: srt.get(s, 9))
+            if len(sel) == 3 and all(pr[s] for s in sel):
+                d["home"], d["away"] = names[sel[0]], names[sel[1]]
+                d["p3"] = (pr[sel[0]], pr[sel[2]], pr[sel[1]])  # home, draw, away
+        elif mt == "OVER_UNDER_25":
+            ov = [s for s in pr if "Over" in names.get(s, "")]
+            un = [s for s in pr if "Under" in names.get(s, "")]
+            if ov and un and pr[ov[0]] and pr[un[0]]:
+                d["ou"] = (pr[ov[0]], pr[un[0]])
+    out = []
+    for d in sorted(ev.values(), key=lambda d: d["ko"]):
+        if "p3" in d and "ou" in d:
+            out.append((d["home"], d["away"], d["ko"][11:16] + " UTC", tuple(power(list(d["p3"]))),
+                        power(list(d["ou"]))[0]))
+    return out
 
 
 def predict(Xtr, Otr, x, sd, k=K):
