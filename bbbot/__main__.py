@@ -1464,6 +1464,18 @@ def cmd_course(cfg: Config) -> None:
     print(coursestats.run(h, course, names, horses, winners="--winners" in sys.argv))
 
 
+def _same_off(off: str, tm: str) -> bool:
+    """'2:15' must not match '12:15' (Harry 20 Dec). Accepts 12h or 24h: '2:15' == '14:15' == '02:15'."""
+    def mins(t):
+        try:
+            h, m = t.strip().split(":")[:2]
+            return (int(h) % 12) * 60 + int(m[:2])
+        except ValueError:
+            return None
+    a, b = mins(off), mins(tm)
+    return a is not None and a == b
+
+
 def cmd_rules(cfg: Config) -> None:
     """Harry's one-rule tests at the 30-min Betfair price (rule 1: hot form with a twist)."""
     from . import rules
@@ -1524,7 +1536,7 @@ def cmd_rules(cfg: Config) -> None:
         day_ = (_d.today() + _td(days=1 if "--tomorrow" in sys.argv else 0)).isoformat()  # Harry 19 Dec: tomorrow's card
         cards = livetest.fetch_cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day_)
         hits = [c for c in cards if crs_ in str(c.get("course") or "").lower()
-                and (not tm or str(c.get("off_time") or "").lstrip("0").endswith(tm.lstrip("0")))]
+                and (not tm or _same_off(str(c.get("off_time") or ""), tm))]
         if not hits:
             print(f"no race found for {crs_} {tm} on {day_} - times on the card: " + ", ".join(
                 sorted({str(c.get('off_time')) for c in cards if crs_ in str(c.get('course') or '').lower()})))
