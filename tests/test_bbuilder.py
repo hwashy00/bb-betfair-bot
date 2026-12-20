@@ -113,8 +113,14 @@ def test_betfair_fixtures_parsing():
     books = [{"marketId": "1.1", "runners": [rb(1, 1.8, 1.82), rb(2, 4.6, 4.7), rb(3, 3.9, 4.0)]},
              {"marketId": "1.2", "runners": [rb(4, 2.1, 2.12), rb(5, 1.9, 1.92)]}]
 
+    seen = {}
+
     class Bet:
+        def list_competitions(self, **k):
+            return [{"competition": {"id": "999", "name": "English Premier League"}}]
+
         def list_market_catalogue(self, **k):
+            seen.update(k)
             return cats
 
         def list_market_book(self, market_ids, **k):
@@ -126,4 +132,5 @@ def test_betfair_fixtures_parsing():
     assert len(fx) == 1
     home, away, ko, f3, fo = fx[0]
     assert (home, away, ko) == ("Arsenal", "Chelsea", "14:00 UTC")
+    assert seen["filter"]["competitionIds"] == ["999"] and seen["max_results"] == 200
     assert 0.53 < f3[0] < 0.56 and f3[0] > f3[1] > f3[2] and 0.51 < fo < 0.54

@@ -225,16 +225,26 @@ def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
     return "\n".join(out).rstrip() or "no Premier League matches found"
 
 
+PL_COMPETITION_ID = "10932509"  # Betfair's English Premier League
+
+
 def betfair_fixtures(bf, hours=30, competition="English Premier League"):
     """Upcoming PL matches from Betfair: fair 1X2 (from MATCH_ODDS) and fair over 2.5 (OVER_UNDER_25), mid prices."""
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
-    flt = {"eventTypeIds": ["1"], "marketTypeCodes": ["MATCH_ODDS", "OVER_UNDER_25"],
+    comp_ids = [PL_COMPETITION_ID]
+    try:  # look the id up by name, in case Betfair ever changes it
+        comps = bf.client.betting.list_competitions(filter={"eventTypeIds": ["1"]}, lightweight=True) or []
+        found = [c["competition"]["id"] for c in comps if (c.get("competition") or {}).get("name") == competition]
+        comp_ids = found or comp_ids
+    except Exception:  # noqa: BLE001
+        pass
+    flt = {"eventTypeIds": ["1"], "competitionIds": comp_ids, "marketTypeCodes": ["MATCH_ODDS", "OVER_UNDER_25"],
            "marketStartTime": {"from": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                "to": (now + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")}}
     cats = bf.client.betting.list_market_catalogue(
         filter=flt, market_projection=["COMPETITION", "EVENT", "MARKET_START_TIME", "RUNNER_DESCRIPTION",
-                                       "MARKET_DESCRIPTION"], max_results=1000, lightweight=True) or []
+                                       "MARKET_DESCRIPTION"], max_results=200, lightweight=True) or []
     cats = [c for c in cats if (c.get("competition") or {}).get("name") == competition]
     ids = [c["marketId"] for c in cats]
     books = {}
