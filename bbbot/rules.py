@@ -2692,6 +2692,14 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
             out.append(ln(m_, f"  {y_} all", years=False, minn=15))
             out.append(ln(m_ & ~held, f"  {y_} test", years=False, minn=15))
             out.append(ln(m_ & held, f"  {y_} HELD-BACK", years=False, minn=15))
+        lto_, _hp, _g = lto_arrays(db, horse_names, o)  # Harry 20 Dec: rule I without last-time-out winners
+        out.append("\nRULE I WITHOUT LAST-TIME-OUT WINNERS (Harry: LTO winners are overbet):")
+        out.append(ln(band & sim_clear & ~lto_ & ~held, "  did NOT win LTO - test", minn=30))
+        out.append(ln(band & sim_clear & ~lto_ & held, "  did NOT win LTO - HELD-BACK", minn=20))
+        out.append(ln(band & sim_clear & lto_ & ~held, "  WON LTO - test", minn=30))
+        out.append(ln(band & sim_clear & lto_ & held, "  WON LTO - HELD-BACK", minn=20))
+        for y_ in sorted({int(v) for v in yr[band & sim_clear & ~lto_]}):
+            out.append(ln(band & sim_clear & ~lto_ & (yr == y_), f"  not LTO winner, {y_}", years=False, minn=15))
         out.append("\nRULE I by price, all years:")
         out.append(ln(band & sim_clear & (p30 <= 9) & ~held, "  up to 8/1 test", years=False, minn=30))
         out.append(ln(band & sim_clear & (p30 <= 9) & held, "  up to 8/1 HELD-BACK", years=False, minn=20))
@@ -3096,3 +3104,64 @@ def _similar_times(db, course: str, since: str) -> str:
             out.append(f"  {tr}:")
             out += lines
     return "\n".join(out)
+
+
+def lto_arrays(db, horse_names: dict, o: dict):
+    """Harry 20 Dec: over steam.load rows - did the horse WIN its last run (any code, GB/IRE results since 2014)?
+    Returns (lto_won, has_prev, days since that run)."""
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    lto = np.zeros(n, bool)
+    prev_ = np.zeros(n, bool)
+    gap = np.full(n, -1, np.int64)
+    _races, seqs = _career(db, horse_names)
+    del _races
+    for sq in seqs.values():
+        for k in range(1, len(sq)):
+            od, _rid, _p, d, nm = sq[k]
+            i = idx.get((int(d.replace("-", "")), nm))
+            if i is not None:
+                prev_[i] = True
+                lto[i] = sq[k - 1][2] == 1
+                gap[i] = od - sq[k - 1][0]
+    return lto, prev_, gap
+
+
+def lto_test(hist, horse_names: dict) -> str:
+    """Harry 20 Dec: 'never back a horse that won last time out - always way overpriced (too short)'. Every runner
+    with a previous run on file: last-time-out WINNERS v the rest, at the 30-min Betfair price, 2016 on."""
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    lto, has_prev, gap = lto_arrays(db, horse_names, o)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    kind = o["kind"]
+    jumps = np.array([str(k).startswith(("Hurdle", "Chase", "Bumper")) for k in kind])
+    flat = np.array([str(k).startswith("Flat") for k in kind])
+    hcap = np.array([("handicap" in str(k)) and ("non-handicap" not in str(k)) for k in kind])
+    yr = np.asarray(o["day"]) // 10000
+    base = has_prev & (p30 > 1)
+    out = ["LAST-TIME-OUT WINNERS - every runner with a previous run on file (results from 2014), 30-min Betfair price, "
+           "2016 on · A/E under 1 = wins LESS often than its price says (overbet) · ROI after 2% commission",
+           "\nALL PRICES:", ln(base & lto, "  won last time", minn=50), ln(base & ~lto, "  did NOT win last time", minn=50),
+           "\nJUMPS v FLAT:",
+           ln(base & lto & jumps, "  jumps - won LTO", minn=50), ln(base & ~lto & jumps, "  jumps - not", minn=50),
+           ln(base & lto & flat, "  Flat - won LTO", minn=50), ln(base & ~lto & flat, "  Flat - not", minn=50),
+           "\nHANDICAPS (up in the weights after winning) v NON-HANDICAPS:",
+           ln(base & lto & hcap, "  handicap - won LTO", minn=50), ln(base & ~lto & hcap, "  handicap - not", minn=50),
+           ln(base & lto & ~hcap, "  non-handicap - won LTO", minn=50),
+           ln(base & ~lto & ~hcap, "  non-handicap - not", minn=50),
+           "\nLTO WINNERS BY PRICE:"]
+    for lo, hi, lab in ((1, 2, "odds-on"), (2, 4, "evens-3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1"), (21, 1001, "20/1+")):
+        m_ = (p30 > lo) & (p30 <= hi)
+        out.append(ln(base & lto & m_, f"  {lab} - won LTO", years=False, minn=50))
+        out.append(ln(base & ~lto & m_, f"  {lab} - not", years=False, minn=50))
+    out.append("\nLTO WINNERS BY DAYS SINCE THAT WIN:")
+    for lo, hi, lab in ((0, 14, "within 2 weeks"), (15, 42, "15-42 days"), (43, 120, "6 weeks-4 months"), (121, 99999, "4 months+")):
+        out.append(ln(base & lto & (gap >= lo) & (gap <= hi), f"  {lab}", years=False, minn=50))
+    out.append("\nWON LTO, BY YEAR:")
+    for y_ in sorted({int(v) for v in yr[base & lto]}):
+        out.append(ln(base & lto & (yr == y_), f"  {y_}", years=False, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

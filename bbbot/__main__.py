@@ -1651,6 +1651,9 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--lto" in sys.argv:  # Harry 20 Dec: are last-time-out winners overbet?
+        print(rules.lto_test(h, horses))
+        return
     if "--avgtimes" in sys.argv:  # Harry 20 Dec: average winning time by type / trip / going at one course
         crs_ = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), "fakenham")
         print(rules.course_times(h.db, crs_, similar="--similar" in sys.argv))
@@ -2994,6 +2997,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rtvjs", action="store_true", help="atrprobe: API paths in Racing TV's JavaScript")
     ap.add_argument("--rtvapi", action="store_true", help="atrprobe: Racing TV results data fields")
     ap.add_argument("--careertimes", action="store_true", help="rules: finishing times in stored careers?")
+    ap.add_argument("--lto", action="store_true", help="rules: last-time-out winners v the rest")
     ap.add_argument("--avgtimes", action="store_true", help="rules: average winning times at --course=")
     ap.add_argument("--longrun", action="store_true", help="rules --timebest: rule I over the years (careers)")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
