@@ -264,6 +264,37 @@ def player_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) 
             return f"no team matching '{nm}' in the downloaded fixtures - run apifdl --from=2025 first"
         ids[nm] = (tid, full)
 
+    def conceded_pos(tid):
+        """Shots / SOT the team concedes per match to each shooter position (D, M, F), last 10 matches."""
+        rows = db.execute("""SELECT p.position, COUNT(DISTINCT f.fixture_id), SUM(p.shots), SUM(p.sot)
+                             FROM (SELECT fixture_id FROM af_fix WHERE home_id = ? OR away_id = ?
+                                   ORDER BY date DESC LIMIT 10) f10
+                             JOIN af_fix f ON f.fixture_id = f10.fixture_id
+                             JOIN af_pl p ON p.fixture_id = f.fixture_id AND p.team_id != ?
+                             GROUP BY p.position""", (tid, tid, tid)).fetchall()
+        nm = db.execute("""SELECT COUNT(*) FROM (SELECT fixture_id FROM af_fix WHERE (home_id = ? OR away_id = ?)
+                           AND fixture_id IN (SELECT fixture_id FROM af_pl) ORDER BY date DESC LIMIT 10)""",
+                        (tid, tid)).fetchone()[0] or 1
+        return {r[0]: (r[2] / nm, r[3] / nm) for r in rows}, nm
+
+    lgp = {r[0]: (r[1], r[2]) for r in db.execute(
+        """SELECT pos, AVG(s), AVG(o) FROM (SELECT f.fixture_id, p.team_id, p.position pos, SUM(p.shots) s,
+           SUM(p.sot) o FROM af_fix f JOIN af_pl p USING (fixture_id) WHERE f.date >= date('now', '-400 days')
+           GROUP BY f.fixture_id, p.team_id, p.position) GROUP BY pos""")}
+    SHRINK = 5  # matches' worth of league average mixed in
+
+    def pos_factor(cp, nm, pos, which):
+        lv = (lgp.get(pos) or (0, 0))[which]
+        if not lv:
+            return None
+        v = (cp.get(pos) or (0, 0))[which]
+        return (v * nm + lv * SHRINK) / ((nm + SHRINK) * lv)
+
+    def main_pos(pid):
+        r = db.execute("""SELECT p.position, COUNT(*) c FROM af_pl p JOIN af_fix f USING (fixture_id)
+                          WHERE p.player_id = ? GROUP BY p.position ORDER BY c DESC LIMIT 1""", (pid,)).fetchone()
+        return r[0] if r else None
+
     def pois_ge(lam, k):
         return 1 - sum(math.exp(-lam) * lam ** i / math.factorial(i) for i in range(k))
     for me, opp in ((home, away), (away, home)):
@@ -272,9 +303,13 @@ def player_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) 
         cs, co = conceded(otid)
         f_sh = (cs / lg[0]) if cs and lg[0] else 1.0
         f_on = (co / lg[1]) if co and lg[1] else 1.0
+        cp, nm = conceded_pos(otid)
         out.append(f"⚽ {full} (v {ofull}: they concede {cs or 0:.1f} shots / {co or 0:.1f} on target a game · "
                    f"league {lg[0] or 0:.1f} / {lg[1] or 0:.1f} → x{f_sh:.2f} / x{f_on:.2f})")
-        out.append("   player            apps mins/g sh/90 sot/90 | exp sh  1+sh  2+sh  1+sot")
+        fp = {ps: (pos_factor(cp, nm, ps, 0), pos_factor(cp, nm, ps, 1)) for ps in ("D", "M", "F")}
+        out.append(f"   {ofull} concede by shooter position (shots / on target vs league, last {nm}): " +
+                   " · ".join(f"{ps} x{a:.2f}/x{b:.2f}" for ps, (a, b) in fp.items() if a is not None and b is not None))
+        out.append("   player          pos apps mins/g sh/90 sot/90 | exp sh  1+sh  2+sh  1+sot")
         players = db.execute("""SELECT p.player_id, p.player FROM af_pl p JOIN af_fix f USING (fixture_id)
                                 WHERE p.team_id = ? AND f.date >= date('now', '-60 days')
                                 GROUP BY p.player_id ORDER BY SUM(p.minutes) DESC""", (tid,)).fetchall()
@@ -289,12 +324,15 @@ def player_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) 
                 continue
             sh90, on90 = sum(a[1] for a in apps) / mins * 90, sum(a[2] for a in apps) / mins * 90
             exp_min = sum(a[0] for a in apps[:5]) / min(5, len(apps))
-            lam_s = sh90 * exp_min / 90 * f_sh
-            lam_o = on90 * exp_min / 90 * f_on
-            rows.append((lam_s, f"   {pname[:17]:17} {len(apps):4} {exp_min:6.0f} {sh90:5.1f} {on90:6.1f} | "
+            pos = main_pos(pid) or "?"
+            ps_, po_ = fp.get(pos, (None, None))
+            lam_s = sh90 * exp_min / 90 * (ps_ if ps_ is not None else f_sh)
+            lam_o = on90 * exp_min / 90 * (po_ if po_ is not None else f_on)
+            rows.append((lam_s, f"   {pname[:15]:15} {pos:>3} {len(apps):4} {exp_min:6.0f} {sh90:5.1f} {on90:6.1f} | "
                                 f"{lam_s:6.2f} {pois_ge(lam_s, 1):5.0%} {pois_ge(lam_s, 2):5.0%} {pois_ge(lam_o, 1):5.0%}"))
         rows.sort(key=lambda r: -r[0])
         out += [r for _, r in rows]
         out.append("")
+    out.append("Adjusted by what the opponent concedes to the player's position (shrunk 5 matches to the league).")
     out.append("Chances assume he plays his usual minutes - check the team news. Not yet backtested.")
     return "\n".join(out)
