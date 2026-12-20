@@ -342,6 +342,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "PREDICTED PACE" in rules.time_best_test(h, {}, pace=True)
     assert "QUALITY" in rules.time_best_test(h, {}, quality=True)
     assert "FLAT TIMES" in rules.flat_time_test(h, {})
+    assert "OVER THE YEARS" in rules.time_best_test(h, {}, longrun=True)
 
 
 def test_young_pedigree_runs(tmp_path):

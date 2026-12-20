@@ -1798,7 +1798,53 @@ def hot_g3(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def race_time_flags(db, tracks=EXETER_GROUP, flat: bool = False) -> list[dict]:
+RUNNER_KEYS = ("horse_id", "horse", "position", "time", "weight_lbs", "ovr_btn", "btn")
+
+
+def career_races(db, since: str = "2016-01-01", flat: bool = False) -> list[tuple[str, dict]]:
+    """Harry 20 Dec: every race rebuilt from the stored horse careers (Racing API /v1/horses/{id}/results carries
+    each run's time back to ~2016) plus the stored results, merged by race_id - runners pooled from every copy.
+    Jumps only unless flat. Kept compact (1GB server)."""
+    import json as _json
+    from .careers import unpack
+    from .factors import code as _code
+    codes = ("H", "C", "B", "F") if flat else ("H", "C", "B")
+    races: dict = {}
+
+    def add(rc):
+        rid = rc.get("race_id")
+        day = str(rc.get("date") or rc.get("day") or "")[:10]
+        if not rid or day < since or _code(str(rc.get("type") or "")) not in codes:
+            return
+        r = races.get(rid)
+        if r is None:
+            r = races[rid] = {"race_id": rid, "date": day, "course": rc.get("course"), "type": rc.get("type"),
+                              "dist_f": rc.get("dist_f"), "going": rc.get("going"), "off": rc.get("off") or
+                              rc.get("off_time"), "race_name": rc.get("race_name"),
+                              "class": rc.get("race_class") or rc.get("class"), "runners": {}}
+        for rn in rc.get("runners") or []:
+            h = rn.get("horse_id")
+            if h and h not in r["runners"]:
+                r["runners"][h] = {k: rn.get(k) for k in RUNNER_KEYS}
+    for _h, raw in db.execute("SELECT horse_id, raw FROM careers"):
+        try:
+            for rc in unpack(raw):
+                add(rc)
+        except Exception:  # noqa: BLE001
+            continue
+    for day, raw in db.execute("SELECT day, raw FROM races WHERE day >= ?", (since,)):
+        rc = _json.loads(raw)
+        rc.setdefault("date", day)
+        add(rc)
+    out = []
+    for r in races.values():
+        r["runners"] = list(r["runners"].values())
+        out.append((r["date"], r))
+    return out
+
+
+def race_time_flags(db, tracks=EXETER_GROUP, flat: bool = False, source: str = "races",
+                    walk: bool = False) -> list[dict]:
     """Harry 18 Dec: FAST / AVERAGE / SLOW flag for every jumps race at the stiff tracks with a winning time on file
     (results keep times for the last ~12 months). Per race: seconds per furlong (spf) of the winner. STANDARD = for
     each course + code, a straight line of spf against trip fitted on all its races. GOING ALLOWANCE = per meeting
@@ -1820,8 +1866,9 @@ def race_time_flags(db, tracks=EXETER_GROUP, flat: bool = False) -> list[dict]:
             return None
 
     rows = []
-    for day, raw in db.execute("SELECT day, raw FROM races"):
-        rc = _json.loads(raw)
+    src = career_races(db, flat=flat) if source == "careers" else \
+        ((d_, _json.loads(raw_)) for d_, raw_ in db.execute("SELECT day, raw FROM races"))
+    for day, rc in src:
         crs = _clean(str(rc.get("course") or ""))
         c = _code(str(rc.get("type") or ""))
         if c == "F" and "(AW)" in str(rc.get("course") or ""):
@@ -1843,6 +1890,8 @@ def race_time_flags(db, tracks=EXETER_GROUP, flat: bool = False) -> list[dict]:
                      "going": str(rc.get("going") or ""), "winner": str(w.get("horse") or ""), "race": name,
                      "off": str(rc.get("off") or rc.get("off_time") or ""), "race_id": rc.get("race_id"),
                      "hcap": "handicap" in name.lower(), "runners": rc.get("runners", [])})
+    if walk:  # Harry 20 Dec: no look-ahead - each year's standards + class offsets fitted on EARLIER years only
+        return _walk_ratings(rows, flat)
     # standard: per course + code, least squares spf = a + b * dist
     std = {}
     for key in {(r["course"], r["code"]) for r in rows}:
@@ -1891,6 +1940,65 @@ def race_time_flags(db, tracks=EXETER_GROUP, flat: bool = False) -> list[dict]:
                     x = r["rating"]
                     r["flag"] = "" if x is None else "FAST" if x <= lo else "SLOW" if x >= hi else "average"
     return rows
+
+
+def _fit_std(rows) -> dict:
+    std = {}
+    acc: dict = {}
+    for r in rows:
+        acc.setdefault((r["course"], r["code"]), []).append((r["dist"], r["spf"]))
+    for key, xs in acc.items():
+        if len(xs) < 4:
+            continue
+        mx = sum(x for x, _ in xs) / len(xs)
+        my = sum(y for _, y in xs) / len(xs)
+        vx = sum((x - mx) ** 2 for x, _ in xs)
+        b = sum((x - mx) * (y - my) for x, y in xs) / vx if vx else 0.0
+        std[key] = (my - b * mx, b)
+    return std
+
+
+def _walk_ratings(rows, flat: bool) -> list[dict]:
+    """Rate each year's races with standards and class offsets fitted on the years BEFORE it (the going allowance is
+    still the day's own meeting - known once that day's racing is over). First year: no rating."""
+    years = sorted({r["day"][:4] for r in rows})
+    out = []
+    for y in years:
+        prior = [r for r in rows if r["day"][:4] < y]
+        cur = [r for r in rows if r["day"][:4] == y]
+        if len(prior) < 200:
+            continue
+        std = _fit_std(prior)
+
+        def dev(r):
+            a_b = std.get((r["course"], r["code"]))
+            return r["spf"] - (a_b[0] + a_b[1] * r["dist"]) if a_b else None
+        pdev = [(r, dev(r)) for r in prior]
+        clsoff: dict = {}
+        for _pass in range(2):
+            meet: dict = {}
+            for r, d in pdev:
+                if d is not None:
+                    meet.setdefault((r["course"], r["day"]), []).append(d - clsoff.get((r["code"], r["cls"]), 0.0))
+            ga = {k: (sorted(v)[len(v) // 2] if len(v) >= 3 else 0.0) for k, v in meet.items()}
+            by: dict = {}
+            for r, d in pdev:
+                if d is not None:
+                    by.setdefault((r["code"], r["cls"]), []).append(d - ga[(r["course"], r["day"])])
+            clsoff = {k: sorted(v)[len(v) // 2] for k, v in by.items() if len(v) >= 10}
+        meet = {}
+        for r in cur:
+            r["dev"] = dev(r)
+            r["clsoff"] = clsoff.get((r["code"], r["cls"]), 0.0)
+            if r["dev"] is not None:
+                meet.setdefault((r["course"], r["day"]), []).append(r["dev"] - r["clsoff"])
+        for r in cur:
+            d = meet.get((r["course"], r["day"]), [])
+            r["ga"] = sorted(d)[len(d) // 2] if len(d) >= 3 else 0.0
+            r["rating"] = None if r["dev"] is None else r["dev"] - r["clsoff"] - r["ga"]
+            r["flag"] = ""
+        out += cur
+    return out
 
 
 def time_flags_report(hist, course: str | None = None, last: int = 25) -> str:
@@ -2336,7 +2444,8 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     return "\n".join(x for x in out if x)
 
 
-def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False) -> str:
+def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False,
+                   longrun: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2361,8 +2470,13 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
             return float(t)
         except ValueError:
             return None
-    rows = [r for r in race_time_flags(db, tracks=None) if r["code"] in ("H", "C") and r.get("rating") is not None]
+    if longrun:  # Harry 20 Dec: years of times from the careers, standards fitted on earlier years only
+        rows = [r for r in race_time_flags(db, tracks=None, source="careers", walk=True)
+                if r["code"] in ("H", "C") and r.get("rating") is not None]
+    else:
+        rows = [r for r in race_time_flags(db, tracks=None) if r["code"] in ("H", "C") and r.get("rating") is not None]
     rows.sort(key=lambda r: (r["day"], r["off"]))
+    from datetime import date as _date, timedelta as _td
     figs: dict = {}  # hid -> [(day, fig, track type)]
     best = np.full(n, np.nan)
     bestsim = np.full(n, np.nan)
@@ -2394,13 +2508,14 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
         j = i_day
         while j < len(rows) and rows[j]["day"][:10] == day:
             j += 1
+        cut365 = (_date.fromisoformat(day) - _td(days=365)).isoformat()
         for r in rows[i_day:j]:  # score today's races from runs BEFORE today
             g_ = _grp(r["course"], "Hurdle")
             field = r["runners"]
             sc, scs, ids, simrun = {}, {}, {}, {}
             for rn in field:
                 hid = rn.get("horse_id")
-                prev = [x for x in figs.get(hid, ()) if x[0] < day][-5:]
+                prev = [x for x in figs.get(hid, ()) if cut365 <= x[0] < day][-5:]  # last 5 timed runs, past year
                 if prev:
                     sc[hid] = min(x[1] for x in prev)
                     sim = [x for x in prev if x[2] == g_]
@@ -2474,6 +2589,32 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if longrun:  # Harry 20 Dec: rule I over every season we have prices + times for
+        sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
+        yr = np.asarray(o["day"]) // 10000
+        out = ["TIMES TEST - RULE I OVER THE YEARS · times rebuilt from the horse careers · track standards + class "
+               "offsets fitted on EARLIER years only (no look-ahead) · last 5 timed runs within a year · similar-track "
+               "pick clear by 3s+, 20/1 or shorter at the 30-min Betfair price · test v held-back tracks",
+               f"  races with a time figure: {len(rows)} ({rows[0]['day'][:10] if rows else '-'} to "
+               f"{rows[-1]['day'][:10] if rows else '-'})",
+               "\nRULE I, all years:", ln(band & sim_clear & ~held, "  test", minn=30),
+               ln(band & sim_clear & held, "  HELD-BACK", minn=20),
+               "\nRULE I by year (test + held-back together, then each):"]
+        for y_ in sorted({int(v) for v in yr[band & sim_clear]}):
+            m_ = band & sim_clear & (yr == y_)
+            out.append(ln(m_, f"  {y_} all", years=False, minn=15))
+            out.append(ln(m_ & ~held, f"  {y_} test", years=False, minn=15))
+            out.append(ln(m_ & held, f"  {y_} HELD-BACK", years=False, minn=15))
+        out.append("\nRULE I by price, all years:")
+        out.append(ln(band & sim_clear & (p30 <= 9) & ~held, "  up to 8/1 test", years=False, minn=30))
+        out.append(ln(band & sim_clear & (p30 <= 9) & held, "  up to 8/1 HELD-BACK", years=False, minn=20))
+        out.append(ln(band & sim_clear & (p30 > 9) & ~held, "  8/1-20/1 test", years=False, minn=30))
+        out.append(ln(band & sim_clear & (p30 > 9) & held, "  8/1-20/1 HELD-BACK", years=False, minn=20))
+        out.append("\nreference - similar-track pick, any margin:")
+        out.append(ln(band & (ranksim == 1) & ~held, "  test", minn=30))
+        out.append(ln(band & (ranksim == 1) & held, "  HELD-BACK", minn=20))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if quality:  # Harry 19 Dec: was the fast run a GOOD run - close up, or beaten by a horse that won again?
         sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
         out = ["TIMES TEST - RULE I (similar-track pick, clear by 3s+) split by the QUALITY of the fast run it's picked on "

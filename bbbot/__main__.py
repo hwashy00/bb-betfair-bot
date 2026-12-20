@@ -1708,7 +1708,8 @@ def cmd_rules(cfg: Config) -> None:
         return
     if "--timebest" in sys.argv:  # Harry 19 Dec: does the best time figure in the race beat the market?
         print(rules.time_best_test(h, horses, combo="--combo" in sys.argv, pace="--bypace" in sys.argv,
-                                    quality="--quality" in sys.argv))
+                                    quality="--quality" in sys.argv,
+                                    longrun="--longrun" in sys.argv))
         return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
@@ -2988,6 +2989,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rtvjs", action="store_true", help="atrprobe: API paths in Racing TV's JavaScript")
     ap.add_argument("--rtvapi", action="store_true", help="atrprobe: Racing TV results data fields")
     ap.add_argument("--careertimes", action="store_true", help="rules: finishing times in stored careers?")
+    ap.add_argument("--longrun", action="store_true", help="rules --timebest: rule I over the years (careers)")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")
