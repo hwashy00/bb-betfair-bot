@@ -2975,11 +2975,13 @@ def _going_band(g: str) -> str:
 
 
 def similar_nh_tracks(course: str) -> list[str]:
-    """Harry 20 Dec: UK jumps tracks like this one - shape Sharp / V Sharp / Tight, profile Flat or Undulating
-    (geegeez tables in courses.UK), i.e. not galloping, stiff, uphill or very undulating."""
-    from .courses import UK
-    out = [c for (c, k), (shape, prof) in UK.items()
-           if k == "NH" and shape in ("Sharp", "V Sharp", "Tight") and prof in ("Flat", "Undulating")]
+    """Harry 20 Dec: jumps tracks like this one - SHARP / V Sharp / Tight AND the same profile (Fakenham: tight +
+    UNDULATING, so only sharp undulating tracks). UK and Irish (geegeez tables in courses)."""
+    from .courses import IRE, UK
+    SH = ("Sharp", "V Sharp", "Tight")
+    prof0 = UK.get((course.title(), "NH"), IRE.get(course.title(), ("", "Undulating")))[1]
+    out = [c for (c, k), (shape, prof) in UK.items() if k == "NH" and shape in SH and prof == prof0]
+    out += [c for c, (shape, prof) in IRE.items() if shape in SH and prof == prof0]
     if course.title() not in out:
         out.append(course.title())
     return sorted(out)
@@ -3034,7 +3036,7 @@ def _similar_times(db, course: str, since: str) -> str:
     """Average winning times at every track like `course` (sharp / tight, flat or undulating), jumps only:
     a summary of seconds-per-furlong by track (good ground, and good to soft), then each track's times by trip."""
     import statistics as _st
-    from .courses import UK, _clean
+    from .courses import IRE, UK, _clean
     from .factors import code as _code
     tracks = similar_nh_tracks(course)
     want = {t.lower(): t for t in tracks}
@@ -3066,12 +3068,14 @@ def _similar_times(db, course: str, since: str) -> str:
              and 15.5 <= df <= 21.5 for t in ts]  # 2m-2m5f only, so a track's mix of trips doesn't skew it
         return (_st.mean(v), len(v)) if v else (None, 0)
     ref = {(ty, g): spf(course.title(), ty, g)[0] for ty in ("Hurdle", "Chase") for g in ("good", "good to soft")}
-    out = [f"TRACKS LIKE {course.upper()} (UK jumps, sharp / tight, flat or undulating - geegeez shapes) · average WINNING "
+    out = [f"TRACKS LIKE {course.upper()} (jumps, SHARP / TIGHT and the same profile - geegeez shapes, UK + IRE) · "
+           f"average WINNING "
            f"times, {since[:4]} on · s/f = average seconds a furlong · vs = quicker (-) or slower (+) "
            f"than {course.title()} on the same ground, per furlong",
            "\nSUMMARY, 2m-2m5f races only (s/f, races):  hurdles good | hurdles good to soft | chases good | chases good to soft"]
     for tr in tracks:
-        shape, prof = UK.get((tr, "NH"), ("?", "?"))
+        shape, prof = UK.get((tr, "NH")) or IRE.get(tr, ("?", "?"))
+        tr_l = tr + (" (IRE)" if tr in IRE else "")
         cells = []
         for ty in ("Hurdle", "Chase"):
             for g in ("good", "good to soft"):
@@ -3079,7 +3083,7 @@ def _similar_times(db, course: str, since: str) -> str:
                 r_ = ref.get((ty, g))
                 cells.append("-" if m is None else f"{m:.2f} n{n_}" + (f" ({m - r_:+.2f})" if r_ and tr != course.title()
                                                                         else ""))
-        out.append(f"  {tr:<13} {shape + ' ' + prof:<20} " + " | ".join(cells))
+        out.append(f"  {tr_l:<18} {shape + ' ' + prof:<20} " + " | ".join(cells))
     out.append("\nBY TRACK, TRIP AND GOING (avg winning time, races):")
     for tr in tracks:
         lines = []
