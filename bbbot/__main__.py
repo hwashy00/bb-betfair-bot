@@ -3007,6 +3007,10 @@ def cmd_apifdl(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     first = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--from=")), "2014")[:4])
     say = functools.partial(print, flush=True)
+    if "--stats" in sys.argv:  # team match stats + line-ups (manager, formation, grid) for downloaded matches
+        from .apifootball import download_extras
+        print(download_extras(connect(str(base / "football.sqlite")), ApiFootball(), say=say))
+        return
     print(download(connect(str(base / "football.sqlite")), ApiFootball(), first=first, say=say))
 
 

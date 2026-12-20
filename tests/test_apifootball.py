@@ -137,3 +137,39 @@ def test_fouls_table(tmp_path):
     db.commit()
     txt = af.fouls_table(db, "Arsenal", "Manchester United")
     assert "Fullback1" in txt and "FOULS COMMITTED" in txt and "Winger2" in txt
+
+
+class FakeX(FakePro):
+    def get(self, path, **p):
+        if path == "fixtures/statistics":
+            self.used += 1
+            return {"response": [
+                {"team": {"id": 1}, "statistics": [{"type": "Total Shots", "value": 15},
+                                                   {"type": "Ball Possession", "value": "61%"},
+                                                   {"type": "Shots outsidebox", "value": 6},
+                                                   {"type": "expected_goals", "value": "1.84"},
+                                                   {"type": "Corner Kicks", "value": None}]},
+                {"team": {"id": 2}, "statistics": [{"type": "Total Shots", "value": 7}]}]}
+        if path == "fixtures/lineups":
+            self.used += 1
+            return {"response": [{"team": {"id": 1}, "formation": "4-2-3-1", "coach": {"id": 50, "name": "M. Arteta"},
+                                  "startXI": [{"player": {"id": 7, "pos": "F", "grid": "4:3"}}],
+                                  "substitutes": [{"player": {"id": 9, "pos": "M", "grid": None}}]}]}
+        return super().get(path, **p)
+
+
+def test_download_extras(tmp_path):
+    from bbbot import football as fb
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    af.download(db, FakePro(), first=2024, last=2024, say=lambda *a: None)
+    out = af.download_extras(db, FakeX(), say=lambda *a: None)
+    assert "3 matches fetched now · 3/3 done" in out
+    r = db.execute("SELECT shots, poss, outside, xg, corners FROM af_tstat WHERE team_id = 1 LIMIT 1").fetchone()
+    assert r == (15, 61, 6, 1.84, None)
+    assert db.execute("SELECT formation, coach FROM af_lineup LIMIT 1").fetchone() == ("4-2-3-1", "M. Arteta")
+    assert db.execute("SELECT grid, starter FROM af_start WHERE player_id = 7").fetchone() == ("4:3", 1)
+    assert "0 matches fetched now" in af.download_extras(db, FakeX(), say=lambda *a: None)
+    msgs = []
+    db.execute("DELETE FROM af_done_x")
+    af.download_extras(db, FakeX(limit=100, current=76), say=msgs.append, keep_spare=20)
+    assert db.execute("SELECT COUNT(*) FROM af_done_x").fetchone()[0] == 2  # 24 left: 2 matches (4), 20 kept spare

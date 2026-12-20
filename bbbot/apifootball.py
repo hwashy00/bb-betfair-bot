@@ -410,3 +410,106 @@ def fouls_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) -
         out += [r for _, r in rows] + [""]
     out.append("Chances assume usual minutes - adjust for the line-ups. Not yet backtested.")
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ team match stats + line-ups (manager, formation)
+
+STAT_COLS = {"Shots on Goal": "sot", "Shots off Goal": "soff", "Total Shots": "shots", "Blocked Shots": "blocked",
+             "Shots insidebox": "inside", "Shots outsidebox": "outside", "Fouls": "fouls", "Corner Kicks": "corners",
+             "Offsides": "offsides", "Ball Possession": "poss", "Yellow Cards": "yellow", "Red Cards": "red",
+             "Goalkeeper Saves": "saves", "Total passes": "passes", "Passes accurate": "passes_acc",
+             "Passes %": "pass_pct", "expected_goals": "xg"}
+
+
+def ensure_extras(db) -> None:
+    cols = ", ".join(f"{c} REAL" for c in STAT_COLS.values())
+    db.execute(f"""CREATE TABLE IF NOT EXISTS af_tstat (fixture_id INTEGER, team_id INTEGER, {cols},
+                   PRIMARY KEY (fixture_id, team_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS af_lineup (fixture_id INTEGER, team_id INTEGER, formation TEXT,
+                  coach_id INTEGER, coach TEXT, PRIMARY KEY (fixture_id, team_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS af_start (fixture_id INTEGER, team_id INTEGER, player_id INTEGER,
+                  pos TEXT, grid TEXT, starter INTEGER, PRIMARY KEY (fixture_id, player_id))""")
+    db.execute("CREATE INDEX IF NOT EXISTS af_lineup_c ON af_lineup (coach_id)")
+    db.execute("CREATE TABLE IF NOT EXISTS af_done_x (fixture_id INTEGER PRIMARY KEY)")
+    db.commit()
+
+
+def _num(v):
+    if v is None:
+        return None
+    if isinstance(v, str):
+        v = v.strip().rstrip("%")
+        if not v:
+            return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def stat_rows(fid, js) -> list:
+    out = []
+    for t in js.get("response") or []:
+        vals = {STAT_COLS[s["type"]]: _num(s.get("value")) for s in t.get("statistics") or [] if s.get("type") in STAT_COLS}
+        out.append((fid, (t.get("team") or {}).get("id"), *[vals.get(c) for c in STAT_COLS.values()]))
+    return out
+
+
+def lineup_rows(fid, js):
+    lu, st = [], []
+    for t in js.get("response") or []:
+        tid = (t.get("team") or {}).get("id")
+        co = t.get("coach") or {}
+        lu.append((fid, tid, t.get("formation"), co.get("id"), co.get("name")))
+        for key, starter in (("startXI", 1), ("substitutes", 0)):
+            for p in t.get(key) or []:
+                pl = p.get("player") or {}
+                if pl.get("id"):
+                    st.append((fid, tid, pl.get("id"), pl.get("pos"), pl.get("grid"), starter))
+    return lu, st
+
+
+def download_extras(db, api: ApiFootball, say=print, keep_spare: int = 20) -> str:
+    """Team stats + line-ups for every match already in af_done, newest first. 2 requests a match. Resumable."""
+    ensure(db)
+    ensure_extras(db)
+    st = api.get("status").get("response") or {}
+    req = (st.get("requests") or {}) if isinstance(st, dict) else {}
+    plan = ((st.get("subscription") or {}).get("plan") if isinstance(st, dict) else None) or "?"
+    left = (req.get("limit_day") or 100) - (req.get("current") or 0)
+    if plan.lower() != "free":
+        api.pause = 0.25
+    todo = [f for (f,) in db.execute("""SELECT d.fixture_id FROM af_done d JOIN af_fix f USING (fixture_id)
+                                       WHERE d.fixture_id NOT IN (SELECT fixture_id FROM af_done_x)
+                                       ORDER BY f.date DESC""")]
+    say(f"plan {plan} · {left} requests left today · {len(todo)} matches need stats + line-ups "
+        f"(~{2 * len(todo)} requests)")
+    n = 0
+    for i, fid in enumerate(todo, 1):
+        if left - 2 < keep_spare:
+            say(f"stopping: {left} requests left today - run the same command tomorrow, it carries on")
+            break
+        sj = api.get("fixtures/statistics", fixture=fid)
+        lj = api.get("fixtures/lineups", fixture=fid)
+        left -= 2
+        if _errors(sj) or _errors(lj):
+            say(f"   fixture {fid}: {_errors(sj) or _errors(lj)}")
+            continue
+        db.executemany("INSERT OR REPLACE INTO af_tstat VALUES (" + ",".join("?" * (2 + len(STAT_COLS))) + ")",
+                       stat_rows(fid, sj))
+        lu, stt = lineup_rows(fid, lj)
+        db.executemany("INSERT OR REPLACE INTO af_lineup VALUES (?,?,?,?,?)", lu)
+        db.executemany("INSERT OR REPLACE INTO af_start VALUES (?,?,?,?,?,?)", stt)
+        db.execute("INSERT OR IGNORE INTO af_done_x VALUES (?)", (fid,))
+        n += 1
+        if i % 50 == 0:
+            db.commit()
+            say(f"   {i}/{len(todo)}")
+    db.commit()
+    have = db.execute("SELECT COUNT(*) FROM af_done_x").fetchone()[0]
+    total = db.execute("SELECT COUNT(*) FROM af_done").fetchone()[0]
+    seasons = db.execute("""SELECT f.season, COUNT(*), COUNT(DISTINCT l.coach_id) FROM af_done_x x
+                            JOIN af_fix f USING (fixture_id) LEFT JOIN af_lineup l USING (fixture_id)
+                            GROUP BY f.season ORDER BY f.season""").fetchall()
+    return (f"stats + line-ups: {n} matches fetched now · {have}/{total} done\n"
+            "per season (team rows · managers): " + " ".join(f"{s}:{c}·{m}" for s, c, m in seasons))

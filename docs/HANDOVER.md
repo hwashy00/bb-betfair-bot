@@ -122,6 +122,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - API-Football (APIFOOTBALL_KEY in .env; free plan = 2022-24 only, Pro $19 = all): `apifprobe` (coverage check:
   PL player stats 2014/15 on), `apifdl [--from=2014]` -> af_fix (fixtures, referee) + af_pl (per player per match:
   minutes, sub, position, shots, sot, fouls c/d, cards, goals, assists; null = 0). For player shots/SOT props.
+- `apifdl --stats`: per match team stats (af_tstat: shots in/out box, blocked, fouls, corners, offsides,
+  possession, passes/acc, cards, saves, xG) + line-ups (af_lineup: formation, coach; af_start: player grid row:col,
+  starter). Newest first, 2 requests a match, resumable. For manager-style matchup tests.
+- `apifplayers --match="A,B" [--fouls]`: quick player shots/SOT (opponent concession by shooter position) and
+  fouls (v opponent's mirrored position fouls drawn) tables - untested.
 - `bbcheck [--match= --legs=]`: live PL builder checker (Betfair fair 1X2/O2.5 anchors the legs, similar matches
   give the links).
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
