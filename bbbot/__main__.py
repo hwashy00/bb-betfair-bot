@@ -1677,6 +1677,11 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--pacebase" in sys.argv:  # Harry 20 Dec: pace of every race first, then test ideas inside it
+        tr = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--where=")), "")
+        sp = next((int(x.split("=", 1)[1]) for x in sys.argv if x.startswith("--scen=")), 1)
+        print(rules.pace_base(h, horses, [t.strip() for t in tr.split(",") if t.strip()], sp))
+        return
     if "--classrise" in sys.argv:  # Harry 20 Dec: up in class, last (lower-class) time already good for today's class
         print(rules.class_rise_test(h, horses, final="--final" in sys.argv, pace="--bypace" in sys.argv))
         return
@@ -3112,6 +3117,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--filters", action="store_true", help="rules --timebest --longrun: rule I side filters")
     ap.add_argument("--final", action="store_true", help="... --filters: open the locked 2025-26 check")
     ap.add_argument("--classrise", action="store_true", help="rules: class-rise raw-time test")
+    ap.add_argument("--pacebase", action="store_true", help="rules: pace baseline for every jumps race")
+    ap.add_argument("--scen", type=int, default=1, help="pacebase: 1 strong, 2 one leader, 3 no leader")
+    ap.add_argument("--where", default="", help="pacebase: comma-separated tracks")
     ap.add_argument("--checklist", action="store_true", help="rules: the race-reading checklist, automated")
     ap.add_argument("--lto", action="store_true", help="rules: last-time-out winners v the rest")
     ap.add_argument("--avgtimes", action="store_true", help="rules: average winning times at --course=")

@@ -3524,3 +3524,89 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
         out.append(ln(band & m & held, "  HELD-BACK", minn=20))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def pace_base(hist, horse_names: dict, tracks: list | None = None, scen_pick: int = 1) -> str:
+    """Harry 20 Dec: PACE FIRST. Label every jumps race with its predicted pace (strong = 2+ natural leaders, one
+    leader, no leader) and every runner with its usual style (leads / prominent / midfield / held up), from the
+    style file (readable from 2025), using ONLY runs before the race. Saved to tables pace_races / pace_runners so
+    later tests build on it. Report: for the chosen pace, each style's A/E and ROI at the 30-min Betfair price
+    (20/1 or shorter) - Harry's chosen tracks v the other sharp tracks (the check) v everywhere else."""
+    t0 = time.time()
+    db = hist.db
+    from .courses import _clean
+    from . import courses
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    names = {}
+    for hid, sq in seqs.items():
+        for _dd, rid, _p, dstr, nm in sq:
+            names[(rid, hid)] = (dstr, nm)
+    STY = {"F": 1, "P": 2, "M": 3, "H": 4}
+    hst: dict = {}
+    for rid, r in races.items():
+        for hid, _p, _o, st in r[4]:
+            if st in STY:
+                hst.setdefault(hid, []).append((r[0], STY[st]))
+    for v in hst.values():
+        v.sort()
+    db.execute("CREATE TABLE IF NOT EXISTS pace_races (race_id TEXT PRIMARY KEY, date TEXT, course TEXT, code TEXT,"
+               " scen INTEGER, leaders INTEGER, known INTEGER, field INTEGER)")
+    db.execute("CREATE TABLE IF NOT EXISTS pace_runners (race_id TEXT, horse_id TEXT, sty INTEGER,"
+               " PRIMARY KEY (race_id, horse_id))")
+    scen = np.zeros(n, np.int8)
+    sty = np.zeros(n, np.int8)
+    crs = np.zeros(n, "U24")
+    prow, rrow = [], []
+    from datetime import date as _d
+    for rid, r in races.items():
+        if r[2] not in ("H", "C") or len(r[4]) < 5:
+            continue
+        cls_ = {}
+        for hid, *_ in r[4]:
+            pv = [v for dd, v in hst.get(hid, ()) if dd < r[0]][-6:]
+            if len(pv) >= 2:
+                a = sum(pv) / len(pv)
+                cls_[hid] = 1 if pv.count(1) >= 2 else 2 if a < 2.5 else 3 if a < 3.3 else 4
+        if len(cls_) < max(4, len(r[4]) * 0.6):
+            continue
+        nl = sum(1 for c in cls_.values() if c == 1)
+        sc = 1 if nl >= 2 else 2 if nl == 1 else 3
+        ds = _d.fromordinal(r[0]).isoformat()
+        prow.append((rid, ds, r[6], r[2], sc, nl, len(cls_), len(r[4])))
+        for hid, c in cls_.items():
+            rrow.append((rid, hid, c))
+            dn = names.get((rid, hid))
+            i = idx.get((int(dn[0].replace("-", "")), dn[1])) if dn else None
+            if i is not None:
+                scen[i], sty[i], crs[i] = sc, c, r[6]
+    db.executemany("INSERT OR REPLACE INTO pace_races VALUES (?,?,?,?,?,?,?,?)", prow)
+    db.executemany("INSERT OR REPLACE INTO pace_runners VALUES (?,?,?)", rrow)
+    db.commit()
+    tracks = [_clean(t) for t in (tracks or [])]
+    sharp = {_clean(k[0]) for k, v in courses.UK.items() if k[1] == "NH" and ("harp" in str(v) or "ight" in str(v))}
+    mine = np.isin(crs, tracks) if tracks else np.zeros(n, bool)
+    oth_sharp = np.isin(crs, sorted(sharp - set(tracks)))
+    rest = (crs != "") & ~mine & ~oth_sharp
+    p30 = o["p30"]
+    band = (p30 > 1) & (p30 <= 21) & (scen == scen_pick)
+    ln = steam.reporter(o)
+    SN = {1: "STRONG PACE (2+ natural leaders)", 2: "ONE LEADER", 3: "NO LEADER"}
+    SL = {1: "LEADS", 2: "PROMINENT", 3: "MIDFIELD", 4: "HELD UP"}
+    nr = sum(1 for p_ in prow if p_[4] == scen_pick)
+    nmine = sum(1 for p_ in prow if p_[4] == scen_pick and p_[2] in tracks)
+    out = [f"PACE BASELINE - {SN[scen_pick]} · jumps · style = usual position in its last 6 runs before the race "
+           "(leads = led in 2+) · 30-min Betfair price, 20/1 or shorter",
+           f"  saved: {len(prow)} races with pace read ({nr} {SN[scen_pick].split(' (')[0].lower()}), "
+           f"{len(rrow)} runner styles -> tables pace_races / pace_runners",
+           f"  your tracks: {', '.join(tracks) or '-'} ({nmine} races) · CHECK = other sharp tracks: "
+           f"{', '.join(sorted(sharp - set(tracks)))}"]
+    for s_ in (1, 2, 3, 4):
+        out.append(f"\n{SL[s_]}:")
+        out.append(ln(band & (sty == s_) & mine, "  YOUR TRACKS", years=False, minn=20))
+        out.append(ln(band & (sty == s_) & oth_sharp, "  other sharp (CHECK)", years=False, minn=30))
+        out.append(ln(band & (sty == s_) & rest, "  everywhere else", years=False, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
