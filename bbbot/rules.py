@@ -9,6 +9,7 @@ RULE 1 - HOT FORM WITH A TWIST:
 """
 from __future__ import annotations
 
+import re
 import time
 from datetime import date
 
@@ -2238,8 +2239,35 @@ def race_times_card(hist, card: dict, last: int = 5, similar: bool = False) -> s
     return "\n".join(out)
 
 
+_C_F = re.compile(r"^(led|made (all|most|virtually all|much)|disputed (the )?lead|dsptd|set (the )?(pace|strong pace)|"
+                  r"jointly led|went clear early|tried to make all|soon led|always leading)")
+_C_P = re.compile(r"^(prominent|chased (the )?(clear )?leaders?|chased|tracked (the )?leaders?|tracked|close up|"
+                  r"pressed (the )?leaders?|handy|with leaders?|in touch with leaders?|raced prominently|chasing)")
+_C_M = re.compile(r"^(midfield|mid-division|mid division|in touch|towards rear of midfield|raced in midfield|"
+                  r"held up in midfield|held up in touch)")
+_C_H = re.compile(r"^(held up|in rear|towards rear|behind|always behind|rear|last|dropped in|settled in rear|"
+                  r"waited with|always in rear|outpaced in rear|slowly away and behind)")
+
+
+def style_from_comment(c) -> str | None:
+    """Harry 20 Dec: early running style from the in-running comment (Racing API careers, back to ~2016), so Rule H
+    can be tested before 2024 (when styles start on file). Looks at the first two clauses: F led, P prominent /
+    tracked / chased, M midfield / in touch, H held up / rear. Checked against the 2024+ styles in the report."""
+    for cl in [x.strip().lower() for x in re.split(r"[,;]", str(c or ""))[:2]]:
+        cl = re.sub(r"^(keen|keen early|took keen hold|free|slowly away|awkward start|jumped left|jumped right|"
+                    r"not fluent \w+|hampered start|mistake \w+)\s*(and|,)?\s*", "", cl)
+        if not cl:
+            continue
+        if re.match(r"^in touch with (the )?leaders?", cl):
+            return "P"
+        for st, rx in (("M", _C_M), ("F", _C_F), ("H", _C_H), ("P", _C_P)):
+            if rx.match(cl):
+                return st
+    return None
+
+
 def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False, similar: bool = False,
-              shorter: bool = False, strong: bool = False, baseline: bool = False) -> str:
+              shorter: bool = False, strong: bool = False, baseline: bool = False, longrun: bool = False) -> str:
     """Harry 19 Dec: does the PACE of a race mean anything? Pace predicted BEFORE the race from each runner's usual
     position (last 6 runs with a style, 2+ needed - same as the race-times card: avg <=1.6 leads, <2.5 prominent,
     <3.3 midfield, else held up). Race pace: STRONG = 2+ natural leaders, STEADY = one lone leader, NO LEADER = none.
@@ -2259,10 +2287,42 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
             names[(rid, hid)] = (dstr, nm)
     STY = {"F": 1, "P": 2, "M": 3, "H": 4}
     hstyles: dict = {}
-    for rid, r in races.items():
-        for hid, _p, _o, st in r[4]:
-            if st in STY:
-                hstyles.setdefault(hid, []).append((r[0], STY[st]))
+    agree = [0, 0, 0, 0]  # both known, same style, led per file, led per comment+file
+    if longrun:  # Harry 20 Dec: styles from the in-running COMMENTS in the careers (back to ~2016), not the 2024+ file
+        from .careers import _ensure as _cens, unpack as _unp
+        _cens(db)
+        cst: dict = {}
+        for _h, raw in db.execute("SELECT horse_id, raw FROM careers"):
+            try:
+                rcs = _unp(raw)
+            except Exception:  # noqa: BLE001
+                continue
+            for rc in rcs:
+                rid = rc.get("race_id")
+                if rid not in races:
+                    continue
+                for rn in rc.get("runners") or []:
+                    h_ = rn.get("horse_id")
+                    if h_ and (rid, h_) not in cst:
+                        st_ = style_from_comment(rn.get("comment"))
+                        if st_:
+                            cst[(rid, h_)] = st_
+        for rid, r in races.items():
+            for hid, _p, _o, st in r[4]:
+                c_ = cst.get((rid, hid))
+                if c_ and st in STY:
+                    agree[0] += 1
+                    agree[1] += c_ == st
+                    agree[2] += st == "F"
+                    agree[3] += st == "F" and c_ == "F"
+                if c_:
+                    hstyles.setdefault(hid, []).append((r[0], STY[c_]))
+        del cst
+    else:
+        for rid, r in races.items():
+            for hid, _p, _o, st in r[4]:
+                if st in STY:
+                    hstyles.setdefault(hid, []).append((r[0], STY[st]))
     for v in hstyles.values():
         v.sort()
     scen = np.zeros(n, np.int8)  # 1 strong, 2 steady (lone leader), 3 no leader
@@ -2334,6 +2394,30 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
+    if longrun:  # Harry 20 Dec: Rule H over every year, styles read from the comments
+        ruleh = jumps & (scen == 3) & (sty == 2) & (grp == "sharp") & (p30 > 9) & (p30 <= 21)
+        yr = np.asarray(o["day"]) // 10000
+        out = ["RULE H OVER THE YEARS - jumps, SHARP track, NO NATURAL LEADER (no runner led in 2+ of its last 6 runs), "
+               "back the PROMINENT racers at 8/1-20/1 (30-min Betfair price) · running styles read from the in-running "
+               "COMMENTS (careers, ~2016 on) instead of the 2024+ style file · test v held-back tracks",
+               f"  comment v style file check (2024+ runs with both): {agree[0]} runs · same style "
+               f"{agree[1] / max(agree[0], 1):.0%} · of the runs the file says LED, comments also say led "
+               f"{agree[3] / max(agree[2], 1):.0%}",
+               "\nRULE H, all years:", ln(ruleh & ~held, "  test", minn=30), ln(ruleh & held, "  HELD-BACK", minn=20),
+               "\nBEFORE 2024 (never seen when Rule H was built - the real out-of-sample check):",
+               ln(ruleh & (yr < 2024) & ~held, "  test", minn=30), ln(ruleh & (yr < 2024) & held, "  HELD-BACK", minn=20),
+               "\n2024 on (the period Rule H was found in):",
+               ln(ruleh & (yr >= 2024) & ~held, "  test", minn=30), ln(ruleh & (yr >= 2024) & held, "  HELD-BACK", minn=20),
+               "\nBy year (test + held-back together):"]
+        for y_ in sorted({int(v) for v in yr[ruleh]}):
+            out.append(ln(ruleh & (yr == y_), f"  {y_}", years=False, minn=15))
+        pb = jumps & (grp == "sharp") & (p30 > 9) & (p30 <= 21)
+        out += ["\nCompare - sharp jumps 8/1-20/1, pace readable (all years):",
+                ln(pb & (scen == 3) & (sty == 3) & ~held, "  no leader, MIDFIELD - test", minn=30),
+                ln(pb & (scen == 3) & (sty == 4) & ~held, "  no leader, HELD UP - test", minn=30),
+                ln(pb & (scen != 3) & (sty == 2) & ~held, "  prominent, but a leader in the race - test", minn=30),
+                f"\n  ({time.time() - t0:.0f}s)"]
+        return "\n".join(x for x in out if x)
     if baseline:  # Harry 19 Dec: is Rule H's edge the PACE, or just "sharp jumps tracks at 8/1-20/1" in general?
         pb = (p30 > 9) & (p30 <= 21)
         sh = pb & (grp_all == "sharp")

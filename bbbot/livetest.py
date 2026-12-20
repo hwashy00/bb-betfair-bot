@@ -34,6 +34,7 @@ from datetime import datetime, timedelta
 
 log = logging.getLogger(__name__)
 PACE, BACK = {"F", "P"}, {"M", "H"}
+RULE_I_ON = False  # Harry 20 Dec: rule I switched off - break-even over 2019-26 (walk-forward, 8,300 bets)
 JUMPS = re.compile(r"\b(hrd|hurdle|chs|chase)\b", re.I)
 WINDOWS = {"p60": (60, 52), "p30": (30, 24), "p10": (10, 6)}  # take the snapshot once, within (from, to) minutes
 
@@ -412,7 +413,7 @@ class LiveTest:
             log.exception("livetest: rule H styles")
             self.h_markets = set()
         self.irace: list = []  # Harry 19 Dec rule I: time figures for today's jumps races
-        if cards:
+        if cards and RULE_I_ON:
             try:
                 self.irace = time_races(db, cards, day)
                 log.info("livetest: rule I - %d jumps races with time figures", len(self.irace))
@@ -590,7 +591,7 @@ class LiveTest:
 
     def _rule_i(self, m: dict) -> None:
         """Harry 19 Dec: quickest on its best similar-track time figure, 3s+ clear, 20/1 or shorter at 30 min."""
-        if not JUMPS.search(m.get("name") or "") or not getattr(self, "irace", None):
+        if not RULE_I_ON or not JUMPS.search(m.get("name") or "") or not getattr(self, "irace", None):
             return
         from .courses import _clean
         crs = _clean(str(m.get("venue") or ""))

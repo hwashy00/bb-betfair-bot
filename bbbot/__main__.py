@@ -1714,7 +1714,8 @@ def cmd_rules(cfg: Config) -> None:
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
                                similar="--simrun" in sys.argv, shorter="--wonshorter" in sys.argv,
-                               strong="--strong" in sys.argv, baseline="--baseline" in sys.argv))
+                               strong="--strong" in sys.argv, baseline="--baseline" in sys.argv,
+                               longrun="--longrun" in sys.argv))
         return
     if "--flatbred" in sys.argv:  # Harry 17 Dec: flat-bred horses in novice hurdles (sharp tracks by default)
         tr = (rules.SHARP_HOLDOUT if "--holdout" in sys.argv else
