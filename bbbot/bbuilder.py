@@ -173,6 +173,25 @@ def leg_index(text):
     return out
 
 
+def anchored(single, f3, fo):
+    """Single-leg chances: result legs and over/under 2.5 from this match's own fair prices, the rest (other goal
+    lines, BTTS, corners, cards) from the similar matches - goal lines/BTTS scaled to agree with this match's O2.5."""
+    a = np.array(single, dtype=float)
+    h, d, aw = f3
+    nm = {n: i for i, (_, n, _) in enumerate(LEGS)}
+    for n, v in (("home win", h), ("draw", d), ("away win", aw), ("home or draw", h + d), ("away or draw", aw + d),
+                 ("no draw", h + aw), ("over 2.5 goals", fo), ("under 2.5 goals", 1 - fo)):
+        a[nm[n]] = v
+    # other goal lines: shift by how far the neighbours' over 2.5 was from this match's
+    shift = fo - single[nm["over 2.5 goals"]]
+    for ln in ("1.5", "3.5"):
+        o = min(max(single[nm[f"over {ln} goals"]] + shift * (0.6 if ln == "1.5" else 0.8), 0.01), 0.99)
+        a[nm[f"over {ln} goals"]], a[nm[f"under {ln} goals"]] = o, 1 - o
+    b = min(max(single[nm["BTTS yes"]] + shift * 0.7, 0.01), 0.99)
+    a[nm["BTTS yes"]], a[nm["BTTS no"]] = b, 1 - b
+    return a
+
+
 def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
     """fixtures: [(home, away, kickoff, (fair h, d, a), fair over 2.5)] -> chances for the common legs per match, or
     one builder's chance + fair odds for the chosen match."""
@@ -191,6 +210,7 @@ def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
             continue
         x, (eh, ea, ek) = ff
         single, pair, trip, kk = predict(X, O, np.array(x), sd, k)
+        anchor = anchored(single, f3, fo)
         out.append(f"⚽ {home} v {away} {ko} · fair H {f3[0]:.0%} D {f3[1]:.0%} A {f3[2]:.0%} · O2.5 {fo:.0%} · "
                    f"exp corners {eh + ea:.1f} · exp cards {ek:.1f}")
         if legs_text:
@@ -203,7 +223,8 @@ def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
             if not possible(ix):
                 out.append("   those legs can't all land together")
                 continue
-            ind = float(np.prod([single[i] for i in ix]))
+            ind = float(np.prod([anchor[i] for i in ix]))
+            nn_ind = float(np.prod([single[i] for i in ix]))
             if len(ix) == 1:
                 joint = single[ix[0]]
             elif len(ix) == 2:
@@ -213,13 +234,16 @@ def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
             else:
                 idx = np.argpartition((((X - np.array(x)) / sd) ** 2).sum(1), k)[:k]
                 joint = float(np.prod(O[idx][:, ix], axis=1).mean())
-            p = (joint * kk + SMOOTH * ind) / (kk + SMOOTH)
+            # the similar matches give the LINK between the legs (joint / their own legs multiplied); the legs
+            # themselves come from this match's prices where we have them (result, over/under 2.5)
+            lift = ((joint * kk + SMOOTH * nn_ind) / (kk + SMOOTH)) / max(nn_ind, 1e-9)
+            p = min(ind * lift, 0.99)
             out.append(f"   {' + '.join(LEGS[i][1] for i in ix)}")
             out.append(f"   true chance {p:.1%} · FAIR ODDS {1 / max(p, 1e-6):.2f} (legs multiplied {ind:.1%})")
             out.append("   bookie price above fair odds = the free bet keeps more of its value")
         else:
             for g in ("result", "goals", "btts", "corners", "cards"):
-                cells = [f"{nm} {1 / max(single[i], 1e-6):.2f}" for i, (gg, nm, _) in enumerate(LEGS) if gg == g]
+                cells = [f"{nm} {1 / max(anchor[i], 1e-6):.2f}" for i, (gg, nm, _) in enumerate(LEGS) if gg == g]
                 out.append(f"   {g}: " + " · ".join(cells))
         out.append("")
     return "\n".join(out).rstrip() or "no Premier League matches found"

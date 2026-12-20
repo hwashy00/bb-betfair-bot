@@ -134,3 +134,13 @@ def test_betfair_fixtures_parsing():
     assert (home, away, ko) == ("Arsenal", "Chelsea", "14:00 UTC")
     assert seen["filter"]["competitionIds"] == ["999"] and seen["max_results"] == 200
     assert 0.53 < f3[0] < 0.56 and f3[0] > f3[1] > f3[2] and 0.51 < fo < 0.54
+
+
+def test_check_uses_the_match_price(tmp_path):
+    from bbbot import football as fb
+    db = fb.connect(_sim(tmp_path))
+    fx = [("E0T1", "E0T2", "15:00 UTC", (0.36, 0.31, 0.33), 0.42)]
+    txt = bb.check(db, fx, k=300)
+    assert "home win 2.78" in txt and "draw 3.23" in txt and "over 2.5 goals 2.38" in txt
+    one = bb.check(db, fx, "home win", "t1", k=300)
+    assert "FAIR ODDS 2.78" in one
