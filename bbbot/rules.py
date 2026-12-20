@@ -2532,7 +2532,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
 
 
 def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False,
-                   longrun: bool = False) -> str:
+                   longrun: bool = False, filters: bool = False, final: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2570,6 +2570,9 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     rank = np.zeros(n, np.int8)       # 1 = best figure in the race, 2 = second ...
     ranksim = np.zeros(n, np.int8)
     gapsim = np.full(n, np.nan)       # similar-track pick: seconds better than the 2nd-best similar-track figure
+    ranksim2 = np.zeros(n, np.int8)   # Harry 20 Dec: same SHAPE AND PROFILE (e.g. sharp-undulating), not just group
+    gapsim2 = np.full(n, np.nan)
+    from .courses import detail as _det
     tscen = np.zeros(n, np.int8)      # Harry 19 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
     qclose = np.zeros(n, bool)        # the pick's fast similar-track run: won or beaten 5L or less
     qhot = np.zeros(n, np.int8)       # 1 the horse that beat it won next time, 2 it didn't, 3 pick won itself, 0 unknown
@@ -2598,8 +2601,9 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
         cut365 = (_date.fromisoformat(day) - _td(days=365)).isoformat()
         for r in rows[i_day:j]:  # score today's races from runs BEFORE today
             g_ = _grp(r["course"], "Hurdle")
+            g2_ = _det(r["course"], "Hurdle")
             field = r["runners"]
-            sc, scs, ids, simrun = {}, {}, {}, {}
+            sc, scs, ids, simrun, scs2 = {}, {}, {}, {}, {}
             for rn in field:
                 hid = rn.get("horse_id")
                 prev = [x for x in figs.get(hid, ()) if cut365 <= x[0] < day][-5:]  # last 5 timed runs, past year
@@ -2610,6 +2614,9 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                         bx = min(sim, key=lambda x: x[1])
                         scs[hid] = bx[1]
                         simrun[hid] = bx
+                    sim2 = [x[1] for x in prev if x[5] == g2_]
+                    if sim2:
+                        scs2[hid] = min(sim2)
                 nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
                 i = idx.get((int(day.replace("-", "")), nm))
                 if i is not None:
@@ -2651,8 +2658,17 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                             elif wk:  # did the horse that beat it win its NEXT run (before today)?
                                 nxt = [p_ for d2, p_ in runs_by.get(wk[1], ()) if wk[0] < d2 < day][:1]
                                 qhot[i] = 0 if not nxt else (1 if nxt[0] == "1" else 2)
+            if len(scs2) >= 3:
+                o2 = sorted(scs2, key=lambda h: scs2[h])
+                for k, hid in enumerate(o2):
+                    i = ids.get(hid)
+                    if i is not None:
+                        ranksim2[i] = k + 1
+                        if k == 0:
+                            gapsim2[i] = (scs2[o2[1]] - scs2[hid]) * r["dist"]
         for r in rows[i_day:j]:  # then add today's runs to the horses' figures
             g_ = _grp(r["course"], "Hurdle")
+            g2_ = _det(r["course"], "Hurdle")
             d = r["dist"]
             wn = next((x for x in r["runners"] if str(x.get("position") or "").strip() == "1"), None)
             wkey = (day, wn.get("horse_id")) if wn else None  # Harry 19 Dec: who beat it - did that winner win again?
@@ -2670,12 +2686,44 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                     except ValueError:
                         ovb = float("nan")
                     close_ = pos_ == "1" or (ovb == ovb and ovb <= 5)
-                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_, close_, wkey))
+                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_, close_, wkey, g2_))
         i_day = j
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if longrun and filters:  # Harry 20 Dec: side filters, chosen on 2019-24; 2025-26 locked away until --final
+        yr = np.asarray(o["day"]) // 10000
+        lto_, _hp, _g = lto_arrays(db, horse_names, o)
+        r1 = band & (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
+        r2 = band & (ranksim2 == 1) & (np.nan_to_num(gapsim2) >= 3)
+        combos = (("A  rule I as is (same track GROUP, 3s+ clear)", r1),
+                  ("B  rule I, no last-time-out winners", r1 & ~lto_),
+                  ("C  same SHAPE + PROFILE tracks (e.g. sharp-undulating), 3s+ clear", r2),
+                  ("D  same shape + profile, no LTO winners", r2 & ~lto_))
+        per = (yr <= 2024) & (yr >= 2019)
+        out = ["RULE I SIDE FILTERS - Harry's two filters, fixed before looking: no last-time-out winners, and the fast "
+               "time at a track of the same SHAPE AND PROFILE · 20/1 or shorter, 30-min Betfair price · walk-forward "
+               "standards (no look-ahead)",
+               "DEVELOPMENT PERIOD 2019-2024 (pick on these) - 2025-26 locked away" if not final else
+               "FINAL CHECK 2025-2026 - opened once, after choosing on 2019-24"]
+        if final:
+            per = yr >= 2025
+        for lab, m in combos:
+            out.append(f"\n{lab}:")
+            out.append(ln(m & per & ~held, "  test tracks", minn=30))
+            out.append(ln(m & per & held, "  HELD-BACK tracks", minn=20))
+            if not final:
+                won_ = o["won"].astype(bool)
+                cells = []
+                for y_ in range(2019, 2025):
+                    my = m & per & (yr == y_)
+                    k_ = int(my.sum())
+                    roi_ = np.where(won_[my], (p30[my] - 1) * 0.98, -1.0).mean() * 100 if k_ else 0.0
+                    cells.append(f"{y_} {roi_:+.0f}% n{k_}")
+                out.append("  by year (all tracks): " + " · ".join(cells))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if longrun:  # Harry 20 Dec: rule I over every season we have prices + times for
         sim_clear = (ranksim == 1) & (np.nan_to_num(gapsim) >= 3)
         yr = np.asarray(o["day"]) // 10000
