@@ -347,6 +347,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "RULE H OVER THE YEARS" in rules.pace_test(h, {}, loose=True, longrun=True)
     assert "no races" in rules.course_times(h.db, "fakenham")
     assert "LAST-TIME-OUT" in rules.lto_test(h, {})
+    assert "CHECKLIST" in rules.checklist_test(h, {})
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)
 
 

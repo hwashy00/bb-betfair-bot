@@ -1677,6 +1677,9 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--checklist" in sys.argv:  # Harry 20 Dec: the Fakenham race-reading, automated (--final opens 2026)
+        print(rules.checklist_test(h, horses, final="--final" in sys.argv))
+        return
     if "--lto" in sys.argv:  # Harry 20 Dec: are last-time-out winners overbet?
         print(rules.lto_test(h, horses))
         return
@@ -3066,6 +3069,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--dry", action="store_true", help="livetest --am: print picks, log nothing")
     ap.add_argument("--filters", action="store_true", help="rules --timebest --longrun: rule I side filters")
     ap.add_argument("--final", action="store_true", help="... --filters: open the locked 2025-26 check")
+    ap.add_argument("--checklist", action="store_true", help="rules: the race-reading checklist, automated")
     ap.add_argument("--lto", action="store_true", help="rules: last-time-out winners v the rest")
     ap.add_argument("--avgtimes", action="store_true", help="rules: average winning times at --course=")
     ap.add_argument("--longrun", action="store_true", help="rules --timebest: rule I over the years (careers)")

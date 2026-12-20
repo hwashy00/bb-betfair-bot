@@ -3213,3 +3213,167 @@ def lto_test(hist, horse_names: dict) -> str:
         out.append(ln(base & lto & (yr == y_), f"  {y_}", years=False, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def checklist_test(hist, horse_names: dict, final: bool = False) -> str:
+    """Harry 20 Dec (Fakenham day): the race-reading checklist we used, automated, points FIXED before testing:
+      +2 PACE      prominent racer in a race with NO natural leader (loose leader rule, as Rule H)
+      +1 C&D       has won over this course and trip (within 1f)
+      +1 SIMILAR   won or beaten 5L or less at a track of the same shape AND profile (e.g. sharp-undulating)
+      +1 SPEED     best weight-adjusted time in the race (last 5 timed runs, past year) AFTER today's weights
+      -1 LTO       won last time out, in a handicap
+      +1 SLOW WIN  today looks slow (no leader) and it has WON a slowly-run race (4s+ slow over the trip)
+      +1 STAMINA   ground good to soft or softer and it has won / been beaten 5L or less at today's trip or further
+    Back the top scorer in each jumps race (ties broken by the speed figure). Styles on file from 2024, so races
+    2024-25 = development, 2026 locked until --final. 30-min Betfair price, test v held-back tracks."""
+    import hashlib
+    from datetime import date as _date, timedelta as _td
+    from .courses import detail as _det
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+
+    def num(x):
+        try:
+            return float(str(x).replace("-", "") or "nan")
+        except ValueError:
+            return float("nan")
+    rows = [r for r in race_time_flags(db, tracks=None, source="careers", walk=True) if r["code"] in ("H", "C")]
+    rows.sort(key=lambda r: (r["day"], r["off"]))
+    S4 = {"F": 1, "P": 2, "M": 3, "H": 4}
+    hsty: dict = {}
+    for hid_, d_, st_ in db.execute("SELECT ru.horse_id, ra.date, ru.style FROM runs ru JOIN races2 ra USING(race_id)"
+                                    " WHERE ru.style IN ('F','P','M','H') ORDER BY ra.date"):
+        hsty.setdefault(hid_, []).append((str(d_)[:10], S4[st_]))
+    lto, _hp, _g = lto_arrays(db, horse_names, o)
+    hcap = np.array([("handicap" in str(k)) and ("non-handicap" not in str(k)) for k in o["kind"]])
+    past: dict = {}  # hid -> [(day, course, detail, dist, won, close, fig or None, slow_won)]
+    F = {k: np.zeros(n, bool) for k in ("pace", "cd", "sim", "speed", "slow", "stam")}
+    score = np.full(n, -99, np.int8)
+    pick = np.zeros(n, bool)
+    held = np.zeros(n, bool)
+    soft = ("good to soft", "soft", "heavy", "yielding", "soft to heavy", "yielding to soft")
+
+    def holdout(course: str) -> bool:
+        return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
+    i_day = 0
+    while i_day < len(rows):
+        day = rows[i_day]["day"][:10]
+        j = i_day
+        while j < len(rows) and rows[j]["day"][:10] == day:
+            j += 1
+        if day >= "2024-01-01":
+            cut365 = (_date.fromisoformat(day) - _td(days=365)).isoformat()
+            for r in rows[i_day:j]:
+                field = [rn for rn in r["runners"] if rn.get("horse_id")]
+                if len(field) < 4:
+                    continue
+                d0, crs, det0 = r["dist"], r["course"], _det(r["course"], "Hurdle")
+                g0 = str(r.get("going") or "").lower()
+                gsoft = any(g0.startswith(s) for s in soft)
+                sty = {}
+                for rn in field:
+                    pv = [v for d_, v in hsty.get(rn["horse_id"], ()) if d_ < day][-6:]
+                    if len(pv) >= 2:
+                        sty[rn["horse_id"]] = 1 if pv.count(1) >= 2 else 2 if sum(pv) / len(pv) < 2.5 else 3
+                scen = 0
+                if len(sty) >= max(4, 0.6 * len(field)):
+                    nl = sum(1 for v in sty.values() if v == 1)
+                    scen = 1 if nl >= 2 else 2 if nl == 1 else 3
+                ids, sc, spd = {}, {}, {}
+                for rn in field:
+                    hid = rn["horse_id"]
+                    nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
+                    i = idx.get((int(day.replace("-", "")), nm))
+                    if i is None:
+                        continue
+                    ids[hid] = i
+                    pr = [x for x in past.get(hid, ()) if x[0] < day]
+                    f = {"pace": scen == 3 and sty.get(hid) == 2,
+                         "cd": any(x[1] == crs and abs(x[3] - d0) <= 1 and x[4] for x in pr),
+                         "sim": any(x[2] == det0 and x[5] for x in pr),
+                         "slow": scen == 3 and any(x[7] for x in pr),
+                         "stam": gsoft and any(x[5] and x[3] >= d0 - 0.5 for x in pr)}
+                    fg = [x[6] for x in pr if x[6] is not None and x[0] >= cut365][-5:]
+                    w_ = num(rn.get("weight_lbs"))
+                    if fg and w_ == w_:
+                        spd[hid] = min(fg) + LB_SPF * (w_ - 154)  # today's weight: more weight = slower
+                    sc[hid] = f
+                if len(spd) >= 3:
+                    top = min(spd, key=spd.get)
+                    if top in sc:
+                        sc[top]["speed"] = True
+                tot = {}
+                for hid, f in sc.items():
+                    i = ids[hid]
+                    for k in F:
+                        F[k][i] = bool(f.get(k))
+                    s_ = 2 * f["pace"] + f["cd"] + f["sim"] + bool(f.get("speed")) + f["slow"] + f["stam"] \
+                        - int(lto[i] and hcap[i])
+                    score[i] = s_
+                    held[i] = holdout(crs)
+                    tot[hid] = (s_, -spd.get(hid, 99))
+                if tot:
+                    best_h = max(tot, key=tot.get)
+                    if sum(1 for v in tot.values() if v == tot[best_h]) == 1:
+                        pick[ids[best_h]] = True
+        for r in rows[i_day:j]:  # then add today's runs to the horses' past runs
+            d_ = r["dist"]
+            det_ = _det(r["course"], "Hurdle")
+            slow_race = r.get("rating") is not None and r["rating"] * d_ >= 4
+            for rn in r["runners"]:
+                hid = rn.get("horse_id")
+                if not hid:
+                    continue
+                pos_ = str(rn.get("position") or "").strip()
+                ovb = num(rn.get("ovr_btn") or rn.get("btn") or "")
+                won_ = pos_ == "1"
+                close_ = won_ or (ovb == ovb and ovb <= 5)
+                fig = None
+                th = secs(rn.get("time"))
+                w_ = num(rn.get("weight_lbs"))
+                if r.get("rating") is not None and th and w_ == w_:
+                    fig = r["rating"] + (th / d_ - r["spf"]) - LB_SPF * (w_ - 154)
+                past.setdefault(hid, []).append((day, r["course"], det_, d_, won_, close_, fig, won_ and slow_race))
+        i_day = j
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    yr = np.asarray(o["day"]) // 10000
+    per = (yr >= 2026) if final else ((yr >= 2024) & (yr <= 2025))
+    scored = score > -99
+    band = (p30 > 1) & (p30 <= 21) & scored & per
+    out = ["CHECKLIST TEST - the Fakenham race-reading, automated, points fixed before looking: +2 prominent in a "
+           "no-leader race · +1 course & distance winner · +1 won/close at a same-shape track · +1 best time at today's "
+           "weights · -1 LTO handicap winner · +1 won a slow race (when today looks slow) · +1 proven at the trip when "
+           "good to soft or softer · back the TOP SCORER in each jumps race · 30-min Betfair price, 20/1 or shorter",
+           "FINAL CHECK 2026 (opened once)" if final else "DEVELOPMENT 2024-2025 (2026 locked away)",
+           "\nTOP SCORER:"]
+    for lab, m in (("any score", pick), ("score 2+", pick & (score >= 2)), ("score 3+", pick & (score >= 3)),
+                   ("score 4+", pick & (score >= 4))):
+        out.append(ln(band & m & ~held, f"  {lab} - test", minn=30))
+        out.append(ln(band & m & held, f"  {lab} - HELD-BACK", minn=20))
+    out.append("\nTOP SCORER BY PRICE (any score):")
+    for lo, hi, lab in ((1, 4, "up to 3/1"), (4, 9, "3/1-8/1"), (9, 21, "8/1-20/1")):
+        m_ = pick & (p30 > lo) & (p30 <= hi)
+        out.append(ln(band & m_ & ~held, f"  {lab} - test", minn=30))
+        out.append(ln(band & m_ & held, f"  {lab} - HELD-BACK", minn=20))
+    out.append("\nEACH FACTOR ON ITS OWN (every runner that has it, test + held-back):")
+    for k, lab in (("pace", "prominent, no-leader race"), ("cd", "course & distance winner"),
+                   ("sim", "won/close at same-shape track"), ("speed", "best time at today's weights"),
+                   ("slow", "won a slow race, today slow"), ("stam", "proven at trip, soft-ish ground")):
+        out.append(ln(band & F[k], f"  {lab}", minn=50))
+    out.append(ln(band & lto & hcap, "  LTO handicap winner (scored -1)", minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
