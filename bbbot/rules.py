@@ -3643,3 +3643,65 @@ def pace_base(hist, horse_names: dict, tracks: list | None = None, scen_pick: in
         out.append(ln(band & (sty == s_) & rest, "  everywhere else", years=False, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def hidden_form_test(hist, horse_names: dict) -> str:
+    """Harry 20 Dec: horses that LOOK out of form but aren't. Looks out of form = unplaced (4th or worse, or didn't
+    finish) in BOTH of its last 2 jumps runs. Excuse = the pace was against it in that run (from the saved pace
+    baseline): held up / midfield in a NO-LEADER race (nothing to run at), or a front-runner in a STRONG-pace race
+    (cut each other's throats). Jumps today, 30-min Betfair price, 20/1 or shorter, HALF the tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    try:
+        pscen = dict(db.execute("SELECT race_id, scen FROM pace_races"))
+        psty = {(r_, h_): s_ for r_, h_, s_ in db.execute("SELECT race_id, horse_id, sty FROM pace_runners")}
+    except Exception:  # noqa: BLE001 - baseline not built yet (rules --pacebase)
+        pscen, psty = {}, {}
+
+    def excused(rid, hid):
+        sc, st = pscen.get(rid), psty.get((rid, hid))
+        if not sc or not st:
+            return None  # pace unknown
+        return (sc == 3 and st in (3, 4)) or (sc == 1 and st == 1)
+    oof = np.zeros(n, bool)     # unplaced in both of its last 2 jumps runs
+    nexc = np.full(n, -1, np.int8)  # how many of those 2 bad runs had a pace excuse (-1 = pace unknown)
+    suits = np.zeros(n, bool)   # today's pace suits its style (held up in a strong pace / leader-prominent, no leader)
+    held = np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(2, len(jr)):
+            a, b, now = jr[k - 2], jr[k - 1], jr[k]
+            if a[2] is not None and a[2] <= 3 or b[2] is not None and b[2] <= 3:
+                continue
+            i = idx.get((int(now[3].replace("-", "")), now[4]))
+            if i is None:
+                continue
+            oof[i] = True
+            held[i] = int(hashlib.md5(races[now[1]][6].encode()).hexdigest(), 16) % 2 == 0
+            e1, e2 = excused(a[1], hid), excused(b[1], hid)
+            if e1 is not None and e2 is not None:
+                nexc[i] = int(e1) + int(e2)
+            sc, st = pscen.get(now[1]), psty.get((now[1], hid))
+            suits[i] = bool(sc and st and ((sc == 1 and st == 4) or (sc == 3 and st in (1, 2))))
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    band = (p30 > 1) & (p30 <= 21) & oof & (nexc >= 0)
+    out = ["HIDDEN FORM - unplaced (4th or worse / didn't finish) in BOTH last 2 jumps runs · excuse = pace against "
+           "it in that run (held up/midfield with NO leader, or a front-runner in a STRONG pace) · jumps · 30-min "
+           "Betfair price, 20/1 or shorter · HALF the tracks held back",
+           f"  out-of-form runners with both bad runs' pace known: {(oof & (nexc >= 0)).sum()} of {oof.sum()}"]
+    for lab, m in (("NO excuse in either bad run (reference)", nexc == 0),
+                   ("pace excuse in ONE of the 2 bad runs", nexc == 1),
+                   ("pace excuse in BOTH bad runs", nexc == 2),
+                   ("excuse in 1+ AND today's pace suits it", (nexc >= 1) & suits),
+                   ("no excuse, today's pace suits it", (nexc == 0) & suits)):
+        out.append(f"\n{lab}:")
+        out.append(ln(band & m & ~held, "  test", years=False, minn=30))
+        out.append(ln(band & m & held, "  HELD-BACK", years=False, minn=30))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
