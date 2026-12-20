@@ -1754,7 +1754,7 @@ def cmd_rules(cfg: Config) -> None:
         print(rules.time_best_test(h, horses, combo="--combo" in sys.argv, pace="--bypace" in sys.argv,
                                     quality="--quality" in sys.argv,
                                     longrun="--longrun" in sys.argv, filters="--filters" in sys.argv,
-                                    final="--final" in sys.argv))
+                                    final="--final" in sys.argv, heldup="--heldup" in sys.argv))
         return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
@@ -3118,6 +3118,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--final", action="store_true", help="... --filters: open the locked 2025-26 check")
     ap.add_argument("--classrise", action="store_true", help="rules: class-rise raw-time test")
     ap.add_argument("--pacebase", action="store_true", help="rules: pace baseline for every jumps race")
+    ap.add_argument("--heldup", action="store_true", help="rules --timebest --longrun: held-up + good similar-track time")
     ap.add_argument("--scen", type=int, default=1, help="pacebase: 1 strong, 2 one leader, 3 no leader")
     ap.add_argument("--where", default="", help="pacebase: comma-separated tracks")
     ap.add_argument("--checklist", action="store_true", help="rules: the race-reading checklist, automated")

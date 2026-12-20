@@ -351,6 +351,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "CLASS-RISE" in rules.class_rise_test(h, {})
     assert "PACE" in rules.class_rise_test(h, {}, pace=True)
     assert "PACE BASELINE" in rules.pace_base(h, {}, ["Taunton"])
+    assert "HELD-UP" in rules.time_best_test(h, {}, heldup=True)
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)
 
 

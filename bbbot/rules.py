@@ -2533,7 +2533,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
 
 
 def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False,
-                   longrun: bool = False, filters: bool = False, final: bool = False) -> str:
+                   longrun: bool = False, filters: bool = False, final: bool = False, heldup: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2574,6 +2574,8 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     ranksim2 = np.zeros(n, np.int8)   # Harry 20 Dec: same SHAPE AND PROFILE (e.g. sharp-undulating), not just group
     gapsim2 = np.full(n, np.nan)
     from .courses import detail as _det
+    rgrp = np.zeros(n, "U10")         # Harry 20 Dec: today's track group (sharp / galloping / stiff)
+    hb2 = np.zeros(n, bool)           # Harry 20 Dec: HALF the tracks held back (fixed by name)
     tscen = np.zeros(n, np.int8)      # Harry 19 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
     qclose = np.zeros(n, bool)        # the pick's fast similar-track run: won or beaten 5L or less
     qhot = np.zeros(n, np.int8)       # 1 the horse that beat it won next time, 2 it didn't, 3 pick won itself, 0 unknown
@@ -2640,6 +2642,7 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                 if i is None:
                     continue
                 best[i], rank[i], held[i] = sc[hid], k + 1, holdout(r["course"])
+                rgrp[i], hb2[i] = g_, int(hashlib.md5(r["course"].encode()).hexdigest(), 16) % 2 == 0
                 tscen[i] = sc_pace
                 if k == 0 and len(order) > 1:
                     gap[i] = (sc[order[1]] - sc[hid]) * r["dist"]
@@ -2693,6 +2696,36 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if heldup:  # Harry 20 Dec: off the pace baseline - HELD-UP horses with good times at similar (same-group) tracks
+        bsc = np.zeros(n, np.int8)
+        bst = np.zeros(n, np.int8)
+        idx_ = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+        try:
+            q_ = db.execute("SELECT pr.date, ru.horse_id, ru.horse, pr.scen, pn.sty FROM pace_runners pn JOIN pace_races pr"
+                            " USING(race_id) JOIN runs ru ON ru.race_id = pn.race_id AND ru.horse_id = pn.horse_id")
+            for d_, hid_, hn_, sc_r, st_r in q_:
+                i = idx_.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid_) or _norm(hn_ or "")))
+                if i is not None:
+                    bsc[i], bst[i] = sc_r, st_r
+        except Exception:  # noqa: BLE001 - baseline not built yet
+            pass
+        base = band & (bst == 4) & (rgrp == "sharp")
+        out = ["HELD-UP + GOOD TIME AT SIMILAR TRACKS - off the saved pace baseline (rules --pacebase) · jumps, SHARP "
+               "tracks · time = its best figure (last 5 timed runs, past year, weight-adjusted, walk-forward standards) "
+               "at tracks of the same group · 30-min Betfair price, 20/1 or shorter · HALF the tracks held back by name",
+               f"  held-up runners on file with a pace read: {(bst == 4).sum()}"]
+        for lab, pm in (("STRONG PACE", bsc == 1), ("ANY PACE (reference)", bsc > 0)):
+            out.append(f"\n== {lab} ==")
+            for lab2, m in (("all held-up", base & pm),
+                            ("held-up, QUICKEST in the race at similar tracks", base & pm & (ranksim == 1)),
+                            ("held-up, top 3 at similar tracks", base & pm & (ranksim >= 1) & (ranksim <= 3)),
+                            ("held-up, NOT top 3 at similar tracks", base & pm & (ranksim > 3)),
+                            ("held-up, no similar-track time", base & pm & (ranksim == 0))):
+                out.append(f"\n{lab2}:")
+                out.append(ln(m & ~hb2, "  test", years=False, minn=30))
+                out.append(ln(m & hb2, "  HELD-BACK", years=False, minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if longrun and filters:  # Harry 20 Dec: side filters, chosen on 2019-24; 2025-26 locked away until --final
         yr = np.asarray(o["day"]) // 10000
         lto_, _hp, _g = lto_arrays(db, horse_names, o)
