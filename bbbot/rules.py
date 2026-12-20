@@ -3645,7 +3645,7 @@ def pace_base(hist, horse_names: dict, tracks: list | None = None, scen_pick: in
     return "\n".join(x for x in out if x)
 
 
-def hidden_form_test(hist, horse_names: dict, examples: bool = False, split: bool = False) -> str:
+def hidden_form_test(hist, horse_names: dict, examples: bool = False, split: bool = False, profile: bool = False) -> str:
     """Harry 20 Dec: horses that LOOK out of form but aren't. Looks out of form = unplaced (4th or worse, or didn't
     finish) in BOTH of its last 2 jumps runs. Excuse = the pace was against it in that run (from the saved pace
     baseline): held up / midfield in a NO-LEADER race (nothing to run at), or a front-runner in a STRONG-pace race
@@ -3673,6 +3673,7 @@ def hidden_form_test(hist, horse_names: dict, examples: bool = False, split: boo
     suits = np.zeros(n, bool)   # today's pace suits its style (held up in a strong pace / leader-prominent, no leader)
     held = np.zeros(n, bool)
     info: dict = {}  # i -> (course, last 2 positions, today's pace, today's style)
+    prof: dict = {}
     tight = np.zeros(n, bool)   # Harry 20 Dec: both bad runs 5th or worse / didn't finish (a 4th isn't out of form)
     tsc = np.zeros(n, np.int8)
     tst = np.zeros(n, np.int8)
@@ -3694,12 +3695,61 @@ def hidden_form_test(hist, horse_names: dict, examples: bool = False, split: boo
             sc, st = pscen.get(now[1]), psty.get((now[1], hid))
             suits[i] = bool(sc and st and ((sc == 1 and st == 4) or (sc == 3 and st in (1, 2))))
             info[i] = (races[now[1]][6], a[2], b[2], sc, st)
+            if profile:  # Harry 20 Dec: what CHANGED from its bad runs to today?
+                ra, rb, rt = races[a[1]], races[b[1]], races[now[1]]
+                GO = {"good": 0, "soft": 1, "heavy": 2}
+                tg = []
+                dd = float(rt[8] or 0) - float(rb[8] or 0)
+                tg.append("trip UP 2f+" if dd >= 2 else "trip DOWN 2f+" if dd <= -2 else "same trip")
+                g0, g1 = GO.get(rb[7]), GO.get(rt[7])
+                tg.append("SOFTER ground" if g0 is not None and g1 is not None and g1 > g0 else
+                          "QUICKER ground" if g0 is not None and g1 is not None and g1 < g0 else "same ground")
+                tg.append("same track type" if rt[5] == rb[5] else f"track {rb[5] or '?'}->{rt[5] or '?'}")
+                tg.append("class DROP" if rt[1] and rb[1] and rt[1] > rb[1] else
+                          "class UP" if rt[1] and rb[1] and rt[1] < rb[1] else "same class")
+                gap_ = now[0] - b[0]
+                tg.append("off <3wk" if gap_ < 21 else "off 3-8wk" if gap_ <= 60 else "off 2-6mth" if gap_ <= 180
+                          else "off 6mth+")
+                tg.append("bad run 1st back" if b[0] - a[0] > 90 else "")
+                tg.append("hurdle<->chase" if rt[2] != rb[2] else "")
+                tg.append("DNF in last 2" if a[2] is None or b[2] is None else "")
+                tg.append("hcap" if rt[3] else "non-hcap")
+                prof[i] = [t for t in tg if t]
             tight[i] = (a[2] is None or a[2] >= 5) and (b[2] is None or b[2] >= 5)
             tsc[i], tst[i] = sc or 0, st or 0
             sharp_[i] = races[now[1]][5] == "sharp"
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21) & oof & (nexc >= 0)
+    if profile:  # Harry 20 Dec: go through the races together - what changed for the winners v the losers?
+        grp_ = band & (nexc == 0) & suits
+        ii = [i for i in np.where(grp_)[0] if i in prof]
+        W = [i for i in ii if o["won"][i] == 1]
+        W.sort(key=lambda i: o["day"][i], reverse=True)
+        ST = {1: "leads", 2: "prom", 4: "held up"}
+        pf = lambda p_: str(p_) if p_ else "DNF"  # noqa: E731
+        out = [f"OUT OF FORM + PACE SUITS - WHAT CHANGED since its bad runs · {len(W)} winners of {len(ii)} bets · "
+               "each change is today v its LAST run"]
+        for i in W:
+            c_, a_, b_, sc_, st_ = info[i]
+            d_ = str(o["day"][i])
+            out.append(f"  {d_[2:4]}-{d_[4:6]}-{d_[6:]} {c_[:11]:<11} {o['name'][i][:18]:<18} {o['p30'][i]:>5.1f} "
+                       f"{pf(a_)}-{pf(b_)} {ST.get(st_, '?')}: " + ", ".join(prof[i]))
+        tags = sorted({t for i in ii for t in prof[i]})
+        out.append("\nWINNERS v LOSERS - how often each change shows up, and its ROI (all bets with that change):")
+        out.append(f"  {'change':<22} {'winners':>8} {'losers':>8} {'bets':>5} {'ROI':>7}")
+        L = [i for i in ii if o["won"][i] != 1]
+        for t in tags:
+            bi = [i for i in ii if t in prof[i]]
+            if len(bi) < 15:
+                continue
+            ret = sum((o["p30"][i] - 1) * 0.98 if o["won"][i] == 1 else -1 for i in bi) / len(bi)
+            fw = sum(t in prof[i] for i in W) / max(1, len(W))
+            fl = sum(t in prof[i] for i in L) / max(1, len(L))
+            out.append(f"  {t:<22} {fw:>8.0%} {fl:>8.0%} {len(bi):>5} {ret:>+7.1%}")
+        out.append("\n  (a change that's much commoner among winners than losers = worth a proper test; "
+                   "ROI is 2% commission, test + held-back tracks together)")
+        return "\n".join(out)
     if split:  # Harry 20 Dec: tightened (5th or worse / DNF), split by set-up, and how much of it is Rule H already
         pnl = (tsc == 3) & (tst == 2)  # prominent, no leader
         hus = (tsc == 1) & (tst == 4)  # held up, strong pace
