@@ -90,3 +90,24 @@ def test_download_stops_before_the_limit(tmp_path):
     af.download(db, FakePro(limit=100, current=76), first=2023, last=2024, say=msgs.append, keep_spare=20)
     assert db.execute("SELECT COUNT(*) FROM af_done").fetchone()[0] == 3  # 24 left: fixtures 2023 + 3 matches = 20
     assert any("run again tomorrow" in m for m in msgs) or db.execute("SELECT COUNT(*) FROM af_fix").fetchone()[0] == 4
+
+
+def test_player_table(tmp_path):
+    import datetime
+    from bbbot import football as fb
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    af.ensure(db)
+    today = datetime.date.today()
+    fx, pl = [], []
+    for i in range(8):
+        d = (today - datetime.timedelta(days=4 * (i + 1))).isoformat()
+        h, a = (1, 3) if i % 2 else (2, 3)
+        fx.append((100 + i, 39, 2026, d, "Arsenal" if h == 1 else "Manchester United", "Leeds", h, a, "FT", 1, 0, None))
+        pl.append((100 + i, h, "x", 10 + h, "Striker" + str(h), "F", 0, 90, 3, 1, 0, 0, 0, 0, 0, 0))
+        pl.append((100 + i, 3, "Leeds", 30, "Leeds man", "M", 0, 90, 1, 0, 0, 0, 0, 0, 0, 0))
+    db.executemany("INSERT INTO af_fix VALUES (" + ",".join("?" * 12) + ")", fx)
+    db.executemany("INSERT INTO af_pl VALUES (" + ",".join("?" * 16) + ")", pl)
+    db.commit()
+    txt = af.player_table(db, "Arsenal", "Manchester United")
+    assert "Striker1" in txt and "Striker2" in txt and "1+sh" in txt
+    assert "no team matching" in af.player_table(db, "Chelsea", "Arsenal")

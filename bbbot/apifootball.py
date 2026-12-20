@@ -229,3 +229,72 @@ def download(db, api: ApiFootball, first: int = 2014, last: int | None = None, l
              "per season (matches · shots · on target): " +
              " ".join(f"{s}:{m}·{sh}·{so}" for s, m, sh, so in per)]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ quick player shots table (NOT yet backtested)
+
+def player_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) -> str:
+    """Each player's chance of 1+ shot, 2+ shots, 1+ on target for home v away: recent shots / SOT per 90 (last_n
+    appearances) x expected minutes (average of last 5) x how many shots the opponent concedes vs the league.
+    Poisson. A sensible first estimate - not yet tested on past seasons."""
+    import math
+
+    ensure(db)
+
+    def team_id(name):
+        r = db.execute("SELECT home_id, home FROM af_fix WHERE home LIKE ? ORDER BY date DESC LIMIT 1",
+                       (f"%{name}%",)).fetchone()
+        return r if r else (None, None)
+
+    def conceded(tid):
+        rows = db.execute("""SELECT f.fixture_id, SUM(p.shots), SUM(p.sot) FROM af_fix f JOIN af_pl p
+                             ON p.fixture_id = f.fixture_id AND p.team_id != ?
+                             WHERE (f.home_id = ? OR f.away_id = ?) GROUP BY f.fixture_id
+                             ORDER BY f.date DESC LIMIT 10""", (tid, tid, tid)).fetchall()
+        return (sum(r[1] for r in rows) / len(rows), sum(r[2] for r in rows) / len(rows)) if rows else (None, None)
+
+    lg = db.execute("""SELECT AVG(s), AVG(o) FROM (SELECT f.fixture_id, p.team_id, SUM(p.shots) s, SUM(p.sot) o
+                       FROM af_fix f JOIN af_pl p USING (fixture_id) WHERE f.date >= date('now', '-400 days')
+                       GROUP BY f.fixture_id, p.team_id)""").fetchone()
+    out = []
+    ids = {}
+    for nm in (home, away):
+        tid, full = team_id(nm)
+        if not tid:
+            return f"no team matching '{nm}' in the downloaded fixtures - run apifdl --from=2025 first"
+        ids[nm] = (tid, full)
+
+    def pois_ge(lam, k):
+        return 1 - sum(math.exp(-lam) * lam ** i / math.factorial(i) for i in range(k))
+    for me, opp in ((home, away), (away, home)):
+        tid, full = ids[me]
+        otid, ofull = ids[opp]
+        cs, co = conceded(otid)
+        f_sh = (cs / lg[0]) if cs and lg[0] else 1.0
+        f_on = (co / lg[1]) if co and lg[1] else 1.0
+        out.append(f"⚽ {full} (v {ofull}: they concede {cs or 0:.1f} shots / {co or 0:.1f} on target a game · "
+                   f"league {lg[0] or 0:.1f} / {lg[1] or 0:.1f} → x{f_sh:.2f} / x{f_on:.2f})")
+        out.append("   player            apps mins/g sh/90 sot/90 | exp sh  1+sh  2+sh  1+sot")
+        players = db.execute("""SELECT p.player_id, p.player FROM af_pl p JOIN af_fix f USING (fixture_id)
+                                WHERE p.team_id = ? AND f.date >= date('now', '-60 days')
+                                GROUP BY p.player_id ORDER BY SUM(p.minutes) DESC""", (tid,)).fetchall()
+        rows = []
+        for pid, pname in players:
+            apps = db.execute("""SELECT p.minutes, p.shots, p.sot FROM af_pl p JOIN af_fix f USING (fixture_id)
+                                 WHERE p.player_id = ? ORDER BY f.date DESC LIMIT ?""", (pid, last_n)).fetchall()
+            if len(apps) < min_apps:
+                continue
+            mins = sum(a[0] for a in apps)
+            if mins < 180:
+                continue
+            sh90, on90 = sum(a[1] for a in apps) / mins * 90, sum(a[2] for a in apps) / mins * 90
+            exp_min = sum(a[0] for a in apps[:5]) / min(5, len(apps))
+            lam_s = sh90 * exp_min / 90 * f_sh
+            lam_o = on90 * exp_min / 90 * f_on
+            rows.append((lam_s, f"   {pname[:17]:17} {len(apps):4} {exp_min:6.0f} {sh90:5.1f} {on90:6.1f} | "
+                                f"{lam_s:6.2f} {pois_ge(lam_s, 1):5.0%} {pois_ge(lam_s, 2):5.0%} {pois_ge(lam_o, 1):5.0%}"))
+        rows.sort(key=lambda r: -r[0])
+        out += [r for _, r in rows]
+        out.append("")
+    out.append("Chances assume he plays his usual minutes - check the team news. Not yet backtested.")
+    return "\n".join(out)
