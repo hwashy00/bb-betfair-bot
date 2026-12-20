@@ -119,6 +119,11 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
   double chance, goals 1.5-3.5, BTTS, corners 8.5-11.5, cards 2.5-5.5; impossible combos left out). 'Similar matches'
   = K=400 nearest earlier matches (any league) on fair H/D, fair O2.5, expected corners + home share, expected cards,
   referee rate; joint landing rate vs legs multiplied. Test = PL 21/22 on, unseen. Next if it passes: builder checker.
+- API-Football (APIFOOTBALL_KEY in .env; free plan = 2022-24 only, Pro $19 = all): `apifprobe` (coverage check:
+  PL player stats 2014/15 on), `apifdl [--from=2014]` -> af_fix (fixtures, referee) + af_pl (per player per match:
+  minutes, sub, position, shots, sot, fouls c/d, cards, goals, assists; null = 0). For player shots/SOT props.
+- `bbcheck [--match= --legs=]`: live PL builder checker (Betfair fair 1X2/O2.5 anchors the legs, similar matches
+  give the links).
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
