@@ -1999,6 +1999,7 @@ def _walk_ratings(rows, flat: bool) -> list[dict]:
         for r in cur:
             d = meet.get((r["course"], r["day"]), [])
             r["ga"] = sorted(d)[len(d) // 2] if len(d) >= 3 else 0.0
+            r["cls_tab"] = clsoff  # Harry 20 Dec: every class's par (fitted on earlier years) for the class-rise test
             r["rating"] = None if r["dev"] is None else r["dev"] - r["clsoff"] - r["ga"]
             r["flag"] = ""
         out += cur
@@ -3375,5 +3376,97 @@ def checklist_test(hist, horse_names: dict, final: bool = False) -> str:
                    ("slow", "won a slow race, today slow"), ("stam", "proven at trip, soft-ish ground")):
         out.append(ln(band & F[k], f"  {lab}", minn=50))
     out.append(ln(band & lto & hcap, "  LTO handicap winner (scored -1)", minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
+
+
+def class_rise_test(hist, horse_names: dict, final: bool = False) -> str:
+    """Harry 20 Dec: a horse UP IN CLASS today whose last run - in a LOWER class - was already run in a RAW time good
+    enough for today's class. Raw = its own finishing time v the track/trip standard, after the day's going only (no
+    weight or class adjustment). 'Good enough' = at least as quick as an average winner of TODAY's class (class pars
+    fitted on earlier years only). His logic: the rating rises, but in better company it carries less weight.
+    Jumps, 30-min Betfair price, 20/1 or shorter, test v held-back tracks. 2019-24 development, 2025-26 locked."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+    rows = [r for r in race_time_flags(db, tracks=None, source="careers", walk=True) if r["code"] in ("H", "C")]
+    rows.sort(key=lambda r: (r["day"], r["off"]))
+    last: dict = {}  # hid -> (day, class, raw own s/f v standard after going, won, code)
+    up = np.zeros(n, bool)
+    good = np.zeros(n, bool)
+    lastwon = np.zeros(n, bool)
+    margin = np.full(n, np.nan)   # s/f quicker than today's class par (positive = quicker)
+    steps = np.zeros(n, np.int8)
+    held = np.zeros(n, bool)
+
+    def holdout(course: str) -> bool:
+        return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
+    i_day = 0
+    while i_day < len(rows):
+        day = rows[i_day]["day"][:10]
+        j = i_day
+        while j < len(rows) and rows[j]["day"][:10] == day:
+            j += 1
+        for r in rows[i_day:j]:  # today's races: who steps up in class, and was its last time good enough?
+            c0, tab = r.get("cls"), r.get("cls_tab")
+            if not c0 or not tab:
+                continue
+            par = tab.get((r["code"], c0))
+            for rn in r["runners"]:
+                hid = rn.get("horse_id")
+                lr = last.get(hid)
+                if not hid or not lr or lr[1] is None or lr[1] <= c0:
+                    continue
+                nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
+                i = idx.get((int(day.replace("-", "")), nm))
+                if i is None:
+                    continue
+                up[i], steps[i], lastwon[i], held[i] = True, lr[1] - c0, lr[3], holdout(r["course"])
+                if par is not None and lr[2] is not None and lr[4] == r["code"]:
+                    margin[i] = par - lr[2]
+                    good[i] = lr[2] <= par
+        for r in rows[i_day:j]:  # then record today's runs as each horse's latest
+            for rn in r["runners"]:
+                hid = rn.get("horse_id")
+                if not hid:
+                    continue
+                raw = None
+                th = secs(rn.get("time"))
+                if r.get("dev") is not None and th:
+                    raw = r["dev"] + (th / r["dist"] - r["spf"]) - r.get("ga", 0.0)
+                last[hid] = (day, r.get("cls"), raw, str(rn.get("position") or "").strip() == "1", r["code"])
+        i_day = j
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    yr = np.asarray(o["day"]) // 10000
+    per = (yr >= 2025) if final else ((yr >= 2019) & (yr <= 2024))
+    band = (p30 > 1) & (p30 <= 21) & per
+    m2 = np.nan_to_num(margin, nan=-9)
+    out = ["CLASS-RISE TEST - up in class today; its last run (lower class) was run in a RAW time (own time v the "
+           "standard, after the day's going - no weight/class adjustment) as quick as an average winner of TODAY's "
+           "class · jumps · 30-min Betfair price, 20/1 or shorter · test v held-back tracks",
+           "FINAL CHECK 2025-26 (opened once)" if final else "DEVELOPMENT 2019-2024 (2025-26 locked away)"]
+    for lab, m in (("ALL horses up in class (reference)", up),
+                   ("up in class, last time NOT good enough for today's class", up & ~good & ~np.isnan(margin)),
+                   ("UP IN CLASS, LAST TIME GOOD ENOUGH for today's class", good),
+                   ("  ... and it WON that lower-class race", good & lastwon),
+                   ("  ... beat today's class par by 0.1s/f+ (about 2s over 2m4f)", good & (m2 >= 0.1)),
+                   ("  ... up 2+ classes", good & (steps >= 2))):
+        out.append(f"\n{lab}:")
+        out.append(ln(band & m & ~held, "  test", minn=30))
+        out.append(ln(band & m & held, "  HELD-BACK", minn=20))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
