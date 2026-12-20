@@ -3488,15 +3488,15 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
     p30 = o["p30"]
     yr = np.asarray(o["day"]) // 10000
     per = (yr >= 2025) if final else ((yr >= 2019) & (yr <= 2024))
-    if pace and not final:
-        per = yr == 2024  # running styles start in 2024: 2024 = development, 2025-26 locked
+    if pace:  # Harry 20 Dec: styles only readable from 2025 - develop on 2025, 2026 locked for one final check
+        per = (yr >= 2026) if final else (yr == 2025)
     band = (p30 > 1) & (p30 <= 21) & per
     m2 = np.nan_to_num(margin, nan=-9)
     if pace:
         out = ["CLASS-RISE x TODAY'S PACE - up in class, last (lower-class) raw time good enough for today's class, "
                "split by today's predicted pace (styles from 2024: 2+ natural leaders = STRONG) · 30-min Betfair "
                "price, 20/1 or shorter · test v held-back tracks",
-               "FINAL CHECK 2025-26 (opened once)" if final else "DEVELOPMENT 2024 only (styles start 2024; 2025-26 locked)"]
+               "FINAL CHECK 2026 (opened once)" if final else "DEVELOPMENT 2025 only (pace readable from 2025; 2026 locked)"]
         for lab, m in (("ALL up in class, STRONG pace (reference)", up & (scen_ == 1)),
                        ("TIME GOOD ENOUGH + STRONG PACE (Harry's idea)", good & (scen_ == 1)),
                        ("  ... and won that lower-class race", good & lastwon & (scen_ == 1)),
@@ -3506,7 +3506,7 @@ def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = F
             out.append(f"\n{lab}:")
             out.append(ln(band & m & ~held, "  test", years=False, minn=20))
             out.append(ln(band & m & held, "  HELD-BACK", years=False, minn=15))
-        out.append(f"\n  (pace read for {(up & (scen_ > 0) & band).sum()} of {(up & band).sum()} up-in-class runners in 2024; "
+        out.append(f"\n  (pace read for {(up & (scen_ > 0) & band).sum()} of {(up & band).sum()} up-in-class runners in this period; "
                    f"{time.time() - t0:.0f}s)")
         return "\n".join(x for x in out if x)
     out = ["CLASS-RISE TEST - up in class today; its last run (lower class) was run in a RAW time (own time v the "
