@@ -1822,7 +1822,8 @@ def career_races(db, since: str = "2016-01-01", flat: bool = False) -> list[tupl
             r = races[rid] = {"race_id": rid, "date": day, "course": rc.get("course"), "type": rc.get("type"),
                               "dist_f": rc.get("dist_f"), "going": rc.get("going"), "off": rc.get("off") or
                               rc.get("off_time"), "race_name": rc.get("race_name"),
-                              "class": rc.get("race_class") or rc.get("class"), "runners": {}}
+                              "class": rc.get("race_class") or rc.get("class"), "runners": {},
+                              "wtime": rc.get("winning_time_detail")}
         for rn in rc.get("runners") or []:
             h = rn.get("horse_id")
             if h and h not in r["runners"]:
@@ -2947,3 +2948,70 @@ def flat_time_test(hist, horse_names: dict) -> str:
     blk("similar-track pick 1s+ clear - up to 8/1", sim1 & (p30 <= 9))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+
+def _wsecs(t) -> float | None:
+    """'6m 0.26s' / '4:3.21' / '243.2' -> seconds."""
+    t = str(t or "").strip()
+    m = re.match(r"^(?:(\d+)m)?\s*([\d.]+)s$", t)
+    if m:
+        return int(m.group(1) or 0) * 60 + float(m.group(2))
+    try:
+        if ":" in t:
+            a, b = t.split(":")
+            return int(a) * 60 + float(b)
+        return float(t) if t else None
+    except ValueError:
+        return None
+
+
+def _going_band(g: str) -> str:
+    g = re.sub(r"\(.*?\)", "", str(g or "")).strip().lower()
+    for k in ("heavy", "soft to heavy", "good to soft", "yielding", "soft", "good to firm", "firm", "good"):
+        if g.startswith(k) or g == k:
+            return {"yielding": "good to soft"}.get(k, k)
+    return g or "?"
+
+
+def course_times(db, course: str, since: str = "2016-01-01") -> str:
+    """Harry 20 Dec: average WINNING time at one course, by race type, trip and going (all years on file, from the
+    stored results + the horse careers). Winning time per race = the results' winning time, else the winner's time."""
+    import statistics as _st
+    from .courses import _clean
+    from .factors import code as _code
+    want = _clean(course).lower()
+    grp: dict = {}
+    for day, rc in career_races(db, since=since, flat=True):
+        if _clean(str(rc.get("course") or "")).lower() != want:
+            continue
+        t = _wsecs(rc.get("wtime"))
+        if not t:
+            w = next((r for r in rc["runners"] if str(r.get("position")) == "1"), None)
+            t = _wsecs(w.get("time")) if w else None
+        try:
+            df = float(str(rc.get("dist_f") or "").rstrip("f"))
+        except ValueError:
+            continue
+        if not t or df <= 0:
+            continue
+        c = _code(str(rc.get("type") or ""))
+        grp.setdefault(({"H": "Hurdle", "C": "Chase", "B": "Bumper", "F": "Flat"}.get(c, c), df,
+                        _going_band(rc.get("going"))), []).append((t, day[:4]))
+    if not grp:
+        return f"no races with a winning time found for {course}"
+    order = ["firm", "good to firm", "good", "good to soft", "soft", "soft to heavy", "heavy"]
+
+    def mt(x):
+        return f"{int(x // 60)}:{x % 60:05.2f}"
+    out = [f"{course.title()} - average WINNING time by race type, trip and going · {sum(len(v) for v in grp.values())} "
+           f"races on file ({since[:4]} on) · n = races · range = fastest-slowest · per f = average seconds a furlong"]
+    for (typ, df, g) in sorted(grp, key=lambda k: (k[0], k[1], order.index(k[2]) if k[2] in order else 99)):
+        v = grp[(typ, df, g)]
+        ts = [x for x, _ in v]
+        mi, fu = int(df // 8), df % 8
+        trip = f"{mi}m{fu:g}f" if fu else f"{mi}m"
+        out.append(f"  {typ:<6} {trip:<7} {g:<13} n{len(v):<4} avg {mt(_st.mean(ts))}  median {mt(_st.median(ts))}  "
+                   f"range {mt(min(ts))}-{mt(max(ts))}  per f {_st.mean(ts) / df:5.2f}s  ({min(y for _, y in v)}-"
+                   f"{max(y for _, y in v)})")
+    return "\n".join(out)

@@ -344,6 +344,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "FLAT TIMES" in rules.flat_time_test(h, {})
     assert "OVER THE YEARS" in rules.time_best_test(h, {}, longrun=True)
     assert "RULE H OVER THE YEARS" in rules.pace_test(h, {}, loose=True, longrun=True)
+    assert "no races" in rules.course_times(h.db, "fakenham")
 
 
 def test_young_pedigree_runs(tmp_path):
