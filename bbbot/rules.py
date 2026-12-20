@@ -3380,7 +3380,7 @@ def checklist_test(hist, horse_names: dict, final: bool = False) -> str:
     return "\n".join(x for x in out if x)
 
 
-def class_rise_test(hist, horse_names: dict, final: bool = False) -> str:
+def class_rise_test(hist, horse_names: dict, final: bool = False, pace: bool = False) -> str:
     """Harry 20 Dec: a horse UP IN CLASS today whose last run - in a LOWER class - was already run in a RAW time good
     enough for today's class. Raw = its own finishing time v the track/trip standard, after the day's going only (no
     weight or class adjustment). 'Good enough' = at least as quick as an average winner of TODAY's class (class pars
@@ -3411,6 +3411,13 @@ def class_rise_test(hist, horse_names: dict, final: bool = False) -> str:
     margin = np.full(n, np.nan)   # s/f quicker than today's class par (positive = quicker)
     steps = np.zeros(n, np.int8)
     held = np.zeros(n, bool)
+    scen_ = np.zeros(n, np.int8)  # Harry 20 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
+    hsty: dict = {}
+    if pace:
+        S4 = {"F": 1, "P": 2, "M": 3, "H": 4}
+        for hid_, d_, st_ in db.execute("SELECT ru.horse_id, ra.date, ru.style FROM runs ru JOIN races2 ra "
+                                        "USING(race_id) WHERE ru.style IN ('F','P','M','H') ORDER BY ra.date"):
+            hsty.setdefault(hid_, []).append((str(d_)[:10], S4[st_]))
 
     def holdout(course: str) -> bool:
         return int(hashlib.md5(course.encode()).hexdigest(), 16) % 4 == 0
@@ -3421,6 +3428,17 @@ def class_rise_test(hist, horse_names: dict, final: bool = False) -> str:
         while j < len(rows) and rows[j]["day"][:10] == day:
             j += 1
         for r in rows[i_day:j]:  # today's races: who steps up in class, and was its last time good enough?
+            sc_ = 0
+            if pace:
+                field = [rn for rn in r["runners"] if rn.get("horse_id")]
+                lead, known = 0, 0
+                for rn in field:
+                    pv = [v for d_, v in hsty.get(rn["horse_id"], ()) if d_ < day][-6:]
+                    if len(pv) >= 2:
+                        known += 1
+                        lead += pv.count(1) >= 2
+                if len(field) >= 5 and known >= max(4, 0.6 * len(field)):
+                    sc_ = 1 if lead >= 2 else 2 if lead == 1 else 3
             c0, tab = r.get("cls"), r.get("cls_tab")
             if not c0 or not tab:
                 continue
@@ -3435,6 +3453,7 @@ def class_rise_test(hist, horse_names: dict, final: bool = False) -> str:
                 if i is None:
                     continue
                 up[i], steps[i], lastwon[i], held[i] = True, lr[1] - c0, lr[3], holdout(r["course"])
+                scen_[i] = sc_
                 if par is not None and lr[2] is not None and lr[4] == r["code"]:
                     margin[i] = par - lr[2]
                     good[i] = lr[2] <= par
@@ -3453,8 +3472,26 @@ def class_rise_test(hist, horse_names: dict, final: bool = False) -> str:
     p30 = o["p30"]
     yr = np.asarray(o["day"]) // 10000
     per = (yr >= 2025) if final else ((yr >= 2019) & (yr <= 2024))
+    if pace and not final:
+        per = yr == 2024  # running styles start in 2024: 2024 = development, 2025-26 locked
     band = (p30 > 1) & (p30 <= 21) & per
     m2 = np.nan_to_num(margin, nan=-9)
+    if pace:
+        out = ["CLASS-RISE x TODAY'S PACE - up in class, last (lower-class) raw time good enough for today's class, "
+               "split by today's predicted pace (styles from 2024: 2+ natural leaders = STRONG) · 30-min Betfair "
+               "price, 20/1 or shorter · test v held-back tracks",
+               "FINAL CHECK 2025-26 (opened once)" if final else "DEVELOPMENT 2024 only (styles start 2024; 2025-26 locked)"]
+        for lab, m in (("ALL up in class, STRONG pace (reference)", up & (scen_ == 1)),
+                       ("TIME GOOD ENOUGH + STRONG PACE (Harry's idea)", good & (scen_ == 1)),
+                       ("  ... and won that lower-class race", good & lastwon & (scen_ == 1)),
+                       ("time good enough, ONE leader", good & (scen_ == 2)),
+                       ("time good enough, NO leader", good & (scen_ == 3)),
+                       ("time NOT good enough, STRONG pace", up & ~good & ~np.isnan(margin) & (scen_ == 1))):
+            out.append(f"\n{lab}:")
+            out.append(ln(band & m & ~held, "  test", years=False, minn=20))
+            out.append(ln(band & m & held, "  HELD-BACK", years=False, minn=15))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     out = ["CLASS-RISE TEST - up in class today; its last run (lower class) was run in a RAW time (own time v the "
            "standard, after the day's going - no weight/class adjustment) as quick as an average winner of TODAY's "
            "class · jumps · 30-min Betfair price, 20/1 or shorter · test v held-back tracks",

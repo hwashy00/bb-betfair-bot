@@ -349,6 +349,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "LAST-TIME-OUT" in rules.lto_test(h, {})
     assert "CHECKLIST" in rules.checklist_test(h, {})
     assert "CLASS-RISE" in rules.class_rise_test(h, {})
+    assert "PACE" in rules.class_rise_test(h, {}, pace=True)
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)
 
 

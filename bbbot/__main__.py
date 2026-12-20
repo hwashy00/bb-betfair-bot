@@ -1678,7 +1678,7 @@ def cmd_rules(cfg: Config) -> None:
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
     if "--classrise" in sys.argv:  # Harry 20 Dec: up in class, last (lower-class) time already good for today's class
-        print(rules.class_rise_test(h, horses, final="--final" in sys.argv))
+        print(rules.class_rise_test(h, horses, final="--final" in sys.argv, pace="--bypace" in sys.argv))
         return
     if "--checklist" in sys.argv:  # Harry 20 Dec: the Fakenham race-reading, automated (--final opens 2026)
         print(rules.checklist_test(h, horses, final="--final" in sys.argv))
