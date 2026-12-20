@@ -116,3 +116,24 @@ def test_player_table(tmp_path):
     assert "x0.33/x0.33" not in txt
     assert "Striker1" in txt and "Striker2" in txt and "1+sh" in txt
     assert "no team matching" in af.player_table(db, "Chelsea", "Arsenal")
+
+
+def test_fouls_table(tmp_path):
+    import datetime
+    from bbbot import football as fb
+    db = fb.connect(str(tmp_path / "f.sqlite"))
+    af.ensure(db)
+    today = datetime.date.today()
+    for i in range(8):
+        d = (today - datetime.timedelta(days=4 * (i + 1))).isoformat()
+        h = 1 if i % 2 else 2
+        db.execute("INSERT INTO af_fix VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (100 + i, 39, 2026, d, "Arsenal" if h == 1 else "Manchester United", "Leeds", h, 3, "FT", 1, 0, None))
+        db.execute("INSERT INTO af_done VALUES (?)", (100 + i,))
+        db.execute("INSERT INTO af_pl VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (100 + i, h, "x", 10 + h, "Fullback" + str(h), "D", 0, 90, 0, 0, 2, 0, 0, 0, 0, 0))
+        db.execute("INSERT INTO af_pl VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (100 + i, h, "x", 20 + h, "Winger" + str(h), "F", 0, 90, 1, 0, 0, 3, 0, 0, 0, 0))
+    db.commit()
+    txt = af.fouls_table(db, "Arsenal", "Manchester United")
+    assert "Fullback1" in txt and "FOULS COMMITTED" in txt and "Winger2" in txt

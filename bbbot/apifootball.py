@@ -337,3 +337,76 @@ def player_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) 
     out.append("Adjusted by what the opponent concedes to the player's position (shrunk 5 matches to the league).")
     out.append("Chances assume he plays his usual minutes - check the team news. Not yet backtested.")
     return "\n".join(out)
+
+
+def fouls_table(db, home: str, away: str, last_n: int = 10, min_apps: int = 3) -> str:
+    """Each player's chance of 1+ / 2+ fouls committed v this opponent: recent fouls per 90 x expected minutes x how
+    much the opponent's players IN THE AREA HE COVERS get fouled (his D v their F, M v M, F v D), last 10 matches,
+    shrunk 5 matches to the league. Poisson. Not yet backtested."""
+    import math
+    ensure(db)
+    MIRROR = {"D": "F", "M": "M", "F": "D"}
+
+    def team(name):
+        return db.execute("SELECT home_id, home FROM af_fix WHERE home LIKE ? ORDER BY date DESC LIMIT 1",
+                          (f"%{name}%",)).fetchone()
+
+    def drawn_pos(tid):
+        f10 = """SELECT fixture_id FROM af_fix WHERE (home_id = ? OR away_id = ?)
+                 AND fixture_id IN (SELECT fixture_id FROM af_done) ORDER BY date DESC LIMIT 10"""
+        nm = db.execute(f"SELECT COUNT(*) FROM ({f10})", (tid, tid)).fetchone()[0] or 1
+        rows = db.execute(f"""SELECT p.position, SUM(p.fouls_d) FROM ({f10}) f JOIN af_pl p
+                              ON p.fixture_id = f.fixture_id AND p.team_id = ? GROUP BY p.position""",
+                          (tid, tid, tid)).fetchall()
+        return {r[0]: r[1] / nm for r in rows}, nm
+    lg = {r[0]: r[1] for r in db.execute(
+        """SELECT pos, AVG(d) FROM (SELECT f.fixture_id, p.team_id, p.position pos, SUM(p.fouls_d) d
+           FROM af_fix f JOIN af_pl p USING (fixture_id) WHERE f.date >= date('now', '-400 days')
+           GROUP BY f.fixture_id, p.team_id, p.position) GROUP BY pos""")}
+
+    def pois_ge(lam, k):
+        return 1 - sum(math.exp(-lam) * lam ** i / math.factorial(i) for i in range(k))
+    ids = {}
+    for nm_ in (home, away):
+        r = team(nm_)
+        if not r:
+            return f"no team matching '{nm_}' - run apifdl --from=2025 first"
+        ids[nm_] = r
+    out = []
+    for me, opp in ((home, away), (away, home)):
+        tid, full = ids[me]
+        otid, ofull = ids[opp]
+        dp, nm = drawn_pos(otid)
+        fac = {}
+        for pos, opos in MIRROR.items():
+            lv = lg.get(opos)
+            if lv:
+                fac[pos] = (dp.get(opos, 0) * nm + lv * 5) / ((nm + 5) * lv)
+        out.append(f"🟨 {full} FOULS COMMITTED (v {ofull}: their players get fouled vs league - "
+                   f"F x{fac.get('D', 1):.2f} (faced by our D) · M x{fac.get('M', 1):.2f} · "
+                   f"D x{fac.get('F', 1):.2f} (faced by our F), last {nm})")
+        out.append("   player          pos apps mins/g fouls/90 | exp   1+    2+   (yellows/90)")
+        players = db.execute("""SELECT p.player_id, p.player FROM af_pl p JOIN af_fix f USING (fixture_id)
+                                WHERE p.team_id = ? AND f.date >= date('now', '-60 days')
+                                GROUP BY p.player_id ORDER BY SUM(p.minutes) DESC""", (tid,)).fetchall()
+        rows = []
+        for pid, pname in players:
+            apps = db.execute("""SELECT p.minutes, p.fouls_c, p.yellow FROM af_pl p JOIN af_fix f USING (fixture_id)
+                                 WHERE p.player_id = ? ORDER BY f.date DESC LIMIT ?""", (pid, last_n)).fetchall()
+            mins = sum(a[0] for a in apps)
+            if len(apps) < min_apps or mins < 180:
+                continue
+            pos = (db.execute("""SELECT position, COUNT(*) c FROM af_pl WHERE player_id = ? GROUP BY position
+                                 ORDER BY c DESC LIMIT 1""", (pid,)).fetchone() or ("?",))[0]
+            if pos == "G":
+                continue
+            f90 = sum(a[1] for a in apps) / mins * 90
+            y90 = sum(a[2] for a in apps) / mins * 90
+            exp_min = sum(a[0] for a in apps[:5]) / min(5, len(apps))
+            lam = f90 * exp_min / 90 * fac.get(pos, 1.0)
+            rows.append((lam, f"   {pname[:15]:15} {pos:>3} {len(apps):4} {exp_min:6.0f} {f90:8.1f} | {lam:4.2f} "
+                              f"{pois_ge(lam, 1):5.0%} {pois_ge(lam, 2):5.0%}   ({y90:.2f})"))
+        rows.sort(key=lambda r: -r[0])
+        out += [r for _, r in rows] + [""]
+    out.append("Chances assume usual minutes - adjust for the line-ups. Not yet backtested.")
+    return "\n".join(out)

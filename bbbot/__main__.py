@@ -3019,6 +3019,10 @@ def cmd_apifplayers(cfg: Config) -> None:
         print('use --match="Arsenal,Manchester United"')
         return
     h, a = [x.strip() for x in m.split(",", 1)]
+    if "--fouls" in sys.argv:
+        from .apifootball import fouls_table
+        print(fouls_table(connect(str(base / "football.sqlite")), h, a))
+        return
     print(player_table(connect(str(base / "football.sqlite")), h, a))
 
 
@@ -3053,6 +3057,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--grid", action="store_true", help="formscan: robustness grid for the points-short angle; tennisscan: won-more-games + fade-tiebreak-losers grid")
     ap.add_argument("--legs", default=None, help='bbcheck: e.g. "home win, over 2.5 goals, over 9.5 corners"')
     ap.add_argument("--inplay", action="store_true", help="bftennisdl: keep in-play price paths")
+    ap.add_argument("--fouls", action="store_true", help="apifplayers: fouls committed table")
     ap.add_argument("--type", default=None, help="bftennisdl: other market types, e.g. COMBINED_TOTAL,HANDICAP")
     ap.add_argument("--show", default=None, help="bftennisdl: print a few stored markets of a type")
     ap.add_argument("--probe", action="store_true", help="bftennisdl: compare file counts with/without the country filter")

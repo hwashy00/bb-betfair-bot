@@ -173,6 +173,23 @@ def leg_index(text):
     return out
 
 
+def single_corner_mean(single):
+    """Expected total corners implied by the similar matches' over/under 8.5-11.5 corner rates."""
+    nm = {n: i for i, (_, n, _) in enumerate(LEGS)}
+    lines = [(ln, single[nm[f"over {ln} corners"]]) for ln in (8.5, 9.5, 10.5, 11.5)]
+    best, err = 10.0, 9e9
+    for lam10 in range(60, 160):
+        lam = lam10 / 10
+        e = 0.0
+        for ln, p in lines:
+            k = int(ln + 0.5)
+            q = 1 - sum(math.exp(-lam) * lam ** i / math.factorial(i) for i in range(k))
+            e += (q - p) ** 2
+        if e < err:
+            best, err = lam, e
+    return best
+
+
 def anchored(single, f3, fo):
     """Single-leg chances: result legs and over/under 2.5 from this match's own fair prices, the rest (other goal
     lines, BTTS, corners, cards) from the similar matches - goal lines/BTTS scaled to agree with this match's O2.5."""
@@ -213,6 +230,19 @@ def check(db, fixtures, legs_text=None, match_q=None, k=K) -> str:
         anchor = anchored(single, f3, fo)
         out.append(f"⚽ {home} v {away} {ko} · fair H {f3[0]:.0%} D {f3[1]:.0%} A {f3[2]:.0%} · O2.5 {fo:.0%} · "
                    f"exp corners {eh + ea:.1f} · exp cards {ek:.1f}")
+        # team corners: recent for/against rates, tilted by how one-sided the price is (favourites win more corners)
+        tilt = (f3[0] - f3[2]) * 0.35
+        sh = min(max(eh / max(eh + ea, 1e-9) + tilt * 0.5, 0.2), 0.8)
+        tot = single_corner_mean(single)
+        ch, ca = tot * sh, tot * (1 - sh)
+
+        def tpo(lam, ln):
+            k = int(ln + 0.5)
+            return 1 - sum(math.exp(-lam) * lam ** i / math.factorial(i) for i in range(k))
+        out.append(f"   team corners (approx): {home} {ch:.1f} → " +
+                   " · ".join(f"o{ln} {1 / max(tpo(ch, ln), 1e-6):.2f}" for ln in (3.5, 4.5, 5.5, 6.5)) +
+                   f" | {away} {ca:.1f} → " +
+                   " · ".join(f"o{ln} {1 / max(tpo(ca, ln), 1e-6):.2f}" for ln in (2.5, 3.5, 4.5, 5.5)))
         if legs_text:
             ix = leg_index(legs_text)
             if None in ix:
