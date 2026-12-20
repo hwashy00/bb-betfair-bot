@@ -2986,7 +2986,7 @@ def cmd_apifprobe(cfg: Config) -> None:
     season with players' shots / shots on target. APIFOOTBALL_KEY in /opt/bbbot/.env."""
     from .apifootball import ApiFootball, probe
 
-    print(probe(ApiFootball()))
+    probe(ApiFootball(), live=True)
 
 
 def main(argv: list[str] | None = None) -> None:

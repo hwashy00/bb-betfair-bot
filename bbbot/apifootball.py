@@ -39,8 +39,21 @@ def _errors(j) -> str:
     return "; ".join(f"{k}: {v}" for k, v in e.items()) if isinstance(e, dict) else str(e)
 
 
-def probe(api: ApiFootball, seasons=(2016, 2019, 2022, 2024, 2025)) -> str:
-    out = ["API-FOOTBALL CHECK (player shots for player props)"]
+class _Out(list):
+    """A list of lines that also prints each line as it is added (live progress)."""
+    def __init__(self, live):
+        super().__init__()
+        self.live = live
+
+    def append(self, x):
+        super().append(x)
+        if self.live:
+            print(x, flush=True)
+
+
+def probe(api: ApiFootball, seasons=(2016, 2019, 2022, 2024, 2025), live: bool = False) -> str:
+    out = _Out(live)
+    out.append("API-FOOTBALL CHECK (player shots for player props) - about 7 seconds between requests")
     st = api.get("status")
     resp = st.get("response") or {}
     if isinstance(resp, dict) and resp:
@@ -65,6 +78,8 @@ def probe(api: ApiFootball, seasons=(2016, 2019, 2022, 2024, 2025)) -> str:
         out.append("   " + " · ".join(cov[i:i + 6]))
     out.append("One real match per season (first finished match found):")
     for y in seasons:
+        if live:
+            print(f"   ...checking {y}", flush=True)
         fx = api.get("fixtures", league=PL, season=y)
         err = _errors(fx)
         if err:
