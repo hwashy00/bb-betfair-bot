@@ -99,7 +99,7 @@ def probe(api: ApiFootball, seasons=(2016, 2019, 2022, 2024, 2025)) -> str:
                     best.append((tot or 0, on or 0, p["player"]["name"]))
         best.sort(reverse=True)
         top = ", ".join(f"{n} {t}/{o}" for t, o, n in best[:3])
-        out.append(f"   {y}: {name} · {players} played · shots recorded for {with_shots} · "
+        out.append(f"   {y}: {name} · {players} played · {with_shots} had a shot · "
                    f"{sot_total} on target · top: {top or '-'}")
     out.append(f"({api.used} requests used)")
     return "\n".join(out)
