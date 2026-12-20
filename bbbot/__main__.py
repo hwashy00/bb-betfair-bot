@@ -1678,7 +1678,7 @@ def cmd_rules(cfg: Config) -> None:
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
     if "--hiddenform" in sys.argv:  # Harry 20 Dec: looks out of form, but the pace was against it
-        print(rules.hidden_form_test(h, horses, examples="--examples" in sys.argv))
+        print(rules.hidden_form_test(h, horses, examples="--examples" in sys.argv, split="--split" in sys.argv))
         return
     if "--pacebase" in sys.argv:  # Harry 20 Dec: pace of every race first, then test ideas inside it
         tr = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--where=")), "")
@@ -3123,6 +3123,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pacebase", action="store_true", help="rules: pace baseline for every jumps race")
     ap.add_argument("--hiddenform", action="store_true", help="rules: out of form, but pace excuses")
     ap.add_argument("--examples", action="store_true", help="rules --hiddenform: list the winners")
+    ap.add_argument("--split", action="store_true", help="rules --hiddenform: tightened + split by set-up v Rule H")
     ap.add_argument("--heldup", action="store_true", help="rules --timebest --longrun: held-up + good similar-track time")
     ap.add_argument("--scen", type=int, default=1, help="pacebase: 1 strong, 2 one leader, 3 no leader")
     ap.add_argument("--where", default="", help="pacebase: comma-separated tracks")

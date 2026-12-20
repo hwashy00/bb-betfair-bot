@@ -3645,7 +3645,7 @@ def pace_base(hist, horse_names: dict, tracks: list | None = None, scen_pick: in
     return "\n".join(x for x in out if x)
 
 
-def hidden_form_test(hist, horse_names: dict, examples: bool = False) -> str:
+def hidden_form_test(hist, horse_names: dict, examples: bool = False, split: bool = False) -> str:
     """Harry 20 Dec: horses that LOOK out of form but aren't. Looks out of form = unplaced (4th or worse, or didn't
     finish) in BOTH of its last 2 jumps runs. Excuse = the pace was against it in that run (from the saved pace
     baseline): held up / midfield in a NO-LEADER race (nothing to run at), or a front-runner in a STRONG-pace race
@@ -3673,6 +3673,10 @@ def hidden_form_test(hist, horse_names: dict, examples: bool = False) -> str:
     suits = np.zeros(n, bool)   # today's pace suits its style (held up in a strong pace / leader-prominent, no leader)
     held = np.zeros(n, bool)
     info: dict = {}  # i -> (course, last 2 positions, today's pace, today's style)
+    tight = np.zeros(n, bool)   # Harry 20 Dec: both bad runs 5th or worse / didn't finish (a 4th isn't out of form)
+    tsc = np.zeros(n, np.int8)
+    tst = np.zeros(n, np.int8)
+    sharp_ = np.zeros(n, bool)
     for hid, sq in seqs.items():
         jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
         for k in range(2, len(jr)):
@@ -3690,9 +3694,31 @@ def hidden_form_test(hist, horse_names: dict, examples: bool = False) -> str:
             sc, st = pscen.get(now[1]), psty.get((now[1], hid))
             suits[i] = bool(sc and st and ((sc == 1 and st == 4) or (sc == 3 and st in (1, 2))))
             info[i] = (races[now[1]][6], a[2], b[2], sc, st)
+            tight[i] = (a[2] is None or a[2] >= 5) and (b[2] is None or b[2] >= 5)
+            tsc[i], tst[i] = sc or 0, st or 0
+            sharp_[i] = races[now[1]][5] == "sharp"
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21) & oof & (nexc >= 0)
+    if split:  # Harry 20 Dec: tightened (5th or worse / DNF), split by set-up, and how much of it is Rule H already
+        pnl = (tsc == 3) & (tst == 2)  # prominent, no leader
+        hus = (tsc == 1) & (tst == 4)  # held up, strong pace
+        ruleh = pnl & sharp_ & (p30 > 9) & (p30 <= 21)
+        b2 = band & (nexc == 0)
+        out = ["OUT OF FORM + TODAY'S PACE SUITS - split · out of form TIGHTENED = both last 2 jumps runs 5th or worse "
+               "or didn't finish · no pace excuse in those runs · 30-min Betfair price, 20/1 or shorter · HALF the "
+               "tracks held back · Rule H = prominent, no leader, SHARP track, 8/1-20/1"]
+        for lab, m in (("ORIGINAL (4th counts as unplaced), all set-ups - reference", suits),
+                       ("TIGHTENED, all set-ups", tight & suits),
+                       ("TIGHTENED, PROMINENT in a NO-LEADER race", tight & pnl),
+                       ("  ... of which ALREADY Rule H bets", tight & ruleh),
+                       ("  ... NOT Rule H (other tracks / prices) - the NEW part", tight & pnl & ~ruleh),
+                       ("TIGHTENED, HELD UP in a STRONG-PACE race", tight & hus)):
+            out.append(f"\n{lab}:")
+            out.append(ln(b2 & m & ~held, "  test", years=False, minn=30))
+            out.append(ln(b2 & m & held, "  HELD-BACK", years=False, minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if examples:  # Harry 20 Dec: the WINNERS from 'no excuse, today's pace suits it'
         SC = {1: "strong pace", 3: "no leader"}
         ST = {1: "leads", 2: "prominent", 4: "held up"}

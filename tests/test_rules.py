@@ -354,6 +354,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "HELD-UP" in rules.time_best_test(h, {}, heldup=True)
     assert "HIDDEN FORM" in rules.hidden_form_test(h, {})
     assert "WINNERS" in rules.hidden_form_test(h, {}, examples=True)
+    assert "split" in rules.hidden_form_test(h, {}, split=True)
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)
 
 
