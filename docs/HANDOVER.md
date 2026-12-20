@@ -115,6 +115,10 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - `hotunders` (bbbot/hotunders.py, Harry's idea 10 Dec): back UNDER 2.5 when the market expects a hot match - bands
   by average OVER 2.5 price (<1.40 … 2.00+ cold) at opening and closing prices; under/BTTS-no hit rates vs Pinnacle fair;
   ROI at Pinnacle / B365 / avg / best; hot (<1.60) split top 5 vs other 17 leagues.
+- `bbtest` (bbbot/bbuilder.py, 20 Dec, free bets -> accuracy not value): PL bet builders, 2-3 team legs (result/
+  double chance, goals 1.5-3.5, BTTS, corners 8.5-11.5, cards 2.5-5.5; impossible combos left out). 'Similar matches'
+  = K=400 nearest earlier matches (any league) on fair H/D, fair O2.5, expected corners + home share, expected cards,
+  referee rate; joint landing rate vs legs multiplied. Test = PL 21/22 on, unseen. Next if it passes: builder checker.
 - Football ideas not started: shots vs results (unlucky/lucky teams), fixture congestion, promoted teams /
   early season, referees & cards/corners, player props (needs paid player data).
 
