@@ -312,6 +312,46 @@ def rule_h_pick(runners: dict, prices: dict, styles: dict) -> list:
     return [(s, prices[s]) for s, (_led, avg, _n) in known.items() if avg < 2.5 and 9 < prices[s] <= 21]
 
 
+def dnf_last2(db, names: set, day: str) -> dict:
+    """Harry 20 Dec rule J: norm name -> True if it did NOT FINISH (fell / unseated / pulled up / refused...) in one of
+    its last 2 JUMPS runs before today."""
+    from .factors import code
+    from datetime import date as _d, timedelta as _td
+    since = (_d.fromisoformat(day) - _td(days=1095)).isoformat()
+    seen: dict = {}
+    for horse, pos, nf, typ in db.execute("SELECT r.horse, r.pos, r.nf, ra.type FROM runs r JOIN races2 ra USING(race_id)"
+                                          " WHERE ra.date >= ? AND ra.date < ? ORDER BY ra.date DESC", (since, day)):
+        k = norm(horse)
+        if k not in names or code(str(typ or "")) not in ("H", "C"):
+            continue
+        v = seen.setdefault(k, [])
+        if len(v) < 2:
+            v.append(bool(nf) or pos is None)
+    return {k: any(v) for k, v in seen.items()}
+
+
+def rule_j_pick(runners: dict, prices: dict, styles: dict, dnf: dict) -> list:
+    """Rule J for one jumps race (any track): a DNF in one of its last 2 jumps runs + today's pace SUITS it - PROMINENT
+    in a race with NO NATURAL LEADER, or HELD UP with 2+ natural leaders (strong pace). 20/1 or shorter at 30 min.
+    Same pace reading as rule H (5+ runners, a style for 60%+). Returns [(sel, price, 'prominent, no leader'|...)]."""
+    live = {s: n for s, n in runners.items() if prices.get(s)}
+    if len(live) < 5:
+        return []
+    known = {s: styles[norm(n)] for s, n in live.items() if norm(n) in styles}
+    if len(known) < max(4, 0.6 * len(live)):
+        return []
+    leaders = sum(1 for led, _a, _n in known.values() if led >= 2)
+    out = []
+    for s, (led, avg, _n) in known.items():
+        if not dnf.get(norm(live[s])) or not 1 < prices[s] <= 21 or led >= 2:
+            continue
+        if leaders == 0 and avg < 2.5:
+            out.append((s, prices[s], "prominent, no leader"))
+        elif leaders >= 2 and avg >= 3.3:
+            out.append((s, prices[s], "held up, strong pace"))
+    return out
+
+
 def rule_i_pick(runners: dict, prices: dict, race: dict) -> list:
     """Rule I for one race: runners {sel: name}, prices {sel: 30-min price}, race from time_races (track type, trip,
     {norm name: horse_id}, figures, styles). Returns [(sel, price, gap secs, close, hot, pace)] - the quickest runner
@@ -412,6 +452,19 @@ class LiveTest:
         except Exception:  # noqa: BLE001
             log.exception("livetest: rule H styles")
             self.h_markets = set()
+        self.jsty: dict = {}  # Harry 20 Dec rule J: styles + DNF-in-last-2 for EVERY jumps race (any track)
+        self.jdnf: dict = {}
+        try:
+            jm = [m for m in markets if JUMPS.search(m.get("name") or "")]
+            jn = {norm(nm) for m in jm for nm in m["runners"].values()}
+            self.jsty = loose_styles(db, jn)
+            self.jdnf = dnf_last2(db, jn, day)
+            self.j_markets = {m["market_id"] for m in jm}
+            log.info("livetest: rule J - %d jumps races, %d runners with a style, %d with a DNF in the last 2",
+                     len(jm), len(self.jsty), sum(self.jdnf.values()))
+        except Exception:  # noqa: BLE001
+            log.exception("livetest: rule J")
+            self.j_markets = set()
         self.irace: list = []  # Harry 19 Dec rule I: time figures for today's jumps races
         if cards and RULE_I_ON:
             try:
@@ -460,7 +513,7 @@ class LiveTest:
                 self.taken_snap.add((m["market_id"], snap))
                 checks = ((self._rule_a, {}), (self._rule_c, {}), (self._rule_d, {}), (self._rule_e, {}),
                           (self._rule_e, {"galloping": True}), (self._rule_g, {}), (self._rule_h, {}),
-                          (self._rule_i, {})) if snap == "p30" else \
+                          (self._rule_i, {}), (self._rule_j, {})) if snap == "p30" else \
                     ((self._rule_b, {}),) if snap == "p10" else ()
                 for fn, kw in checks:  # one rule failing must not stop the others
                     try:
@@ -484,11 +537,14 @@ class LiveTest:
                "F": "🏁 BEST PEDIGREE NOVICE HURDLE, GALLOPING (rule F)",
                "G": "⚡ FLAT-BRED, SHARP TRACK (rule G)",
                "H": "🏃 PROMINENT, NO-LEADER RACE, SHARP TRACK (rule H)",
-               "I": "⏱️ QUICKEST ON THE CLOCK, SIMILAR TRACKS, 10am (rule I)"}[rule]
+               "I": "⏱️ QUICKEST ON THE CLOCK, SIMILAR TRACKS, 10am (rule I)",
+               "J": "🪂 DNF IN LAST 2 + PACE SUITS (rule J)"}[rule]
         when = m["start"].strftime("%H:%M")
         try:
             sc = ""
-            if score is not None and rule == "I":
+            if rule == "J":
+                sc = f" · {tag or ''}"
+            elif score is not None and rule == "I":
                 sc = f" · {score:.0f}s clear on time · {tag or ''}"
             elif score is not None and rule == "G":
                 sc = f" · sire's stock {score:.0%} on the Flat"
@@ -590,6 +646,20 @@ class LiveTest:
         for sel, px in rule_h_pick(m["runners"], prices, self.hsty):
             self._log("H", m, sel, px)
 
+    def _rule_j(self, m: dict) -> None:
+        """Harry 20 Dec: looks out of form (a DNF in one of its last 2 jumps runs) but today's pace suits it. Any jumps
+        track, 20/1 or shorter at 30 min. Profile 2025-26 +52% (seen data); blind 2024 too thin (20 bets, +36%).
+        Tag: set-up · track type · whether it's also a rule H bet."""
+        if m["market_id"] not in getattr(self, "j_markets", set()):
+            return
+        from .courses import _clean, group
+        prices = {sel: self.snaps.get((m["market_id"], sel, "p30")) for sel in m["runners"]}
+        g_ = group(_clean(str(m.get("venue") or "")), "Hurdle") or "?"
+        hset = {s for s, _p in rule_h_pick(m["runners"], prices, self.hsty)} \
+            if m["market_id"] in getattr(self, "h_markets", set()) else set()
+        for sel, px, setup in rule_j_pick(m["runners"], prices, self.jsty, self.jdnf):
+            self._log("J", m, sel, px, tag=f"{setup} · {g_} track · {'also rule H' if sel in hset else 'not rule H'}")
+
     def _rule_i(self, m: dict) -> None:
         """Harry 19 Dec: quickest on its best similar-track time figure, 3s+ clear, 20/1 or shorter at 30 min."""
         if not RULE_I_ON or not JUMPS.search(m.get("name") or "") or not getattr(self, "irace", None):
@@ -636,10 +706,12 @@ def report(hist) -> str:
            "B = rule 6 + backed 30->10 min, C = stiff-track novice placed at a stiff track, D = pedigree says shorter, "
            "E = best pedigree novice hurdle (stiff), F = same at galloping tracks, 3/1-8/1 only, "
            "G = flat-bred novice hurdler at a sharp track, 3/1-8/1, H = prominent racer in a no-leader jumps race at a "
-           "sharp track, 8/1-20/1, I = quickest on the clock at similar tracks, 3s+ clear, 20/1 or shorter"]
+           "sharp track, 8/1-20/1, I = quickest on the clock at similar tracks, 3s+ clear, 20/1 or shorter, "
+           "J = DNF in last 2 jumps runs + today's pace suits (prominent/no leader, held up/strong), any jumps track, "
+           "20/1 or shorter"]
     tally = {"A": [0, 0, 0.0, 0], "B": [0, 0, 0.0, 0], "C": [0, 0, 0.0, 0], "D": [0, 0, 0.0, 0],
              "E": [0, 0, 0.0, 0], "F": [0, 0, 0.0, 0],
-             "G": [0, 0, 0.0, 0], "H": [0, 0, 0.0, 0], "I": [0, 0, 0.0, 0]}
+             "G": [0, 0, 0.0, 0], "H": [0, 0, 0.0, 0], "I": [0, 0, 0.0, 0], "J": [0, 0, 0.0, 0]}
     lines = []
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         res = None
@@ -703,10 +775,22 @@ def report(hist) -> str:
             t[0] += 1
             t[1] += int(won)
             t[2] += (taken - 1) * 0.98 if won else -1.0
+    jsplit: dict = {}  # Harry 20 Dec: rule J by set-up, track type, rule H overlap
+    for d, horse, taken, tag in db.execute("SELECT day, horse, taken, tag FROM livetest WHERE rule='J'"):
+        if not any(x == d for x, _ in winners):
+            continue
+        won = (d, norm(horse)) in winners
+        for k in [p.strip() for p in str(tag or "").split("·") if p.strip()]:
+            t = jsplit.setdefault(k, [0, 0, 0.0])
+            t[0] += 1
+            t[1] += int(won)
+            t[2] += (taken - 1) * 0.98 if won else -1.0
+    if jsplit:
+        out.append("  RULE J SPLIT: " + " · ".join(f"{k} {n} bets {w} won {pl:+.1f}pts" for k, (n, w, pl) in jsplit.items()))
     if isplit:
         out.append("  RULE I SPLIT: " + " · ".join(f"{k} {n} bets {w} won {pl:+.1f}pts" for k, (n, w, pl) in isplit.items()))
     # Harry: also the tally at Exeter + Chepstow only
-    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0], "F": [0, 0, 0.0], "G": [0, 0, 0.0], "H": [0, 0, 0.0], "I": [0, 0, 0.0]}
+    sub = {"A": [0, 0, 0.0], "B": [0, 0, 0.0], "C": [0, 0, 0.0], "D": [0, 0, 0.0], "E": [0, 0, 0.0], "F": [0, 0, 0.0], "G": [0, 0, 0.0], "H": [0, 0, 0.0], "I": [0, 0, 0.0], "J": [0, 0, 0.0]}
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
         if str(venue or "") not in ("Exeter", "Chepstow") or not any(x == d for x, _ in winners):
             continue

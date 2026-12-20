@@ -240,3 +240,15 @@ def test_lto_winners_last_run_only(tmp_path):
     db.executemany("INSERT INTO runs VALUES (?,?,?)", [("r1", "a", 1), ("r2", "a", 4), ("r1", "b", 3), ("r2", "b", 1),
                                                        ("r3", "c", 1)])
     assert livetest.lto_winners(db, {"a", "b", "c"}, "2026-12-20") == {"b"}
+
+
+def test_rule_j_pick():
+    from bbbot.livetest import rule_j_pick
+    run = {1: "Aa", 2: "Bb", 3: "Cc", 4: "Dd", 5: "Ee"}
+    px = {1: 5.0, 2: 8.0, 3: 12.0, 4: 30.0, 5: 4.0}
+    sty = {"aa": (0, 2.0, 6), "bb": (1, 2.2, 6), "cc": (0, 3.5, 6), "dd": (0, 2.0, 6), "ee": (0, 2.9, 6)}
+    dnf = {"aa": True, "bb": False, "cc": True, "dd": True}
+    assert rule_j_pick(run, px, sty, dnf) == [(1, 5.0, "prominent, no leader")]
+    sty2 = {"aa": (3, 1.2, 6), "bb": (2, 1.5, 6), "cc": (0, 3.5, 6), "dd": (0, 2.0, 6), "ee": (0, 2.9, 6)}
+    assert rule_j_pick(run, px, sty2, dnf) == [(3, 12.0, "held up, strong pace")]
+    assert rule_j_pick(run, px, dict(sty2, bb=(0, 2.0, 6)), dnf) == []
