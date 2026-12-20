@@ -3906,3 +3906,74 @@ def blind_dnf_test(hist, horse_names: dict) -> str:
         out.append(ln(band & m & held, "  held-back half", years=False, minn=20))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def georges_test(hist, horse_names: dict) -> str:
+    """Harry 20 Dec (Georges Street, Exeter 17 Dec): a horse in the FIRST 3 IN THE BETTING 30 min before the off whose
+    LAST jumps run was bad (4th or worse / didn't finish) - 'no reason it should be there' - and that has NOT been
+    smashed (30-min price no more than 15% shorter than 10am). The market knows something the form doesn't show.
+    Split by the likely excuse. Jumps, 2016-26, test v HALF the tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    p30, p10 = o["p30"], o["p10"]
+    mk = np.asarray(o["mkt"])
+    rank = np.zeros(n, np.int16)  # place in the betting at 30 min
+    order = np.lexsort((np.where(p30 > 1, p30, 1e9), mk))
+    prev, r_ = None, 0
+    for i in order:
+        if mk[i] != prev:
+            prev, r_ = mk[i], 0
+        if p30[i] > 1:
+            r_ += 1
+            rank[i] = r_
+    jumps = np.zeros(n, bool)
+    bad = np.zeros(n, bool)
+    good = np.zeros(n, bool)
+    dnf = np.zeros(n, bool)
+    firstback = np.zeros(n, bool)
+    newchaser = np.zeros(n, bool)
+    held = np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(1, len(jr)):
+            now, last = jr[k], jr[k - 1]
+            i = idx.get((int(now[3].replace("-", "")), now[4]))
+            if i is None:
+                continue
+            jumps[i] = True
+            held[i] = int(hashlib.md5(races[now[1]][6].encode()).hexdigest(), 16) % 2 == 0
+            p_ = last[2]
+            if p_ is not None and p_ <= 3:
+                good[i] = True
+                continue
+            bad[i] = True
+            dnf[i] = p_ is None
+            firstback[i] = k >= 2 and last[0] - jr[k - 2][0] >= 60
+            if races[now[1]][2] == "C":
+                nch = sum(1 for x in jr[:k] if races[x[1]][2] == "C")
+                newchaser[i] = nch <= 3 and any(races[x[1]][2] == "H" for x in jr[:k])
+    ratio = np.where((p10 > 1) & (p30 > 1), p30 / np.where(p10 > 1, p10, 1), np.nan)
+    steady = ratio >= 0.85
+    smashed = ratio < 0.85
+    top3 = (rank >= 1) & (rank <= 3) & jumps & (p30 > 1)
+    ln = steam.reporter(o)
+    out = ["GEORGES STREET TEST - in the FIRST 3 IN THE BETTING 30 min before the off · last jumps run BAD (4th or worse "
+           "/ didn't finish) · NOT SMASHED = 30-min price no more than 15% shorter than 10am · jumps 2016-26 · "
+           "30-min Betfair price · test v HALF the tracks held back"]
+    for lab, m in (("reference: top 3, last run GOOD (1st-3rd)", top3 & good & steady),
+                   ("THE IDEA: top 3, last run BAD, not smashed", top3 & bad & steady),
+                   ("  ... the bad run was its FIRST BACK after 60+ days", top3 & bad & steady & firstback),
+                   ("  ... it DIDN'T FINISH last time", top3 & bad & steady & dnf),
+                   ("  ... NEW CHASER (3 or fewer chases, has hurdled)", top3 & bad & steady & newchaser),
+                   ("  ... none of those excuses", top3 & bad & steady & ~firstback & ~dnf & ~newchaser),
+                   ("compare: top 3, last run BAD, SMASHED (15%+ shorter since 10am)", top3 & bad & smashed)):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", minn=50))
+        out.append(ln(m & held, "  HELD-BACK", minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
