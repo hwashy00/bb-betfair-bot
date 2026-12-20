@@ -376,3 +376,17 @@ def test_young_pedigree_runs(tmp_path):
     out = rules.best_pedigree_young(h, {})
     line = [ln for ln in out.splitlines() if "BEST SIRE for young horses" in ln][0]
     assert "ROI +" in line
+
+
+def test_bb_price_10am_swaps_price(tmp_path, monkeypatch):
+    from bbbot import steam
+    from bbbot.bfhist import _ensure
+    from bbbot.history import History
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    h.db.execute("INSERT INTO bfhist (market_id,sel,day,venue,off,name,bsp,won,p10am,a10am,p60,a60,p30,a30) "
+                 "VALUES ('m',1,'2024-01-01','X','2024-01-01','a',5,1,7.0,5,6.0,1,5.0,1)")
+    h.db.commit()
+    assert steam.load(h.db, {})["p30"][0] == 5.0
+    monkeypatch.setenv("BB_PRICE", "10am")
+    assert steam.load(h.db, {})["p30"][0] == 7.0

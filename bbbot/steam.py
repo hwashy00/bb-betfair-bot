@@ -102,6 +102,9 @@ def load(db, horse_names: dict) -> dict:
     o["day"] = o["day"].astype(np.int64)
     o["nrun"] = o["nrun"].astype(np.int64)
     o["gap"] = o["gap"].astype(np.int64)
+    import os as _os
+    if _os.environ.get("BB_PRICE") == "10am":  # Harry 20 Dec: run any rule test on the 10am-on-the-day price instead
+        o["p30"] = o["p10"].copy()
     return o
 
 

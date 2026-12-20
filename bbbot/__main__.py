@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -1465,6 +1466,8 @@ def cmd_rules(cfg: Config) -> None:
             if rn.get("horse_id") and rn.get("horse"):
                 horses[rn["horse_id"]] = _norm(rn["horse"])
     since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), None)
+    if os.environ.get("BB_PRICE") == "10am":
+        print("*** PRICES: 10am ON THE DAY (the earliest on file) - NOT 30 min. Read '30-min' below as 10am. ***")
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return
