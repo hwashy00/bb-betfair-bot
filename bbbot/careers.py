@@ -93,7 +93,7 @@ def time_coverage(db, n: int = 3000) -> str:
     """Harry 19 Dec: do the stored careers (Racing API /v1/horses/{id}/results, back to ~2014) carry each run's
     finishing TIME? If so we have years of raw times already, not just the last 12 months."""
     import collections
-    yrs = collections.defaultdict(lambda: [0, 0, 0])  # runs, with own time, with winner/race time
+    yrs = collections.defaultdict(lambda: [0, 0, 0, 0, 0])  # runs, own time, race time, own comment, field comments
     sample = None
     for hid, raw in db.execute("SELECT horse_id, raw FROM careers LIMIT ?", (n,)):
         for r in unpack(raw):
@@ -107,13 +107,17 @@ def time_coverage(db, n: int = 3000) -> str:
             k[0] += 1
             k[1] += str(me.get("time") or "").strip() not in ("", "-", "None")
             k[2] += bool(str(r.get("winning_time_detail") or r.get("winning_time") or "").strip())
+            k[3] += bool(str(me.get("comment") or "").strip())
+            rs = r.get("runners") or []
+            k[4] += sum(1 for x in rs if str(x.get("comment") or "").strip()) / max(len(rs), 1) if rs else 0
             if sample is None:
                 sample = (sorted(r.keys()), sorted(me.keys()) if me is not r else None,
                           {k_: r.get(k_) for k_ in r if "time" in k_.lower()},
                           {k_: me.get(k_) for k_ in me if "time" in k_.lower()} if me is not r else None)
     out = [f"careers checked: {n} horses"]
     for y in sorted(yrs):
-        a, b, c = yrs[y]
-        out.append(f"  {y}  {a:6d} runs  own time {b / a:4.0%}  race/winning time {c / a:4.0%}")
+        a, b, c, d, e = yrs[y]
+        out.append(f"  {y}  {a:6d} runs  own time {b / a:4.0%}  race/winning time {c / a:4.0%}  own comment {d / a:4.0%}"
+                   f"  whole-field comments {e / a:4.0%}")
     out.append(f"sample run fields: {sample}")
     return "\n".join(out)
