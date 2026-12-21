@@ -9,6 +9,7 @@ RULE 1 - HOT FORM WITH A TWIST:
 """
 from __future__ import annotations
 
+import os as _os
 import re
 import time
 from datetime import date
@@ -4684,6 +4685,9 @@ def sign_of_life_test(hist, horse_names: dict, fitness: bool = False, anysp: boo
             out.append(f"\n{lab}:")
             out.append(ln(m & ~held, "  test", price=bsp, years=True, minn=50))
             out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
+            if _os.environ.get("BB_PRICE") == "10am":  # Harry 21 Dec: the SAME bets paid at the 10am price
+                out.append(ln(m & ~held, "  test - paid at 10am", years=False, minn=50))
+                out.append(ln(m & held, "  HELD-BACK - paid at 10am", years=False, minn=50))
         out.append(f"\n  ({time.time() - t0:.0f}s)")
         return "\n".join(x for x in out if x)
     if fitness:  # Harry 21 Dec: it's a FITNESS pattern - maiden or not; judged line = back at the SAME track
@@ -4700,6 +4704,9 @@ def sign_of_life_test(hist, horse_names: dict, fitness: bool = False, anysp: boo
             out.append(f"\n{lab}:")
             out.append(ln(m & ~held, "  test", price=bsp, years=True, minn=50))
             out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
+            if _os.environ.get("BB_PRICE") == "10am":  # Harry 21 Dec: the SAME bets paid at the 10am price
+                out.append(ln(m & ~held, "  test - paid at 10am", years=False, minn=50))
+                out.append(ln(m & held, "  HELD-BACK - paid at 10am", years=False, minn=50))
         out.append(f"\n  ({time.time() - t0:.0f}s)")
         return "\n".join(x for x in out if x)
     out = ["FIRST SIGN OF LIFE - handicap today · jumps MAIDEN · last run a clear step up (completed, first half of the "
