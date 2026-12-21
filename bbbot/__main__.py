@@ -1718,7 +1718,7 @@ def cmd_rules(cfg: Config) -> None:
         print(oddshist.exbook_test(h, horses))
         return
     if "--life" in sys.argv:  # Harry 21 Dec: first sign of life (Just Forty)
-        print(rules.sign_of_life_test(h, horses, fitness="--fitness" in sys.argv))
+        print(rules.sign_of_life_test(h, horses, fitness="--fitness" in sys.argv, anysp="--anysp" in sys.argv))
         return
     if "--intent" in sys.argv:  # Harry 21 Dec: trainer intent 1 - the plot
         print(rules.plot_test(h, horses))
@@ -3209,6 +3209,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--loneride", action="store_true", help="rules: no form + jockey's only ride of the day")
     ap.add_argument("--intent", action="store_true", help="rules: trainer intent 1 - the plot")
     ap.add_argument("--life", action="store_true", help="rules: first sign of life after bad runs")
+    ap.add_argument("--anysp", action="store_true", help="rules --life --fitness: no last-SP condition")
     ap.add_argument("--fitness", action="store_true", help="rules --life: fitness pattern, same track")
     ap.add_argument("--exbook", action="store_true", help="rules: exchange v bookie price, held-up horses")
     ap.add_argument("--features", action="store_true", help="rules: build the factor table (model step 1)")

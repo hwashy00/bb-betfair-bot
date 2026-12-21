@@ -4613,7 +4613,7 @@ def plot_test(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def sign_of_life_test(hist, horse_names: dict, fitness: bool = False) -> str:
+def sign_of_life_test(hist, horse_names: dict, fitness: bool = False, anysp: bool = False) -> str:
     """Harry 21 Dec (Just Forty, Lingfield): FIRST SIGN OF LIFE. A jumps MAIDEN (never won over jumps) in a HANDICAP
     today whose last run was a clear step up - completed, in the first half of the field or beaten 15L or less - at a
     BIG price (SP 16/1+), after a string of bad runs (2+ of the 3 runs before it pulled up / fell / beaten 20L+).
@@ -4658,9 +4658,9 @@ def sign_of_life_test(hist, horse_names: dict, fitness: bool = False) -> str:
                         return ov is not None and ov >= 20
                     nbad = sum(bad(x) for x in jr[k - 4:k - 1])
                     s_ = sp.get((L[1], hid))
-                    if stepped and nbad >= 2 and s_ and s_ >= 17:
+                    if stepped and nbad >= 2 and (anysp or (s_ and s_ >= 17)):
                         life[i] = True
-                        lastsp[i] = s_
+                        lastsp[i] = s_ or 0.0
                         same[i] = rl[6] == rt[6]
                         # Harry 21 Dec fitness: the run of bad runs began with its first run back after 60+ days
                         afterbreak[i] = (jr[k - 4][0] - jr[k - 5][0] >= 60) if k >= 5 else False
@@ -4671,6 +4671,21 @@ def sign_of_life_test(hist, horse_names: dict, fitness: bool = False) -> str:
     p30, bsp = o["p30"], o["bsp"]
     b = (p30 > 1) & (p30 <= 21) & (bsp > 1) & hc & any_l
     noticed = (lastsp > 0) & (p30 <= lastsp / 2)
+    if fitness and anysp:  # Harry 21 Dec: the fitness pattern WITHOUT the 16/1+ last-time SP condition
+        big = lastsp >= 17
+        out = ["FITNESS PATTERN, ANY PRICE LAST TIME - as the fitness pattern but last run at ANY SP · handicap today · "
+               "2+ of the 3 runs before last pulled up / fell / beaten 20L+ · last run a clear step up · back at the "
+               "SAME track · decided at 30 min, 20/1 or shorter · SETTLED AT BETFAIR SP · HALF the tracks held back"]
+        for lab, m in (("reference: all handicappers with 4+ jumps runs", b),
+                       ("JUDGED (no SP condition): the pattern + SAME track", b & life & same),
+                       ("  ... last SP 16/1+ (the version that passed 2026)", b & life & same & big),
+                       ("  ... last SP UNDER 16/1 (what dropping the condition adds)", b & life & same & ~big),
+                       ("compare: the pattern, DIFFERENT track", b & life & ~same)):
+            out.append(f"\n{lab}:")
+            out.append(ln(m & ~held, "  test", price=bsp, years=True, minn=50))
+            out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if fitness:  # Harry 21 Dec: it's a FITNESS pattern - maiden or not; judged line = back at the SAME track
         out = ["FITNESS PATTERN - handicap today (winners allowed) · 2+ of the 3 runs before last pulled up / fell / "
                "beaten 20L+ · last run a clear step up (completed, not a win, first half of the field or beaten 15L "
