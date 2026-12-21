@@ -470,7 +470,7 @@ def test_racemodel_finds_planted_edge(tmp_path):
                      shp_pl=int(sp[i]), shp_w=0, shp_rw=0, grp_runs=0, grp_w=0, grp_pl=0, grp_rw=0, shpgo_runs=0,
                      shpgo_pl=0, go_runs=0, go_w=0, go_pl=0, trip_runs=0, trip_w=0, trip_pl=0, hot_w=0, hot_n=0,
                      fresh=0, fresh_runs=0, fresh_pl=0, lto_won=0, last_ranwell=0, last_topweight=0,
-                     last_excused=0, last_firstback=0, age=7, wt=150, p10am=float(1 / pm[i]), won=int(i == w))
+                     last_excused=0, last_firstback=0, age=7, wt=150, p10am=float(1 / pm[i]), won=int(i == w), field=k)
             rows.append(tuple(d[c] for c in cols))
     con.executemany("INSERT INTO features VALUES (" + ",".join("?" * len(cols)) + ")", rows)
     con.commit()

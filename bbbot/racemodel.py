@@ -28,7 +28,7 @@ LOAD = ("race_id, date, course, shape, code, hcap, pos1, pos2, pos3, dnf3, lto_w
         " last_excused, last_firstback, hot_w, hot_n, days_off, fresh, fresh_runs, fresh_pl, n_jumps, n_hcap, n_code,"
         " shp_runs, shp_w, shp_pl, shp_rw, grp_runs, grp_w, grp_pl, grp_rw, shpgo_runs, shpgo_pl, go_runs, go_w,"
         " go_pl, trip_runs, trip_w, trip_pl, trip_chg, go_chg, cls_chg, age, wt, rating, rating_chg2, sire_sr,"
-        " p10am, bsp, won")
+        " p10am, bsp, won, field")
 
 
 def _rate(w, n, prior, k=3.0):
@@ -157,24 +157,28 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
     p10 = c["p10am"].astype(float)
     bsp = np.nan_to_num(c["bsp"].astype(float))
     won = np.nan_to_num(c["won"].astype(float))
+    field_ = c["field"].astype(float)
     X, names = factors(c)
     X = X.astype(np.float32)
     for k in list(c):
         if k not in ("race_id",):
             del c[k]
     held = np.array([int(hashlib.md5(str(x).encode()).hexdigest(), 16) % 2 == 0 for x in course])
-    # keep races with 4+ priced runners and exactly one winner among them
+    # keep only races where EVERY runner had a 10am price (4+ runners). Never choose races by who won - the first
+    # version kept races whose WINNER was priced, which made the priced horses look far better than they were.
     st = np.flatnonzero(np.r_[True, rid[1:] != rid[:-1]])
     sz = np.diff(np.append(st, len(rid)))
+    fld = np.nan_to_num(field_[st])
     wsum = np.add.reduceat(won, st)
-    okr = (sz >= 4) & (wsum == 1)
+    okr = (sz >= 4) & (sz == fld) & (wsum == 1)
     keep = np.repeat(okr, sz)
     inv = 1 / p10
     q = inv / np.repeat(np.add.reduceat(inv, st), sz)  # the market's chances at 10am, margin removed
     base = np.log(q)
     final = steam.FINAL
     test_years = [2026] if final else list(range(2018, 2026))
-    out = [("FINAL CHECK - 2026 priced by models trained on 2016-25" if final else
+    out = [f"  races used: {int(okr.sum())} of {len(st)} (only races with a 10am price for EVERY runner)",
+           ("FINAL CHECK - 2026 priced by models trained on 2016-25" if final else
             "DEVELOPMENT - walk-forward: each year priced by a model trained on the years before it (2026 locked)"),
            f"OUR OWN ODDS, ONE MODEL PER TRACK SHAPE - starts from the 10am Betfair price, learns how much each "
            f"factor should move it · value bet = our chance at least {margin:.0%} above Betfair's 10am chance, "
