@@ -367,6 +367,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "ONLY RIDE" in rules.lone_ride_test(h, {})
     assert "THE PLOT" in rules.plot_test(h, {})
     assert "SIGN OF LIFE" in rules.sign_of_life_test(h, {})
+    assert "FITNESS PATTERN" in rules.sign_of_life_test(h, {}, fitness=True)
     assert "MIDFIELD + GOOD" in rules.time_best_test(h, {}, midshape="sharp-undulating")
     assert "PACE SUITS" in rules.two_bad_test(h, {}, pace=True)
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)

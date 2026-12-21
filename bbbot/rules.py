@@ -4613,7 +4613,7 @@ def plot_test(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def sign_of_life_test(hist, horse_names: dict) -> str:
+def sign_of_life_test(hist, horse_names: dict, fitness: bool = False) -> str:
     """Harry 21 Dec (Just Forty, Lingfield): FIRST SIGN OF LIFE. A jumps MAIDEN (never won over jumps) in a HANDICAP
     today whose last run was a clear step up - completed, in the first half of the field or beaten 15L or less - at a
     BIG price (SP 16/1+), after a string of bad runs (2+ of the 3 runs before it pulled up / fell / beaten 20L+).
@@ -4631,7 +4631,7 @@ def sign_of_life_test(hist, horse_names: dict) -> str:
     for rid, hid, s_ in db.execute("SELECT race_id, horse_id, sp FROM runs WHERE sp IS NOT NULL AND sp > 1"):
         if rid in races and races[rid][2] in ("H", "C"):
             sp[(rid, hid)] = float(s_)
-    life, maiden, hc, held, same, any_l = (np.zeros(n, bool) for _ in range(6))
+    life, maiden, hc, held, same, any_l, afterbreak = (np.zeros(n, bool) for _ in range(7))
     lastsp = np.zeros(n)
     for hid, sq in seqs.items():
         jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
@@ -4662,6 +4662,8 @@ def sign_of_life_test(hist, horse_names: dict) -> str:
                         life[i] = True
                         lastsp[i] = s_
                         same[i] = rl[6] == rt[6]
+                        # Harry 21 Dec fitness: the run of bad runs began with its first run back after 60+ days
+                        afterbreak[i] = (jr[k - 4][0] - jr[k - 5][0] >= 60) if k >= 5 else False
                     any_l[i] = True
             if now[2] == 1:
                 wins += 1
@@ -4669,6 +4671,22 @@ def sign_of_life_test(hist, horse_names: dict) -> str:
     p30, bsp = o["p30"], o["bsp"]
     b = (p30 > 1) & (p30 <= 21) & (bsp > 1) & hc & any_l
     noticed = (lastsp > 0) & (p30 <= lastsp / 2)
+    if fitness:  # Harry 21 Dec: it's a FITNESS pattern - maiden or not; judged line = back at the SAME track
+        out = ["FITNESS PATTERN - handicap today (winners allowed) · 2+ of the 3 runs before last pulled up / fell / "
+               "beaten 20L+ · last run a clear step up (completed, not a win, first half of the field or beaten 15L "
+               "or less) at SP 16/1+ · JUDGED: back at the SAME track as that run · decided at 30 min, 20/1 or "
+               "shorter · SETTLED AT BETFAIR SP · HALF the tracks held back"]
+        for lab, m in (("reference: all handicappers with 4+ jumps runs", b),
+                       ("the pattern, any track", b & life),
+                       ("JUDGED: the pattern + SAME track as the improved run", b & life & same),
+                       ("  ... the bad runs began after a break (60+ days) - getting fit", b & life & same & afterbreak),
+                       ("  ... market noticed (today under half last SP)", b & life & same & noticed),
+                       ("compare: the pattern, DIFFERENT track", b & life & ~same)):
+            out.append(f"\n{lab}:")
+            out.append(ln(m & ~held, "  test", price=bsp, years=True, minn=50))
+            out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     out = ["FIRST SIGN OF LIFE - handicap today · jumps MAIDEN · last run a clear step up (completed, first half of the "
            "field or beaten 15L or less) at SP 16/1+ · after 2+ of the 3 runs before it pulled up / fell / beaten 20L+ "
            "· decided at 30 min, 20/1 or shorter · SETTLED AT BETFAIR SP · HALF the tracks held back"]
