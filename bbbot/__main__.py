@@ -1678,7 +1678,7 @@ def cmd_rules(cfg: Config) -> None:
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
     if "--twobad" in sys.argv:  # Harry 21 Dec: two bad runs at bigger prices, hidden excuses, CLV
-        print(rules.two_bad_test(h, horses))
+        print(rules.two_bad_test(h, horses, pace="--bypace" in sys.argv))
         return
     if "--georges" in sys.argv:  # Harry 20 Dec: top 3 in the betting, bad last run, not smashed
         print(rules.georges_test(h, horses))

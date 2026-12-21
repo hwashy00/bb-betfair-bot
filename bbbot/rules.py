@@ -3979,7 +3979,7 @@ def georges_test(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def two_bad_test(hist, horse_names: dict) -> str:
+def two_bad_test(hist, horse_names: dict, pace: bool = False) -> str:
     """Harry 21 Dec: TWO BAD RUNS (4th or worse / didn't finish in both of its last 2 jumps runs) at the BIGGER prices -
     outside the first 3 in the betting - and is there a HIDDEN EXCUSE for the bad runs? Jumps 2016-26, decision price
     = the report price (10am with BB_PRICE=10am), test v HALF the tracks held back. Every line shows CLV v Betfair SP."""
@@ -4032,6 +4032,38 @@ def two_bad_test(hist, horse_names: dict) -> str:
     for v in ex.values():
         anyex |= v
     ln = steam.reporter(o)
+    if pace:  # Harry 21 Dec: + TODAY'S PACE SUITS (from the saved pace baseline - readable 2025-26 only)
+        bsc = np.zeros(n, np.int8)
+        bst = np.zeros(n, np.int8)
+        try:
+            for d_, hid_, hn_, sc_r, st_r in db.execute(
+                    "SELECT pr.date, ru.horse_id, ru.horse, pr.scen, pn.sty FROM pace_runners pn JOIN pace_races pr"
+                    " USING(race_id) JOIN runs ru ON ru.race_id = pn.race_id AND ru.horse_id = pn.horse_id"):
+                i = idx.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid_) or _norm(hn_ or "")))
+                if i is not None:
+                    bsc[i], bst[i] = sc_r, st_r
+        except Exception:  # noqa: BLE001 - run rules --pacebase first
+            pass
+        suits = ((bsc == 3) & (bst == 2)) | ((bsc == 1) & (bst == 4))
+        known = bsc > 0
+        yr = np.asarray(o["day"]) // 10000
+        base = out_top3 & bad2 & (p30 <= 51) & (yr >= 2025)
+        out = ["TWO BAD RUNS + TODAY'S PACE SUITS - outside the first 3 in the betting, up to 50/1 · both last 2 jumps "
+               "runs 4th or worse / didn't finish · pace suits = prominent in a NO-LEADER race or held up in a STRONG "
+               "pace (saved pace baseline) · 2025-26 only (pace readable) · test v HALF the tracks held back",
+               f"  two-bad-run runners 2025-26 with the pace read: {(base & known).sum()} of {base.sum()}"]
+        for lab, m in (("reference: two bad runs, pace read, any set-up", base & known),
+                       ("TWO BAD RUNS + PACE SUITS", base & suits),
+                       ("  ... prominent, no leader", base & (bsc == 3) & (bst == 2)),
+                       ("  ... held up, strong pace", base & (bsc == 1) & (bst == 4)),
+                       ("  ... and NO visible excuse", base & suits & ~anyex),
+                       ("  ... and a NEW CHASER", base & suits & ex["newchaser"]),
+                       ("two bad runs, pace does NOT suit", base & known & ~suits)):
+            out.append(f"\n{lab}:")
+            out.append(ln(m & ~held, "  test", minn=30))
+            out.append(ln(m & held, "  HELD-BACK", minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     b1, b2, b3 = (p30 > 5) & (p30 <= 11), (p30 > 11) & (p30 <= 21), (p30 > 21) & (p30 <= 51)
     upto50 = (p30 > 1) & (p30 <= 51)
     out = ["TWO BAD RUNS AT BIGGER PRICES - 4th or worse / didn't finish in BOTH last 2 jumps runs · OUTSIDE the first 3 "
