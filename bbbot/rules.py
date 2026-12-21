@@ -4611,3 +4611,76 @@ def plot_test(hist, horse_names: dict) -> str:
         out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def sign_of_life_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec (Just Forty, Lingfield): FIRST SIGN OF LIFE. A jumps MAIDEN (never won over jumps) in a HANDICAP
+    today whose last run was a clear step up - completed, in the first half of the field or beaten 15L or less - at a
+    BIG price (SP 16/1+), after a string of bad runs (2+ of the 3 runs before it pulled up / fell / beaten 20L+).
+    Split by whether the market has noticed (today's 30-min price under half of last time's SP) and same track as
+    the improved run. Decided at 30 min, 20/1 or shorter, SETTLED AT BETFAIR SP. 2026 locked by the reporter, HALF
+    the tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sp: dict = {}
+    for rid, hid, s_ in db.execute("SELECT race_id, horse_id, sp FROM runs WHERE sp IS NOT NULL AND sp > 1"):
+        if rid in races and races[rid][2] in ("H", "C"):
+            sp[(rid, hid)] = float(s_)
+    life, maiden, hc, held, same, any_l = (np.zeros(n, bool) for _ in range(6))
+    lastsp = np.zeros(n)
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        wins = 0
+        for k in range(len(jr)):
+            now = jr[k]
+            if k >= 4:
+                i = idx.get((int(now[3].replace("-", "")), now[4]))
+                if i is not None:
+                    rt = races[now[1]]
+                    hc[i] = bool(rt[3])
+                    maiden[i] = wins == 0
+                    held[i] = int(hashlib.md5(rt[6].encode()).hexdigest(), 16) % 2 == 0
+                    L = jr[k - 1]
+                    rl = races[L[1]]
+                    fld = len(rl[4])
+                    ovr = next((ov for h_, _p, ov, _s in rl[4] if h_ == hid), None)
+                    stepped = L[2] is not None and L[2] > 1 and (L[2] <= (fld + 1) // 2 or (ovr is not None and ovr <= 15))
+
+                    def bad(x):
+                        if x[2] is None:
+                            return True
+                        ov = next((ov for h_, _p, ov, _s in races[x[1]][4] if h_ == hid), None)
+                        return ov is not None and ov >= 20
+                    nbad = sum(bad(x) for x in jr[k - 4:k - 1])
+                    s_ = sp.get((L[1], hid))
+                    if stepped and nbad >= 2 and s_ and s_ >= 17:
+                        life[i] = True
+                        lastsp[i] = s_
+                        same[i] = rl[6] == rt[6]
+                    any_l[i] = True
+            if now[2] == 1:
+                wins += 1
+    ln = steam.reporter(o)
+    p30, bsp = o["p30"], o["bsp"]
+    b = (p30 > 1) & (p30 <= 21) & (bsp > 1) & hc & any_l
+    noticed = (lastsp > 0) & (p30 <= lastsp / 2)
+    out = ["FIRST SIGN OF LIFE - handicap today · jumps MAIDEN · last run a clear step up (completed, first half of the "
+           "field or beaten 15L or less) at SP 16/1+ · after 2+ of the 3 runs before it pulled up / fell / beaten 20L+ "
+           "· decided at 30 min, 20/1 or shorter · SETTLED AT BETFAIR SP · HALF the tracks held back"]
+    for lab, m in (("reference: all handicappers with 4+ jumps runs", b),
+                   ("reference: handicap MAIDENS with 4+ jumps runs", b & maiden),
+                   ("THE RULE: first sign of life, maiden", b & maiden & life),
+                   ("  ... market NOTICED (today under half last SP)", b & maiden & life & noticed),
+                   ("  ... market NOT noticed", b & maiden & life & ~noticed),
+                   ("  ... SAME track as the improved run", b & maiden & life & same),
+                   ("compare: first sign of life, NOT a maiden", b & ~maiden & life)):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", price=bsp, years=True, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
