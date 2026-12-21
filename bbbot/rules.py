@@ -2533,7 +2533,8 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
 
 
 def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False,
-                   longrun: bool = False, filters: bool = False, final: bool = False, heldup: bool = False) -> str:
+                   longrun: bool = False, filters: bool = False, final: bool = False, heldup: bool = False,
+                   strongrun: bool = False) -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2566,6 +2567,14 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     rows.sort(key=lambda r: (r["day"], r["off"]))
     from datetime import date as _date, timedelta as _td
     figs: dict = {}  # hid -> [(day, fig, track type)]
+    pscen_: dict = {}  # Harry 21 Dec: race_id -> pace of that race (1 strong, 2 one leader, 3 no leader), saved baseline
+    if strongrun:
+        try:
+            pscen_ = dict(db.execute("SELECT race_id, scen FROM pace_races"))
+        except Exception:  # noqa: BLE001 - run rules --pacebase first
+            pscen_ = {}
+    srank = np.zeros(n, np.int8)   # Harry 21 Dec: rank on similar-track times from STRONG-PACE races only
+    fastpace = np.zeros(n, np.int8)  # pace of the race where the similar-track pick ran its best time
     best = np.full(n, np.nan)
     bestsim = np.full(n, np.nan)
     rank = np.zeros(n, np.int8)       # 1 = best figure in the race, 2 = second ...
@@ -2607,6 +2616,7 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
             g2_ = _det(r["course"], "Hurdle")
             field = r["runners"]
             sc, scs, ids, simrun, scs2 = {}, {}, {}, {}, {}
+            sstr: dict = {}
             for rn in field:
                 hid = rn.get("horse_id")
                 prev = [x for x in figs.get(hid, ()) if cut365 <= x[0] < day][-5:]  # last 5 timed runs, past year
@@ -2617,6 +2627,9 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                         bx = min(sim, key=lambda x: x[1])
                         scs[hid] = bx[1]
                         simrun[hid] = bx
+                    sst = [x[1] for x in sim if len(x) > 6 and x[6] == 1]
+                    if sst:
+                        sstr[hid] = min(sst)
                     sim2 = [x[1] for x in prev if x[5] == g2_]
                     if sim2:
                         scs2[hid] = min(sim2)
@@ -2655,6 +2668,7 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                         if k == 0:
                             gapsim[i] = (scs[os_[1]] - scs[hid]) * r["dist"]
                             bx = simrun[hid]
+                            fastpace[i] = bx[6] if len(bx) > 6 else 0
                             qclose[i] = bx[3]
                             wk = bx[4]
                             if wk and wk[1] == hid:
@@ -2670,6 +2684,11 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                         ranksim2[i] = k + 1
                         if k == 0:
                             gapsim2[i] = (scs2[o2[1]] - scs2[hid]) * r["dist"]
+            if strongrun and len(sstr) >= 2:
+                for k, hid in enumerate(sorted(sstr, key=lambda h: sstr[h])):
+                    i = ids.get(hid)
+                    if i is not None:
+                        srank[i] = k + 1
         for r in rows[i_day:j]:  # then add today's runs to the horses' figures
             g_ = _grp(r["course"], "Hurdle")
             g2_ = _det(r["course"], "Hurdle")
@@ -2690,12 +2709,33 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                     except ValueError:
                         ovb = float("nan")
                     close_ = pos_ == "1" or (ovb == ovb and ovb <= 5)
-                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_, close_, wkey, g2_))
+                    figs.setdefault(rn["horse_id"], []).append((day, fig, g_, close_, wkey, g2_,
+                                                                pscen_.get(r.get("race_id"), 0)))
         i_day = j
     ln = steam.reporter(o)
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if strongrun:  # Harry 21 Dec: GOOD TIMES IN STRONG-PACE RACES at similar tracks (times from truly-run races)
+        yr = np.asarray(o["day"]) // 10000
+        hb2_ = hb2
+        b = band & (yr >= 2025)
+        out = ["GOOD TIME IN A STRONG-PACE RACE AT A SIMILAR TRACK - jumps · time figure = its best in the last 5 timed "
+               "runs (past year) at tracks of the same type, weight-adjusted, walk-forward standards · STRONG PACE = 2+ "
+               "natural leaders in THAT race (saved pace baseline) · 2025-26 (pace readable) · 20/1 or shorter · "
+               "HALF the tracks held back",
+               f"  runners with a strong-pace similar-track time: {(b & (srank > 0)).sum()} of {(b & (ranksim > 0)).sum()}"
+               " with any similar-track time"]
+        for lab, m in (("reference: Rule I pick (quickest at similar tracks, any race)", ranksim == 1),
+                       ("QUICKEST on STRONG-PACE times only", srank == 1),
+                       ("Rule I pick whose best time came in a STRONG-pace race", (ranksim == 1) & (fastpace == 1)),
+                       ("Rule I pick whose best time came in a NO-LEADER race", (ranksim == 1) & (fastpace == 3)),
+                       ("Rule I pick whose best time came with ONE leader", (ranksim == 1) & (fastpace == 2))):
+            out.append(f"\n{lab}:")
+            out.append(ln(b & m & ~hb2_, "  test", years=False, minn=30))
+            out.append(ln(b & m & hb2_, "  HELD-BACK", years=False, minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if heldup:  # Harry 20 Dec: off the pace baseline - HELD-UP horses with good times at similar (same-group) tracks
         bsc = np.zeros(n, np.int8)
         bst = np.zeros(n, np.int8)

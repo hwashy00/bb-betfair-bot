@@ -352,6 +352,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "PACE" in rules.class_rise_test(h, {}, pace=True)
     assert "PACE BASELINE" in rules.pace_base(h, {}, ["Taunton"])
     assert "HELD-UP" in rules.time_best_test(h, {}, heldup=True)
+    assert "STRONG-PACE" in rules.time_best_test(h, {}, strongrun=True)
     assert "HIDDEN FORM" in rules.hidden_form_test(h, {})
     assert "WINNERS" in rules.hidden_form_test(h, {}, examples=True)
     assert "split" in rules.hidden_form_test(h, {}, split=True)
