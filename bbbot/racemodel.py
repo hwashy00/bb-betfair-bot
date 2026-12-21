@@ -181,7 +181,7 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
            ("FINAL CHECK - 2026 priced by models trained on 2016-25" if final else
             "DEVELOPMENT - walk-forward: each year priced by a model trained on the years before it (2026 locked)"),
            f"OUR OWN ODDS, ONE MODEL PER TRACK SHAPE - starts from the 10am Betfair price, learns how much each "
-           f"factor should move it · value bet = our chance at least {margin:.0%} above Betfair's 10am chance, "
+           f"factor should move it · value bet = our chance at least {margin:.0%} above the market's 10am chance (margin removed), "
            f"{maxp - 1:.0f}/1 or shorter · ROI after 2% commission · CLV = 10am price v Betfair SP"]
     for g, shapes in GROUPS.items():
         if only and only != g:
@@ -190,6 +190,7 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
         if gm.sum() < 5000:
             continue
         bets_all = []  # (year, price, won, bsp, held)
+        bench, books = [], []
         ll_m = ll_o = 0.0
         nraces = 0
         coef = None
@@ -214,12 +215,21 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
             ll_o += float(np.log(np.clip(qt[yt == 1], 1e-9, 1)).sum())
             nraces += len(stt)
             pr = p10[te]
-            v = (pm * pr >= 1 + margin) & (pr <= maxp)
+            v = (pm >= qt * (1 + margin)) & (pr <= maxp)  # the MODEL disagrees with the market by 10%+
             for pp, ww, bb, hh in zip(pr[v], yt[v], bsp[te][v], held[te][v]):
                 bets_all.append((Y, pp, ww, bb, hh))
+            for pp, ww in zip(pr[pr <= maxp], yt[pr <= maxp]):  # benchmark: back EVERY runner at 10am
+                bench.append((pp, ww))
+            bk = np.add.reduceat(1 / pr, stt)
+            books.extend(bk.tolist())
         if not nraces:
             continue
         out.append(f"\n== {g.upper()} ({', '.join(shapes)}) ==")
+        bm = np.array(bench, dtype=float)
+        bpl = np.where(bm[:, 1] == 1, (bm[:, 0] - 1) * (1 - steam.COMM), -1.0)
+        bka = np.array(books)
+        out.append(f"  BENCHMARK - back EVERY runner at its 10am price (20/1 or shorter): n{len(bm)} ROI {bpl.mean():+.1%}"
+                   f" · 10am book % per race: median {np.median(bka):.0%}, under 100% in {(bka < 1).mean():.0%} of races")
         gain = (ll_m - ll_o) / nraces
         out.append(f"  knows more than the market? log-likelihood per race v the 10am price alone: {gain:+.4f} "
                    f"({'model better' if gain > 0 else 'market better'}) over {nraces} races")
