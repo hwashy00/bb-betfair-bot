@@ -19,6 +19,8 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 
+from .notify import OLD_ALERTS  # noqa: E402
+
 log = logging.getLogger(__name__)
 
 HORSE_RACING = "7"
@@ -383,7 +385,8 @@ class Bot:
                              else decide(p["p10"], p["p1"], p.get("edge"), p.get("cls"), p.get("flag", ""), p.get("night")))
             self.save(p)
             if (not hold and p["decision"] not in ("c12", "edge30", "flop", "claimer", "trip", "fitflop", "notrav", "max1")) or p["decision"] == "bet":
-                self.note.send(message(p))
+                if OLD_ALERTS:  # Harry 21 Dec: old model - logged, not sent
+                    self.note.send(message(p))
         want_bsp = [p for p in picks if p["decision"] and p["bsp"] is None and now >= p["start"]
                     and now < p["start"] + GIVE_UP_BSP]
         if want_bsp:
@@ -421,7 +424,8 @@ class Bot:
 
     def run(self, poll: float = 20.0, stop_hour_utc: int = 22) -> None:
         try:  # the day's plan first, so the bets can be followed (and copied) before racing
-            self.note.send(plan_text(self.db, self.day))
+            if OLD_ALERTS:
+                self.note.send(plan_text(self.db, self.day))
         except Exception:  # noqa: BLE001
             log.exception("bspbot plan")
         picks = self.load()
@@ -433,7 +437,8 @@ class Bot:
         nf = sum(p["kind"] == "value" and (p.get("cls") in TOP_CLASS or (p.get("edge") or 0) >= MAX_EDGE
                                             or "flopped on comeback" in p.get("flag", "")
                                             or "inexperienced claimer" in p.get("flag", "")) for p in picks)
-        self.note.send(f"🤖 Paper bots on (no money): {nv} value picks ({nf} left out: Class 1-2, edge 30%+, comeback flop or inexperienced claimer) – back "
+        if OLD_ALERTS:
+            self.note.send(f"🤖 Paper bots on (no money): {nv} value picks ({nf} left out: Class 1-2, edge 30%+, comeback flop or inexperienced claimer) – back "
                        f"at BSP at 1 min unless over 30/1 · 🐢 {nh} held-up jumpers watched – paper bet at BSP if "
                        f"backed 10%+ from 10 min to 1 min, 30/1 or shorter.")
         while True:
@@ -455,7 +460,8 @@ class Bot:
         skips = [p for p in picks if p["decision"] in ("skip", "long", "c12", "edge30", "flop", "claimer")]
         hb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "holdup"]
         fb = [p for p in picks if p["decision"] == "bet" and p["kind"] == "flat"]
-        self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
+        if OLD_ALERTS:
+            self.note.send(f"🤖 Paper bots done for {self.day}: value {len(bets)} paper bets, {len(skips)} skipped · "
                        f"🐢 held-up {len(hb)} paper bets · 🏇 Flat {len(fb)} paper bets. Results tomorrow at 17:30.")
 
 

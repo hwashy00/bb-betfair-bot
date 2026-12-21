@@ -1,3 +1,5 @@
+import bbbot.bspbot as _bb
+_bb.OLD_ALERTS = True  # these tests check the (now muted) old-model messages
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone

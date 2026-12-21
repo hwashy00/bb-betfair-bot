@@ -881,6 +881,12 @@ def cmd_nightly(cfg: Config) -> None:
 
     base = Path(cfg.db_path).resolve().parent
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+    from .notify import OLD_ALERTS
+
+    class _Quiet:  # Harry 21 Dec: old racing models log their picks + tallies but send nothing
+        def send(self, *_a, **_k):
+            return None
+    onote = note if OLD_ALERTS else _Quiet()
     api = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")
     h = History(str(base / "history.sqlite"))
     t = time.time()
@@ -897,7 +903,7 @@ def cmd_nightly(cfg: Config) -> None:
         msg = corepicks.text(picks, when) + "\n\n" + corepicks.report(h)
         print(msg)
         print(info, f"{time.time() - t:.0f}s")
-        note.send(msg)
+        onote.send(msg)
         try:  # miner angles on probation: log tomorrow's matches, report the settled ones
             from . import probation
             angles, why = probation.load_angles(base)
@@ -905,10 +911,10 @@ def cmd_nightly(cfg: Config) -> None:
             probation.log(h, mp, day)
             pmsg = probation.text(mp, when, why) + "\n\n" + probation.report(h)
             print(pmsg)
-            note.send(pmsg[:3900])
+            onote.send(pmsg[:3900])
         except Exception as e:  # noqa: BLE001
             log.exception("probation")
-            note.send(f"⚠️ miner probation failed: {e}")
+            onote.send(f"⚠️ miner probation failed: {e}")
         try:  # our own odds vs the bookies: tomorrow's value list + how the logged ones did
             from . import values
             model = values.load(base)
@@ -926,14 +932,14 @@ def cmd_nightly(cfg: Config) -> None:
             chunk = ""
             for line in vmsg.split("\n"):  # a long list goes out as several messages, never cut off
                 if len(chunk) + len(line) > 3800:
-                    note.send(chunk)
+                    onote.send(chunk)
                     chunk = ""
                 chunk += line + "\n"
             if chunk.strip():
-                note.send(chunk)
+                onote.send(chunk)
         except Exception as e:  # noqa: BLE001
             log.exception("values")
-            note.send(f"⚠️ value list failed: {e}")
+            onote.send(f"⚠️ value list failed: {e}")
         try:  # FLAT value list - its own model, table and tally, sent as its own message
             from . import valuesflat
             fmsg = valuesflat.message(h, api, base, day, when)
@@ -941,14 +947,14 @@ def cmd_nightly(cfg: Config) -> None:
             chunk = ""
             for line in fmsg.split("\n"):
                 if len(chunk) + len(line) > 3800:
-                    note.send(chunk)
+                    onote.send(chunk)
                     chunk = ""
                 chunk += line + "\n"
             if chunk.strip():
-                note.send(chunk)
+                onote.send(chunk)
         except Exception as e:  # noqa: BLE001
             log.exception("values flat")
-            note.send(f"⚠️ FLAT value list failed: {e}")
+            onote.send(f"⚠️ FLAT value list failed: {e}")
     except Exception as e:  # noqa: BLE001
         log.exception("nightly")
         note.send(f"⚠️ nightly racing job failed: {e}")

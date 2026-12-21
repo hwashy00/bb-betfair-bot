@@ -84,7 +84,7 @@ def test_rule_d_pedigree_says_shorter(tmp_path):
     book = {"1.4": {"inplay": False, "runners": {1: (2.0, 9), 2: (3.0, 9), 3: (5.0, 9), 6: (10.0, 9)}}}
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     got = [r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='D'")]
-    assert got == ["Horse S6"] and any("PEDIGREE SAYS SHORTER" in s for s in note.sent)
+    assert got == ["Horse S6"] and any("RULE D" in s and "PEDIGREE says shorter" in s for s in note.sent)
 
 
 def test_rule_e_best_pedigree_novice_hurdle(tmp_path):
@@ -116,7 +116,7 @@ def test_rule_e_best_pedigree_novice_hurdle(tmp_path):
     book = {"1.4": {"inplay": False, "runners": {1: (2.0, 9), 2: (3.0, 9), 3: (5.0, 9), 6: (10.0, 9)}}}
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     got = [r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='E'")]
-    assert got == ["Horse S6"] and any("BEST PEDIGREE NOVICE HURDLE" in s for s in note.sent)
+    assert got == ["Horse S6"] and any("RULE E" in s for s in note.sent)
     assert any("RULE E today" in s and "Horse S6" in s for s in note.sent)
     assert h.db.execute("SELECT score FROM livetest WHERE rule='E'").fetchone()[0] > 1.5
     assert any("sire score" in s and "above 1.5" in s for s in note.sent)
@@ -185,7 +185,7 @@ def test_rule_g_flat_bred_sharp(tmp_path):
     book = {"1.7": {"inplay": False, "runners": {1: (6.0, 9), 2: (5.0, 9), 3: (3.0, 9), 4: (8.0, 9)}}}
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     assert [r[0] for r in h.db.execute("SELECT horse FROM livetest")] == ["Speedy"]
-    assert any("FLAT-BRED, SHARP TRACK" in s and "100% on the Flat" in s for s in note.sent)
+    assert any("RULE G" in s and "100% on the Flat" in s for s in note.sent)
 
 
 def test_rule_h_prominent_no_leader_sharp(tmp_path):
@@ -214,7 +214,7 @@ def test_rule_h_prominent_no_leader_sharp(tmp_path):
     lt.step(start - timedelta(minutes=28), lambda ids: book)
     got = sorted(r[0] for r in h.db.execute("SELECT horse FROM livetest WHERE rule='H'"))
     assert got == ["Pace Pal", "Prom Two"]  # prominent at 8/1-20/1; Shorty prominent but 3/1
-    assert any("rule H" in s for s in note.sent)
+    assert any("RULE H" in s for s in note.sent)
 
 
 def test_rule_i_pick_quickest_similar_track_clear():
@@ -252,3 +252,22 @@ def test_rule_j_pick():
     sty2 = {"aa": (3, 1.2, 6), "bb": (2, 1.5, 6), "cc": (0, 3.5, 6), "dd": (0, 2.0, 6), "ee": (0, 2.9, 6)}
     assert rule_j_pick(run, px, sty2, dnf) == [(3, 12.0, "held up, strong pace")]
     assert rule_j_pick(run, px, dict(sty2, bb=(0, 2.0, 6)), dnf) == []
+
+
+def test_rule_k_fitness_list(tmp_path):
+    import sqlite3
+    from bbbot.factors import SCHEMA
+    from bbbot.livetest import fitness_list
+    db = sqlite3.connect(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        db.execute(sc)
+    # oldest -> newest: a run after a 90-day break, PU, beaten 30L, PU, then 5th of 9 at 22/1 at Lingfield
+    runs = [("2026-05-01", 3, 0, 2, 5.0, "Fontwell"), ("2026-07-30", None, 1, None, 33.0, "Uttoxeter"),
+            ("2026-09-01", 7, 0, 30, 40.0, "Haydock"), ("2026-10-15", None, 1, None, 50.0, "Fontwell"),
+            ("2026-12-12", 5, 0, 12, 23.0, "Lingfield")]
+    for k, (d, pos, nf, ovr, sp, crs) in enumerate(runs):
+        db.execute("INSERT INTO races2 (race_id,date,course,type,field) VALUES (?,?,?,?,?)", (f"R{k}", d, crs, "Chase", 9))
+        db.execute("INSERT INTO runs (race_id,horse_id,horse,pos,nf,ovr,sp) VALUES (?,?,?,?,?,?,?)",
+                   (f"R{k}", "h1", "Just Forty", pos, nf, ovr, sp))
+    got = fitness_list(db, {"justforty"}, "2026-12-22")
+    assert got["justforty"][:2] == ("Lingfield", 23.0) and got["justforty"][2] is True

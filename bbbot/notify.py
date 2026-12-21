@@ -8,6 +8,13 @@ import requests
 log = logging.getLogger(__name__)
 
 
+import os as _os
+
+# Harry 21 Dec: the OLD racing models (core picks, miner probation, value lists, BSP paper bots) keep logging and
+# keep their tallies, but no longer send Telegram messages - he ended up betting them. BB_OLD_ALERTS=on brings them back.
+OLD_ALERTS = _os.environ.get("BB_OLD_ALERTS") == "on"
+
+
 class Notifier:
     def __init__(self, token: str = "", chat_id: str = ""):
         self.token, self.chat_id = token, chat_id
