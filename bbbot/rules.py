@@ -4128,3 +4128,76 @@ def two_bad_test(hist, horse_names: dict, pace: bool = False) -> str:
         out.append(ln(m & held, "  HELD-BACK", minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def proven_bad_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec: TWO BAD RUNS (4th or worse / didn't finish in both last 2 jumps runs) BUT PROVEN: in the year before
+    today it WON, or was 2nd to a BETTER horse (the winner of that race won again before today). If that good run was
+    at a SIMILAR track (same track type as today) - fine; if not, it needs PROOF it handles today's conditions: any
+    earlier jumps run in the first 3 on the SAME ground band AND the same track type as today. Jumps, all prices up to
+    50/1, the report price (10am with BB_PRICE=10am), 2026 locked by the reporter, HALF the tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    p30 = o["p30"]
+    winner_of = {rid: next((h for h, p, _o, _s in r[4] if p == 1), None) for rid, r in races.items()}
+    jwins = {hid: [x[0] for x in sq if x[2] == 1 and races[x[1]][2] in ("H", "C")] for hid, sq in seqs.items()}
+    bad2, held = np.zeros(n, bool), np.zeros(n, bool)
+    prov_sim, prov_else_proof, prov_else_noproof, unproven = (np.zeros(n, bool) for _ in range(4))
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(2, len(jr)):
+            a, b, now = jr[k - 2], jr[k - 1], jr[k]
+            if (a[2] is not None and a[2] <= 3) or (b[2] is not None and b[2] <= 3):
+                continue
+            i = idx.get((int(now[3].replace("-", "")), now[4]))
+            if i is None:
+                continue
+            bad2[i] = True
+            rt = races[now[1]]
+            held[i] = int(hashlib.md5(rt[6].encode()).hexdigest(), 16) % 2 == 0
+            good = []  # its good runs in the year before today (not the last 2): (track type, ground)
+            for x in jr[:k - 2]:
+                if now[0] - x[0] > 365:
+                    continue
+                rx = races[x[1]]
+                if x[2] == 1:
+                    good.append(rx)
+                elif x[2] == 2:
+                    w = winner_of.get(x[1])
+                    if w and any(x[0] < d_ < now[0] for d_ in jwins.get(w, ())):
+                        good.append(rx)
+            if not good:
+                unproven[i] = True
+                continue
+            if any(g[5] and g[5] == rt[5] for g in good):
+                prov_sim[i] = True
+                continue
+            proof = any(x[2] is not None and x[2] <= 3 and races[x[1]][5] == rt[5] and races[x[1]][7] == rt[7]
+                        and rt[7] != "?" for x in jr[:k])
+            if proof:
+                prov_else_proof[i] = True
+            else:
+                prov_else_noproof[i] = True
+    ln = steam.reporter(o)
+    b = bad2 & (p30 > 1) & (p30 <= 51)
+    rule = prov_sim | prov_else_proof
+    out = ["TWO BAD RUNS BUT PROVEN - both last 2 jumps runs 4th or worse / didn't finish · PROVEN = in the past year "
+           "WON, or 2nd to a horse that WON AGAIN · if that wasn't at the same track type as today: needs a top-3 run "
+           "on today's ground band AND track type · jumps · up to 50/1 · HALF the tracks held back · CLV v BSP"]
+    for lab, m in (("reference: ALL two-bad-run horses", b),
+                   ("THE RULE: two bad runs but proven (+ conditions check)", b & rule),
+                   ("  ... proven at a SIMILAR track", b & prov_sim),
+                   ("  ... proven elsewhere, WITH proof for today's ground + track", b & prov_else_proof),
+                   ("compare: proven elsewhere, NO proof for today", b & prov_else_noproof),
+                   ("compare: two bad runs, NOT proven in the last year", b & unproven),
+                   ("THE RULE, 4/1-20/1 only", b & rule & (p30 > 5) & (p30 <= 21))):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", years=True, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
