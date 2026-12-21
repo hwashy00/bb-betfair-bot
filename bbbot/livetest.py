@@ -1051,3 +1051,32 @@ def review(hist, day: str) -> str:
         if ours:
             out.append("   our other bets: " + "; ".join(ours))
     return "\n".join(out)
+
+
+def preview_k(db, cards: list[dict], day: str) -> str:
+    """Harry 21 Dec: tomorrow's RULE K candidates from the racecards (form only - the bet is still decided at 30 min,
+    20/1 or shorter). Jumps handicaps; horses that fit the fitness pattern and run at the SAME track as their
+    improved run."""
+    from .courses import _clean
+    from .factors import code
+    rows = []
+    for rc in cards:
+        typ = str(rc.get("type") or "")
+        name = str(rc.get("race_name") or "")
+        if code(typ) not in ("H", "C") or not re.search(r"\b(hcap|handicap)\b", name, re.I):
+            continue
+        rows.append(rc)
+    names = {norm(r.get("horse") or "") for rc in rows for r in rc.get("runners") or []}
+    fit = fitness_list(db, names, day)
+    out = [f"RULE K PREVIEW {day} - fitness pattern, back at the track of its improved run (bet decided at 30 min, "
+           f"20/1 or shorter, settled at SP) · {len(rows)} jumps handicaps checked"]
+    for rc in sorted(rows, key=lambda r: (str(r.get("off_time") or r.get("off") or ""), str(r.get("course")))):
+        crs = _clean(str(rc.get("course") or ""))
+        for r in rc.get("runners") or []:
+            f = fit.get(norm(r.get("horse") or ""))
+            if f and f[0] == crs:
+                out.append(f"  {rc.get('off_time') or rc.get('off') or ''} {crs} · {r.get('horse')} · improved run here "
+                           f"last time at {f[1] - 1:.0f}/1{' · after a break' if f[2] else ''}")
+    if len(out) == 1:
+        out.append("  none")
+    return "\n".join(out)
