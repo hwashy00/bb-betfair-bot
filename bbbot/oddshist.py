@@ -214,3 +214,110 @@ def test(hist, commission: float = 0.02) -> str:
             out.append(f"  {k:17}  n{len(rs):<5} ROI {roi:+.1%} · with BOG {roi_bog:+.1%} · drifted {drift:.0%}")
         out.append("")
     return "\n".join(out)
+
+
+def download_heldup(hist, api) -> int:
+    """Harry 21 Dec: bookie price history for every HELD-UP jumps runner since START (style from the saved pace
+    baseline, pace_runners sty 4). Resumable; skips runners already stored."""
+    db = hist.db
+    _ensure(db)
+    have = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM odds_raw")}
+    todo = [(r, h) for r, h in db.execute(
+        "SELECT pn.race_id, pn.horse_id FROM pace_runners pn JOIN pace_races pr USING(race_id)"
+        " WHERE pn.sty = 4 AND pr.date >= ?", (START,)) if (r, h) not in have]
+    log.info("odds (held up): %d stored, %d to fetch", len(have), len(todo))
+    print(f"held-up runners to fetch: {len(todo)}", flush=True)
+    t0 = time.time()
+    got = 0
+    for i, (rid, hid) in enumerate(todo, 1):
+        try:
+            data = api._get(f"/v1/odds/{rid}/{hid}")
+        except RuntimeError as e:
+            if "HTTP 401" in str(e) or "HTTP 403" in str(e):
+                raise SystemExit(f"Racing API refused ({str(e)[:60]})")
+            continue
+        blob = zlib.compress(json.dumps(data.get("odds") or [], separators=(",", ":")).encode())
+        _retry(db.execute, "INSERT OR REPLACE INTO odds_raw VALUES (?,?,?,?)", (rid, hid, "heldup", blob))
+        got += 1
+        if i % 200 == 0:
+            _retry(db.commit)
+            rate = i / (time.time() - t0)
+            print(f"  {i}/{len(todo)} (~{(len(todo) - i) / rate / 60:.0f} min left)", flush=True)
+    _retry(db.commit)
+    return got
+
+
+def exbook_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec: HELD-UP horses the EXCHANGE isn't offering high. Exchange prices are usually well above the
+    bookies'; a held-up horse whose Betfair price 30 min before the off is NOT much bigger than the best bookie
+    price then suggests informed money on the exchange. Bands of exchange / best bookie price, 30 min before the off.
+    Decided at 30 min (exchange 20/1 or shorter), SETTLED AT BETFAIR SP. Reference: the same bands for the random
+    1-in-15 sample of all runners. 2026 locked by the reporter, HALF the tracks held back."""
+    import hashlib
+
+    import numpy as np
+
+    from . import steam
+    from .bftest import _norm
+    db = hist.db
+    _ensure(db)
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    meta = {}
+    for rid, hid, horse, off, d_, crs in db.execute(
+            "SELECT r.race_id, r.horse_id, r.horse, ra.off, ra.date, ra.course FROM runs r JOIN races2 ra"
+            " USING(race_id) WHERE ra.date >= ?", (START,)):
+        meta[(rid, hid)] = (horse, off, str(d_)[:10], str(crs or ""))
+    ratio = np.full(n, np.nan)
+    grp = np.zeros(n, "U8")
+    held = np.zeros(n, bool)
+    nb = 0
+    for rid, hid, g, raw in db.execute("SELECT race_id, horse_id, grp, raw FROM odds_raw"):
+        m = meta.get((rid, hid))
+        if not m or g not in ("heldup", "sample"):
+            continue
+        horse, off_s, d10, crs = m
+        i = idx.get((int(d10.replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
+        if i is None or not o["p30"][i] > 1:
+            continue
+        try:
+            off = datetime.fromisoformat(off_s)
+        except (TypeError, ValueError):
+            continue
+        bk = price_at(json.loads(zlib.decompress(raw)), off - timedelta(minutes=30))
+        if not bk:
+            continue
+        ratio[i] = o["p30"][i] / bk
+        grp[i] = g
+        held[i] = int(hashlib.md5(crs.encode()).hexdigest(), 16) % 2 == 0
+        nb += 1
+    # a sampled runner that is ALSO held up counts as held up
+    hu = np.zeros(n, bool)
+    for d_, hid, horse in db.execute(
+            "SELECT pr.date, pn.horse_id, ru.horse FROM pace_runners pn JOIN pace_races pr USING(race_id)"
+            " JOIN runs ru ON ru.race_id = pn.race_id AND ru.horse_id = pn.horse_id WHERE pn.sty = 4 AND pr.date >= ?",
+            (START,)):
+        i = idx.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
+        if i is not None:
+            hu[i] = True
+    if not nb:
+        return "No runners with both prices yet - run: bbbot oddsdl --heldup"
+    ln = steam.reporter(o)
+    p30, bsp = o["p30"], o["bsp"]
+    b = ~np.isnan(ratio) & (p30 > 1) & (p30 <= 21) & (bsp > 1)
+    bands = ((0, 0.95, "exchange SHORTER than the bookies (under 0.95)"), (0.95, 1.05, "about the same (0.95-1.05)"),
+             (1.05, 1.15, "exchange 5-15% bigger"), (1.15, 1.30, "exchange 15-30% bigger"),
+             (1.30, 99, "exchange 30%+ bigger"))
+    out = ["EXCHANGE v BOOKIES - held-up horses · ratio = Betfair price 30 min before the off / best bookie price then "
+           "· decided at 30 min, 20/1 or shorter · SETTLED AT BETFAIR SP · HALF the tracks held back",
+           f"  runners with both prices: {nb} · held up: {(b & hu).sum()} · median ratio held up "
+           f"{np.nanmedian(ratio[b & hu]) if (b & hu).any() else float('nan'):.2f}, all sampled "
+           f"{np.nanmedian(ratio[b & (grp == 'sample')]) if (b & (grp == 'sample')).any() else float('nan'):.2f}"]
+    for lo, hi, lab in bands:
+        m = b & (ratio >= lo) & (ratio < hi)
+        out.append(f"\n{lab}:")
+        out.append(ln(m & hu & ~held, "  HELD UP - test", price=bsp, minn=30))
+        out.append(ln(m & hu & held, "  HELD UP - HELD-BACK", price=bsp, minn=30))
+        out.append(ln(m & (grp == "sample") & ~hu, "  reference: other runners (sample)", price=bsp, minn=30))
+    return "\n".join(x for x in out if x)
