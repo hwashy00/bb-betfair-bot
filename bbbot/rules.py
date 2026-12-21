@@ -4542,3 +4542,72 @@ def lone_ride_test(hist, horse_names: dict) -> str:
         out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def plot_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec - TRAINER INTENT in the lower grades, rule 1 'THE PLOT': a CLASS 4-5 HANDICAP today; its last 2
+    jumps runs were BAD (4th or worse / didn't finish) AND in UNSUITABLE conditions (a trip band, ground or track
+    type it had never won or placed on before that run); its official rating has DROPPED 5lb+ since the first of
+    them; and TODAY the conditions SUIT (it has placed before at today's trip band, ground and track type).
+    Decided on the 30-min price (20/1 or shorter), SETTLED AT BETFAIR SP. 2026 locked by the reporter, HALF the
+    tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    rating: dict = {}
+    for rid, hid, rt in db.execute("SELECT race_id, horse_id, rating FROM runs WHERE rating IS NOT NULL"):
+        if rid in races and races[rid][2] in ("H", "C"):
+            rating[(rid, hid)] = float(rt)
+    tb = lambda r: int(round(float(r[8] or 0) / 4.0))  # noqa: E731 - half-mile trip bands
+    low, held = np.zeros(n, bool), np.zeros(n, bool)
+    unsuit2, drop5, drop_any, suit3, suit2, bad2 = (np.zeros(n, bool) for _ in range(6))
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        pl_t, pl_g, pl_k = set(), set(), set()   # trip bands / ground / track types it has placed on
+        uns = []                                  # per run: was it in conditions it had never placed in?
+        for k, x in enumerate(jr):
+            r = races[x[1]]
+            uns.append(tb(r) not in pl_t or r[7] not in pl_g or r[5] not in pl_k)
+            if k >= 2:
+                a, b = jr[k - 2], jr[k - 1]
+                i = idx.get((int(x[3].replace("-", "")), x[4]))
+                if i is not None and r[3] and r[1] in (8, 9):  # handicap, Class 4 or 5
+                    low[i] = True
+                    held[i] = int(hashlib.md5(r[6].encode()).hexdigest(), 16) % 2 == 0
+                    isbad = all(not (y[2] is not None and y[2] <= 3) for y in (a, b))
+                    bad2[i] = isbad
+                    unsuit2[i] = isbad and uns[k - 2] and uns[k - 1]
+                    r0, rn = rating.get((a[1], hid)), rating.get((x[1], hid))
+                    if r0 is not None and rn is not None:
+                        drop5[i] = r0 - rn >= 5
+                        drop_any[i] = True
+                    s = [tb(r) in pl_t, r[7] in pl_g, r[5] in pl_k]
+                    suit3[i] = all(s)
+                    suit2[i] = sum(s) >= 2
+            if x[2] is not None and x[2] <= 3:
+                pl_t.add(tb(r))
+                pl_g.add(r[7])
+                pl_k.add(r[5])
+    ln = steam.reporter(o)
+    p30, bsp = o["p30"], o["bsp"]
+    b = low & (p30 > 1) & (p30 <= 21) & (bsp > 1)
+    out = ["TRAINER INTENT 1 - THE PLOT · Class 4-5 handicap · last 2 jumps runs BAD and in UNSUITABLE conditions "
+           "(trip band / ground / track type never placed on before) · rating DOWN 5lb+ since · today's conditions "
+           "SUIT (placed before at today's trip, ground AND track type) · decided at 30 min, 20/1 or shorter · "
+           "SETTLED AT BETFAIR SP · HALF the tracks held back"]
+    for lab, m in (("reference: all Class 4-5 handicappers", b),
+                   ("THE PLOT: unsuited bad runs + dropped 5lb+ + suits today (all 3)", b & unsuit2 & drop5 & suit3),
+                   ("  ... suits today on 2 of the 3", b & unsuit2 & drop5 & suit2),
+                   ("compare: unsuited bad runs + suits today, NOT dropped 5lb", b & unsuit2 & suit3 & drop_any & ~drop5),
+                   ("compare: dropped 5lb+ after bad runs in SUITABLE conditions, suits today",
+                    b & bad2 & ~unsuit2 & drop5 & suit3),
+                   ("compare: two bad runs, any conditions", b & bad2)):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", price=bsp, years=True, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

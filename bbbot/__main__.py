@@ -1709,6 +1709,9 @@ def cmd_rules(cfg: Config) -> None:
             print(f"built {res['rows']} rows from {res['races']} jumps races in {res['secs']:.0f}s -> {res['path']}")
         print(featuretable.summary(fp))
         return
+    if "--intent" in sys.argv:  # Harry 21 Dec: trainer intent 1 - the plot
+        print(rules.plot_test(h, horses))
+        return
     if "--loneride" in sys.argv:  # Harry 21 Dec: no form + jockey's only ride of the day
         print(rules.lone_ride_test(h, horses))
         return
@@ -3193,6 +3196,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--midfield", action="store_true", help="rules: midfield runners at one track shape")
     ap.add_argument("--midtime", action="store_true", help="rules --timebest --longrun: midfield + good time")
     ap.add_argument("--loneride", action="store_true", help="rules: no form + jockey's only ride of the day")
+    ap.add_argument("--intent", action="store_true", help="rules: trainer intent 1 - the plot")
     ap.add_argument("--features", action="store_true", help="rules: build the factor table (model step 1)")
     ap.add_argument("--ownodds", action="store_true", help="rules: our own odds per track shape (model step 2)")
     ap.add_argument("--shape", default="sharp-undulating", help="rules --midfield: track shape")
