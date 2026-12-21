@@ -4468,3 +4468,77 @@ def midfield_test(hist, horse_names: dict, detail: str = "sharp-undulating") -> 
         out.append(ln(here & (sty == 3) & (scen == sc_), f"  {lab}", minn=30))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def lone_ride_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec: a horse with NO FORM (handicap today, both last 2 jumps runs 4th or worse / didn't finish) whose
+    jockey has made the trip for THIS ONE RIDE - his only ride anywhere that day - when he usually rides 2+ on a day
+    he goes racing (average over the previous 365 days, 20+ racing days; walk-forward). The jockey travelling for one
+    ride says the yard wants him on it. Jumps, up to 50/1, report price (10am with BB_PRICE=10am), 2026 locked by the
+    reporter, HALF the tracks held back."""
+    import hashlib
+    from collections import deque
+    from datetime import date as _dt
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    lone_days: dict = {}  # (jockey, date) -> his usual rides per racing day (only days he had ONE ride)
+    cur, win = None, deque()
+    for jid, d_, k in db.execute("SELECT ru.jockey_id, ra.date, COUNT(*) FROM runs ru JOIN races2 ra USING(race_id)"
+                                 " WHERE ru.jockey_id IS NOT NULL AND ru.jockey_id != '' GROUP BY ru.jockey_id, ra.date"
+                                 " ORDER BY ru.jockey_id, ra.date"):
+        if jid != cur:
+            cur, win = jid, deque()
+        od = _dt.fromisoformat(str(d_)[:10]).toordinal()
+        while win and od - win[0][0] > 365:
+            win.popleft()
+        if k == 1 and len(win) >= 20:
+            avg = sum(x[1] for x in win) / len(win)
+            if avg >= 2.0:
+                lone_days[(jid, str(d_)[:10])] = avg
+        win.append((od, k))
+    lone: dict = {}  # (race_id, horse_id) -> jockey's usual rides per day
+    for rid, hid, jid, d_ in db.execute("SELECT ru.race_id, ru.horse_id, ru.jockey_id, ra.date FROM runs ru"
+                                        " JOIN races2 ra USING(race_id) WHERE ru.jockey_id IS NOT NULL"):
+        a_ = lone_days.get((jid, str(d_)[:10]))
+        if a_:
+            lone[(rid, hid)] = a_
+    del lone_days
+    jumps, bad2, hc, held = (np.zeros(n, bool) for _ in range(4))
+    usual = np.zeros(n)
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(len(jr)):
+            now = jr[k]
+            i = idx.get((int(now[3].replace("-", "")), now[4]))
+            if i is None:
+                continue
+            jumps[i] = True
+            held[i] = int(hashlib.md5(races[now[1]][6].encode()).hexdigest(), 16) % 2 == 0
+            hc[i] = bool(races[now[1]][3])
+            usual[i] = lone.get((now[1], hid), 0.0)
+            if k >= 2:
+                a, b = jr[k - 2], jr[k - 1]
+                bad2[i] = not ((a[2] is not None and a[2] <= 3) or (b[2] is not None and b[2] <= 3))
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    base = jumps & (p30 > 1) & (p30 <= 51)
+    lr = usual > 0
+    out = ["NO FORM + JOCKEY'S ONLY RIDE OF THE DAY - jockey has ONE ride anywhere today but usually rides 2+ on a "
+           "racing day (previous 365 days, 20+ days) · no form = HANDICAP today, both last 2 jumps runs 4th or worse "
+           "/ didn't finish · jumps · up to 50/1 · HALF the tracks held back · CLV v BSP",
+           f"  runners with a lone-ride jockey: {(base & lr).sum()}"]
+    for lab, m in (("reference: jockey's only ride of the day, any form", base & lr),
+                   ("reference: no form (two bad handicap runs), any jockey", base & bad2 & hc),
+                   ("THE RULE: no form + jockey's only ride of the day", base & bad2 & hc & lr),
+                   ("  ... jockey usually rides 3+ a day", base & bad2 & hc & (usual >= 3)),
+                   ("compare: no form, jockey has OTHER rides today", base & bad2 & hc & ~lr),
+                   ("THE RULE, 4/1-20/1 only", base & bad2 & hc & lr & (p30 > 5) & (p30 <= 21))):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", years=True, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)
