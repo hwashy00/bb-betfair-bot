@@ -881,3 +881,66 @@ def rule_i_morning(db, note, day: str, markets: list[dict], cards: list[dict], p
     if lt is not None:
         db.commit()
     return "\n".join(out)
+
+
+def review(hist, day: str) -> str:
+    """Harry 21 Dec: go through a day's jumps results together. Per race: the predicted pace (same reading as rules
+    H/J), the WINNER and 2nd with their price, running style, last 2 jumps runs (oldest first, F/U/P = didn't finish),
+    days off, and any live-test bets in the race."""
+    from datetime import date as _d
+    from .courses import _clean, group
+    from .factors import code
+    db = hist.db
+    rcs = [rc for d, rc in db.execute("SELECT day, raw FROM races WHERE day=? ORDER BY race_id", (day,))]
+    import json as _j
+    rcs = [_j.loads(r) if isinstance(r, str) else r for r in rcs]
+    rcs = [rc for rc in rcs if code(str(rc.get("type") or "")) in ("H", "C")]
+    if not rcs:
+        return f"No jumps results on file for {day} yet - run: bbbot results --day {day} (fetches them), then this again."
+    names = {norm(rn.get("horse") or "") for rc in rcs for rn in rc.get("runners") or []}
+    sty = loose_styles(db, names)
+    last: dict = {}
+    for horse, pos, nf, typ, dt in db.execute(
+            "SELECT r.horse, r.pos, r.nf, ra.type, ra.date FROM runs r JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= date(?, '-1095 days') AND ra.date < ? ORDER BY ra.date DESC", (day, day)):
+        k = norm(horse)
+        if k not in names or code(str(typ or "")) not in ("H", "C"):
+            continue
+        v = last.setdefault(k, [])
+        if len(v) < 2:
+            v.append(("P" if (nf or pos is None) else str(pos), str(dt)[:10]))
+    bets: dict = {}
+    for rule, horse, taken in db.execute("SELECT rule, horse, taken FROM livetest WHERE day=?", (day,)):
+        bets.setdefault(norm(horse), []).append(f"{rule}@{taken:.1f}")
+    S = lambda led, avg: "LEADS" if led >= 2 else "prominent" if avg < 2.5 else "midfield" if avg < 3.3 else "held up"  # noqa: E731
+    out = [f"RESULTS REVIEW {day} - jumps · pace = natural leaders (led in 2+ of last 6) · last 2 = jumps runs, oldest "
+           "first, P = didn't finish · off = days since last run · bets = our live-test paper bets"]
+    rcs.sort(key=lambda r: (str(r.get("course")), str(r.get("off") or r.get("off_time") or "")))
+    for rc in rcs:
+        rn_ = rc.get("runners") or []
+        known = [sty[norm(r.get("horse") or "")] for r in rn_ if norm(r.get("horse") or "") in sty]
+        nl = sum(1 for led, _a, _n in known if led >= 2)
+        if len(rn_) < 5 or len(known) < max(4, 0.6 * len(rn_)):
+            pace = "pace unreadable"
+        else:
+            pace = "STRONG pace (2+ leaders)" if nl >= 2 else "ONE leader" if nl == 1 else "NO LEADER"
+        crs = _clean(str(rc.get("course") or ""))
+        out.append(f"\n{rc.get('off') or rc.get('off_time') or ''} {crs} ({group(crs, 'Hurdle') or '?'}) · "
+                   f"{rc.get('type')} {rc.get('dist_f') or rc.get('dist') or ''} · {rc.get('class') or ''} · "
+                   f"{len(rn_)} ran · {pace}")
+        for rn in sorted(rn_, key=lambda r: int(str(r.get("position") or 99)) if str(r.get("position") or "").isdigit() else 99)[:2]:
+            k = norm(rn.get("horse") or "")
+            st = sty.get(k)
+            l2 = last.get(k, [])
+            form = "-".join(p for p, _dt in reversed(l2)) or "no jumps runs"
+            off = (_d.fromisoformat(day) - _d.fromisoformat(l2[0][1])).days if l2 else None
+            out.append(f"   {rn.get('position')}. {rn.get('horse')} {rn.get('sp') or ''} · "
+                       f"{S(st[0], st[1]) if st else 'style unknown'} · last 2: {form}"
+                       f"{f' · off {off}d' if off is not None else ''}"
+                       f"{' · BETS ' + ', '.join(bets[k]) if k in bets else ''}")
+        ours = [f"{r.get('horse')} ({', '.join(bets[norm(r.get('horse') or '')])}, {r.get('position')})"
+                for r in rn_ if norm(r.get("horse") or "") in bets
+                and str(r.get("position") or "") not in ("1", "2")]
+        if ours:
+            out.append("   our other bets: " + "; ".join(ours))
+    return "\n".join(out)
