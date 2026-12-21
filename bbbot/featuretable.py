@@ -293,7 +293,8 @@ def build(db, out_path: str, horse_names: dict, since: str = "2014-06-01", write
         if row[0] != cur_rid:
             flush_race(rows)
             cur_rid, rows = row[0], []
-            if nraces and nraces % 20000 == 0 and progress:
+            if nraces and nraces % 20000 == 0 and progress and nraces != getattr(build, "_last", 0):
+                build._last = nraces
                 progress(f"  ... {nraces} races, {nrows} rows, {time.time() - t0:.0f}s")
         rows.append(row)
     flush_race(rows)

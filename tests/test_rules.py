@@ -445,3 +445,35 @@ def test_feature_table_no_lookahead(tmp_path):
     first = con.execute("SELECT n_jumps, pos1, days_off FROM features WHERE race_id='R0' AND horse_id='A'").fetchone()
     assert first == (0, None, None)   # nothing known before its first run
     assert "FACTOR TABLE" in featuretable.summary(fp)
+
+
+def test_racemodel_finds_planted_edge(tmp_path):
+    import sqlite3, numpy as np
+    from bbbot import featuretable, racemodel
+    rng = np.random.default_rng(1)
+    path = str(tmp_path / "f.sqlite")
+    con = sqlite3.connect(path)
+    cols = [c for c, _ in featuretable.COLS]
+    con.execute("CREATE TABLE features (" + ", ".join(f"{c} {t}" for c, t in featuretable.COLS) + ")")
+    rows = []
+    for r in range(3000):
+        k = 6
+        ab = rng.normal(0, 1, k)
+        sp = rng.integers(0, 3, k)
+        pt = np.exp(ab + 0.8 * sp / 2); pt /= pt.sum()
+        pm = np.exp(ab); pm /= pm.sum()
+        w = rng.choice(k, p=pt)
+        for i in range(k):
+            d = dict.fromkeys(cols)
+            d.update(race_id=f"R{r:05d}", date=f"{2016 + r * 10 // 3000}-06-01", course="Fontwell",
+                     shape="sharp-undulating", code="H", hcap=1, n_jumps=5, n_hcap=3, n_code=5, shp_runs=2,
+                     shp_pl=int(sp[i]), shp_w=0, shp_rw=0, grp_runs=0, grp_w=0, grp_pl=0, grp_rw=0, shpgo_runs=0,
+                     shpgo_pl=0, go_runs=0, go_w=0, go_pl=0, trip_runs=0, trip_w=0, trip_pl=0, hot_w=0, hot_n=0,
+                     fresh=0, fresh_runs=0, fresh_pl=0, lto_won=0, last_ranwell=0, last_topweight=0,
+                     last_excused=0, last_firstback=0, age=7, wt=150, p10am=float(1 / pm[i]), won=int(i == w))
+            rows.append(tuple(d[c] for c in cols))
+    con.executemany("INSERT INTO features VALUES (" + ",".join("?" * len(cols)) + ")", rows)
+    con.commit()
+    con.close()
+    out = racemodel.run(path)
+    assert "model better" in out and "exact shape: place rate +" in out

@@ -1696,6 +1696,11 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--ownodds" in sys.argv:  # Harry 21 Dec: new model step 2 - our own odds, one model per track shape
+        from . import racemodel
+        sh_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--shape=")), None)
+        print(racemodel.run(str(base / "features.sqlite"), only=sh_))
+        return
     if "--features" in sys.argv:  # Harry 21 Dec: new model step 1 - the factor table (features.sqlite)
         from . import featuretable
         fp = str(base / "features.sqlite")
@@ -3189,6 +3194,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--midtime", action="store_true", help="rules --timebest --longrun: midfield + good time")
     ap.add_argument("--loneride", action="store_true", help="rules: no form + jockey's only ride of the day")
     ap.add_argument("--features", action="store_true", help="rules: build the factor table (model step 1)")
+    ap.add_argument("--ownodds", action="store_true", help="rules: our own odds per track shape (model step 2)")
     ap.add_argument("--shape", default="sharp-undulating", help="rules --midfield: track shape")
     ap.add_argument("--hcaponly", action="store_true", help="rules --badquick: handicaps only")
     ap.add_argument("--examples", action="store_true", help="rules --hiddenform: list the winners")
