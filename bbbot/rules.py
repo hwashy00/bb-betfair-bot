@@ -4203,7 +4203,7 @@ def proven_bad_test(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def bad_but_quick_test(hist, horse_names: dict) -> str:
+def bad_but_quick_test(hist, horse_names: dict, hcap: bool = False) -> str:
     """Harry 21 Dec: RAN POORLY IN ITS LAST 3 jumps runs (4th or worse / didn't finish in all 3) BUT 2 OF THOSE 3 WERE
     GOOD FOR TIME - its own finishing time (v the track/trip standard, after the day's going; walk-forward, fitted on
     earlier years only) at least as quick as an AVERAGE WINNER of that race's class. Looks out of form on the figures,
@@ -4229,6 +4229,7 @@ def bad_but_quick_test(hist, horse_names: dict) -> str:
     rows.sort(key=lambda r: (r["day"], r["off"]))
     hist_: dict = {}   # hid -> [(bad?, good time? True/False/None)] its jumps runs, oldest first
     ngood = np.full(n, -1, np.int8)   # good-time runs among the last 3 (-1 = not three bad runs)
+    ishc = np.zeros(n, bool)          # Harry 21 Dec: today's race is a HANDICAP
     ntimed = np.zeros(n, np.int8)
     held = np.zeros(n, bool)
     i_day = 0
@@ -4250,6 +4251,7 @@ def bad_but_quick_test(hist, horse_names: dict) -> str:
                 ngood[i] = sum(1 for _b, g in last3 if g)
                 ntimed[i] = sum(1 for _b, g in last3 if g is not None)
                 held[i] = int(hashlib.md5(r["course"].encode()).hexdigest(), 16) % 2 == 0
+                ishc[i] = bool(r.get("hcap"))
         for r in rows[i_day:j]:  # then record today's runs
             tab = r.get("cls_tab") or {}
             par = tab.get((r["code"], r.get("cls"))) if r.get("cls") else None
@@ -4269,7 +4271,9 @@ def bad_but_quick_test(hist, horse_names: dict) -> str:
     ln = steam.reporter(o)
     p30 = o["p30"]
     b = (ngood >= 0) & (p30 > 1) & (p30 <= 51)
-    out = ["BAD LAST 3, BUT QUICK - 4th or worse / didn't finish in ALL of its last 3 jumps runs · GOOD FOR TIME = own "
+    if hcap:
+        b &= ishc
+    out = [("HANDICAPS ONLY - " if hcap else "") + "BAD LAST 3, BUT QUICK - 4th or worse / didn't finish in ALL of its last 3 jumps runs · GOOD FOR TIME = own "
            "time (v standard, after going) as quick as an average WINNER of that race's class · jumps · up to 50/1 · "
            "HALF the tracks held back · CLV v BSP"]
     for lab, m in (("reference: bad last 3, ALL", b),
