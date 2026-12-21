@@ -857,6 +857,17 @@ def report(hist) -> str:
             t[0] += 1
             t[1] += int(won)
             t[2] += (taken - 1) * 0.98 if won else -1.0
+    try:  # Harry 21 Dec: rule K - the REAL 10am price v the 30-min price it was bet at
+        kk = db.execute("SELECT k.p10am, l.taken, k.size FROM k10am k JOIN livetest l ON l.day = k.day AND"
+                        " l.market_id = k.market_id AND l.sel = k.sel AND l.rule = 'K'").fetchall()
+        if kk:
+            big = sum(1 for a, t, _s in kk if a and t and a > t)
+            avg = sum(a / t for a, t, _s in kk if a and t) / len(kk)
+            out.append(f"  RULE K 10am v 30 min: {len(kk)} bets · 10am price bigger in {big} ({big / len(kk):.0%}) · "
+                       f"10am / 30-min price on average {avg:.2f} · typical £ at 10am "
+                       f"{sorted(s_ for _a, _t, s_ in kk)[len(kk) // 2]:.0f}")
+    except Exception:  # noqa: BLE001
+        pass
     if jsplit:
         out.append("  RULE J SPLIT: " + " · ".join(f"{k} {n} bets {w} won {pl:+.1f}pts" for k, (n, w, pl) in jsplit.items()))
     if isplit:
@@ -950,7 +961,31 @@ def rule_i_morning(db, note, day: str, markets: list[dict], cards: list[dict], p
             if lt is not None:
                 lt.snaps[(m["market_id"], sel, "am")] = p
                 lt._log("I", m, sel, p, gap, tag)
-    if lt is not None:
+    # Harry 21 Dec: RULE K at 10am - record (no bet, no message) the REAL best-back price + money available for every
+    # horse that fits the fitness pattern back at the same track, to compare with its 30-min price over the months
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS k10am (day TEXT, market_id TEXT, sel INTEGER, horse TEXT, venue TEXT,"
+                   " start TEXT, p10am REAL, size REAL, PRIMARY KEY (day, market_id, sel))")
+        km = [m for m in jm if re.search(r"\b(hcap|handicap)\b", m.get("name") or "", re.I)]
+        kfit = lt.kfit if lt is not None else fitness_list(db, {norm(nm) for m in km for nm in m["runners"].values()},
+                                                           day)
+        for m in sorted(km, key=lambda m: m["start"]):
+            b = books.get(m["market_id"]) or {}
+            run = b.get("runners") or {}
+            venue = _clean(str(m.get("venue") or ""))
+            for sel, horse in m["runners"].items():
+                f = kfit.get(norm(horse))
+                if not f or f[0] != venue or sel not in run:
+                    continue
+                p, size = run[sel]
+                out.append(f"  K10  {m['venue']} {m['start'].strftime('%H:%M')} {horse} · £{size:.0f} available at {p}"
+                           f" at 10am (last time {f[1] - 1:.0f}/1 here) - recorded, the bet is decided at 30 min")
+                if not dry:
+                    db.execute("INSERT OR REPLACE INTO k10am VALUES (?,?,?,?,?,?,?,?)",
+                               (day, m["market_id"], sel, horse, m["venue"], m["start"].isoformat(), p, size))
+    except Exception:  # noqa: BLE001
+        log.exception("rule K 10am capture")
+    if lt is not None or not dry:
         db.commit()
     return "\n".join(out)
 
