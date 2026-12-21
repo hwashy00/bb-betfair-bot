@@ -4288,3 +4288,96 @@ def bad_but_quick_test(hist, horse_names: dict, hcap: bool = False) -> str:
         out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def late_sire_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec: POOR HANDICAP RUNS + SIGNS OF IMPROVING - a young-ish jumps horse (5-7) with two bad runs (4th or
+    worse / didn't finish in both last 2 jumps runs) running in a HANDICAP today, split by whether its SIRE's stock
+    are LATE DEVELOPERS. Late-developer index (walk-forward, rebuilt each year from earlier years only): for every
+    horse by the sire with jumps runs at both 5-or-younger and 7-9, its best RPR at 7-9 minus its best at 5-or-younger;
+    the sire's average improvement (10+ such horses). Sires ranked into thirds each year: LATE / MIDDLE / EARLY.
+    Report price (10am with BB_PRICE=10am), up to 50/1, 2026 locked by the reporter, HALF the tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    try:
+        sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    except Exception:  # noqa: BLE001
+        sire = {}
+    age: dict = {}
+    hix: dict = {}
+    Ry, Rh, Ra, Rr = [], [], [], []   # jumps runs with an RPR, as compact arrays (1GB server)
+    for rid, hid, ag, rpr, d_, typ in db.execute(
+            "SELECT ru.race_id, ru.horse_id, ru.age, ru.rpr, ra.date, ra.type FROM runs ru JOIN races2 ra USING(race_id)"
+            " WHERE ru.horse_id IS NOT NULL"):
+        if ag:
+            age[(rid, hid)] = int(ag)
+        if ag and rpr and code(str(typ or "")) in ("H", "C"):
+            Ry.append(int(str(d_)[:4]))
+            Rh.append(hix.setdefault(hid, len(hix)))
+            Ra.append(int(ag))
+            Rr.append(float(rpr))
+    Ry, Rh, Ra = (np.asarray(x, dtype=np.int64) for x in (Ry, Rh, Ra))
+    Rr = np.asarray(Rr, dtype=float)
+    hsire = np.array([sire.get(h_, "") for h_ in hix], dtype=object) if hix else np.zeros(0, dtype=object)
+    years = sorted({o_ // 10000 for o_ in np.asarray(o["day"])})
+    tier: dict = {}  # year -> {sire: 1 late / 2 middle / 3 early}
+    nh = len(hix)
+    for Y in years:
+        m_ = Ry < Y
+        yng, old = np.full(nh, -1.0), np.full(nh, -1.0)
+        my = m_ & (Ra <= 5)
+        np.maximum.at(yng, Rh[my], Rr[my])
+        mo = m_ & (Ra >= 7) & (Ra <= 9)
+        np.maximum.at(old, Rh[mo], Rr[mo])
+        both = (yng > 0) & (old > 0)
+        imp: dict = {}
+        for h_ in np.flatnonzero(both):
+            s_ = hsire[h_]
+            if s_:
+                imp.setdefault(s_, []).append(old[h_] - yng[h_])
+        sc = {s_: float(np.mean(v)) for s_, v in imp.items() if len(v) >= 10}
+        if len(sc) >= 30:
+            q1, q2 = np.quantile(list(sc.values()), [1 / 3, 2 / 3])
+            tier[Y] = {s_: (1 if v >= q2 else 3 if v <= q1 else 2) for s_, v in sc.items()}
+    st = np.zeros(n, np.int8)   # 1 late, 2 middle, 3 early, 0 unknown
+    young_ = np.zeros(n, bool)
+    bad2, held = np.zeros(n, bool), np.zeros(n, bool)
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(2, len(jr)):
+            a, b, now = jr[k - 2], jr[k - 1], jr[k]
+            if not races[now[1]][3]:  # today must be a HANDICAP
+                continue
+            if (a[2] is not None and a[2] <= 3) or (b[2] is not None and b[2] <= 3):
+                continue
+            i = idx.get((int(now[3].replace("-", "")), now[4]))
+            if i is None:
+                continue
+            bad2[i] = True
+            held[i] = int(hashlib.md5(races[now[1]][6].encode()).hexdigest(), 16) % 2 == 0
+            ag = age.get((now[1], hid))
+            young_[i] = ag is not None and 5 <= ag <= 7
+            st[i] = tier.get(int(now[3][:4]), {}).get(sire.get(hid), 0)
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    b = bad2 & (p30 > 1) & (p30 <= 51)
+    out = ["POOR HANDICAP RUNS + LATE-DEVELOPING SIRE - handicap jumps today · both last 2 jumps runs 4th or worse / "
+           "didn't finish · aged 5-7 · sire's stock improvement from 5-or-younger to 7-9 (best RPR, walk-forward, "
+           "10+ horses) in thirds · up to 50/1 · HALF the tracks held back · CLV v BSP",
+           f"  sires rated (latest year): {len(tier.get(max(tier), {})) if tier else 0}"]
+    for lab, m in (("reference: two bad handicap runs, any age", b),
+                   ("two bad handicap runs, aged 5-7", b & young_),
+                   ("THE RULE: aged 5-7, LATE-developing sire", b & young_ & (st == 1)),
+                   ("  compare: aged 5-7, MIDDLE sire", b & young_ & (st == 2)),
+                   ("  compare: aged 5-7, EARLY-maturing sire", b & young_ & (st == 3)),
+                   ("THE RULE, 4/1-20/1 only", b & young_ & (st == 1) & (p30 > 5) & (p30 <= 21))):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", years=True, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

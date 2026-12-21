@@ -362,6 +362,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "TWO BAD" in rules.two_bad_test(h, {})
     assert "PROVEN" in rules.proven_bad_test(h, {})
     assert "QUICK" in rules.bad_but_quick_test(h, {})
+    assert "LATE-DEVELOPING" in rules.late_sire_test(h, {})
     assert "PACE SUITS" in rules.two_bad_test(h, {}, pace=True)
     assert "TRACKS LIKE" in rules.course_times(h.db, "fakenham", similar=True)
 
