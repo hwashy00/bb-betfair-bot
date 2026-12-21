@@ -4381,3 +4381,58 @@ def late_sire_test(hist, horse_names: dict) -> str:
         out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def midfield_test(hist, horse_names: dict, detail: str = "sharp-undulating") -> str:
+    """Harry 21 Dec: everyone sees a sharp track and wants a PROMINENT racer - so do MIDFIELD runners get overlooked?
+    Running style = usual position in its last 6 runs before the race (saved pace baseline, rules --pacebase):
+    leads / prominent / midfield / held up. Tracks of one shape (courses.detail, e.g. sharp-undulating) v the closest
+    shape as the check (sharp-flat for sharp-undulating). Jumps, up to 50/1, report price (10am with BB_PRICE=10am),
+    2026 locked by the reporter. Styles are only on file from 2024, so development is ~2024-25."""
+    t0 = time.time()
+    db = hist.db
+    from .courses import _clean, detail as _det
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    sty = np.zeros(n, np.int8)
+    scen = np.zeros(n, np.int8)
+    det = np.zeros(n, "U24")
+    cache: dict = {}
+    try:
+        q_ = db.execute("SELECT pr.date, pr.course, ru.horse_id, ru.horse, pr.scen, pn.sty FROM pace_runners pn"
+                        " JOIN pace_races pr USING(race_id) JOIN runs ru ON ru.race_id = pn.race_id"
+                        " AND ru.horse_id = pn.horse_id")
+        for d_, crs, hid_, hn_, sc_r, st_r in q_:
+            i = idx.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid_) or _norm(hn_ or "")))
+            if i is None:
+                continue
+            c_ = _clean(str(crs or ""))
+            if c_ not in cache:
+                try:
+                    cache[c_] = _det(c_, "Hurdle") or ""
+                except Exception:  # noqa: BLE001
+                    cache[c_] = ""
+            sty[i], scen[i], det[i] = st_r, sc_r, cache[c_]
+    except Exception:  # noqa: BLE001 - run rules --pacebase first
+        pass
+    check = {"sharp-undulating": "sharp-flat", "sharp-flat": "sharp-undulating",
+             "galloping-flat": "galloping-undulating", "galloping-undulating": "galloping-flat"}.get(detail, "")
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    b = (p30 > 1) & (p30 <= 51) & (sty > 0)
+    here, chk = b & (det == detail), b & (det == check)
+    SL = {1: "LEADS", 2: "PROMINENT", 3: "MIDFIELD", 4: "HELD UP"}
+    tr = ", ".join(sorted({c for c, v in cache.items() if v == detail}))
+    out = [f"MIDFIELD RUNNERS - {detail.upper()} tracks ({tr or '-'}) · style = usual position in its last 6 runs "
+           f"(saved pace baseline) · check = {check or '-'} tracks · jumps · up to 50/1 · CLV v BSP",
+           f"  runners with a style here: {here.sum()} · at the check tracks: {chk.sum()}"]
+    for s_ in (3, 2, 4, 1):
+        out.append(f"\n{SL[s_]}{' (THE IDEA)' if s_ == 3 else ''}:")
+        out.append(ln(here & (sty == s_), f"  {detail}", years=True, minn=30))
+        out.append(ln(chk & (sty == s_), f"  {check} (check)", years=True, minn=30))
+    out.append("\nMIDFIELD by today's pace, " + detail + ":")
+    for sc_, lab in ((1, "strong pace"), (2, "one leader"), (3, "no leader")):
+        out.append(ln(here & (sty == 3) & (scen == sc_), f"  {lab}", minn=30))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

@@ -1696,6 +1696,10 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--midfield" in sys.argv:  # Harry 21 Dec: midfield runners at one track shape (default sharp-undulating)
+        dt_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--shape=")), "sharp-undulating")
+        print(rules.midfield_test(h, horses, dt_))
+        return
     if "--latesire" in sys.argv:  # Harry 21 Dec: poor handicap runs, 5-7yo, late-developing sire
         print(rules.late_sire_test(h, horses))
         return
@@ -3168,6 +3172,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--latesire", action="store_true", help="rules: poor handicap runs + late-developing sire")
+    ap.add_argument("--midfield", action="store_true", help="rules: midfield runners at one track shape")
+    ap.add_argument("--shape", default="sharp-undulating", help="rules --midfield: track shape")
     ap.add_argument("--hcaponly", action="store_true", help="rules --badquick: handicaps only")
     ap.add_argument("--examples", action="store_true", help="rules --hiddenform: list the winners")
     ap.add_argument("--split", action="store_true", help="rules --hiddenform: tightened + split by set-up v Rule H")
