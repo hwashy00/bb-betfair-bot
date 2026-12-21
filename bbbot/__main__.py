@@ -1491,6 +1491,20 @@ def cmd_rules(cfg: Config) -> None:
     since = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--from=")), None)
     if os.environ.get("BB_PRICE") == "10am":
         print("*** PRICES: 10am ON THE DAY (the earliest on file) - NOT 30 min. Read '30-min' below as 10am. ***")
+    from . import steam as _st
+    if _st.LOCK_YEAR and not _st.FINAL:
+        print(f"*** DEVELOPMENT - {_st.LOCK_YEAR} IS LOCKED AWAY (not in any line below). ***")
+    elif _st.LOCK_YEAR and _st.FINAL:  # Harry 21 Dec: the locked year opens ONCE per idea
+        key = " ".join(x for x in sys.argv[1:] if x.startswith("--")) + f" price={os.environ.get('BB_PRICE') or '30min'}"
+        h.db.execute("CREATE TABLE IF NOT EXISTS lock_opens (ts TEXT, test TEXT)")
+        seen = h.db.execute("SELECT ts FROM lock_opens WHERE test=? ORDER BY ts LIMIT 1", (key,)).fetchone()
+        if seen:
+            print(f"*** FINAL CHECK ON {_st.LOCK_YEAR} - ALREADY OPENED on {seen[0][:16]} for this test. "
+                  "This re-run DOES NOT COUNT. ***")
+        else:
+            print(f"*** FINAL CHECK - {_st.LOCK_YEAR} ONLY, opened for the first time. Whatever it says stands. ***")
+        h.db.execute("INSERT INTO lock_opens VALUES (datetime('now'), ?)", (key,))
+        h.db.commit()
     if "--youngped" in sys.argv:
         print(rules.best_pedigree_young(h, horses))
         return

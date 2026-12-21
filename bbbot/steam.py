@@ -7,6 +7,7 @@ Prices are the last trade at that time, no more than 15 min stale. Commission 2%
 """
 from __future__ import annotations
 
+import os as _os
 import time
 from datetime import date
 
@@ -223,6 +224,8 @@ def run(hist, horse_names: dict) -> str:
         return np.where(y[m] > 0, (price[m] - 1) * (1 - COMM), -1.0)
 
     def ln(m, lab, price=p30, years=False):
+        if LOCK_YEAR:
+            m = m & ((yr == LOCK_YEAR) if FINAL else (yr < LOCK_YEAR))
         k = int(m.sum())
         if k < 100:
             return f"    {lab:42} n{k} (too few)"
@@ -235,7 +238,7 @@ def run(hist, horse_names: dict) -> str:
         mons = sorted(set(mon[m]))
         upm = sum(1 for mm in mons if r[mon[m] == mm].sum() > 0)
         hold = m & (yr >= 2025)
-        h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 else ""
+        h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 and not LOCK_YEAR else ""
         s = (f"    {lab:42} n{k:<7} {ae}ROI {r.mean():+.1%} · 1 tick worse {r1.mean():+.1%} · winning years "
              f"{up}/{len(yrs)} · months {upm}/{len(mons)}{h}")
         if years:
@@ -367,6 +370,12 @@ def run(hist, horse_names: dict) -> str:
     return "\n".join(out)
 
 
+# Harry 21 Dec "from now we get serious": 2026 is LOCKED. Every report line leaves it out while an idea is being built;
+# BB_FINAL=1 shows 2026 ONLY, once per idea (logged - a second opening is flagged as not counting).
+LOCK_YEAR = 0 if _os.environ.get("BB_LOCK") == "off" else 2026
+FINAL = _os.environ.get("BB_FINAL") == "1"
+
+
 def reporter(o: dict):
     """The standard one-rule report on the steam.load() arrays: ln(mask, label, price=30-min price)."""
     n = len(o["won"])
@@ -384,6 +393,8 @@ def reporter(o: dict):
         return np.where(y[m] > 0, (price[m] - 1) * (1 - COMM), -1.0)
 
     def ln(m, lab, price=p30, years=False, minn=100):
+        if LOCK_YEAR:  # Harry 21 Dec: the locked year never shows in development; --final shows ONLY it
+            m = m & ((yr == LOCK_YEAR) if FINAL else (yr < LOCK_YEAR))
         k = int(m.sum())
         if k < minn:
             return f"    {lab:46} n{k} (too few)"
@@ -396,7 +407,7 @@ def reporter(o: dict):
         mons = sorted(set(mon[m]))
         upm = sum(1 for mm in mons if r[mon[m] == mm].sum() > 0)
         hold = m & (yr >= 2025)
-        h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 else ""
+        h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 and not LOCK_YEAR else ""
         bs = o.get("bsp")
         clv = ""
         if bs is not None:  # Harry 21 Dec: closing line value - the price taken v Betfair SP
