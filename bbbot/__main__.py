@@ -1800,7 +1800,9 @@ def cmd_rules(cfg: Config) -> None:
                                     quality="--quality" in sys.argv,
                                     longrun="--longrun" in sys.argv, filters="--filters" in sys.argv,
                                     final="--final" in sys.argv, heldup="--heldup" in sys.argv,
-                                    strongrun="--strongrun" in sys.argv))
+                                    strongrun="--strongrun" in sys.argv,
+                                    midshape=(next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--shape=")),
+                                                   "sharp-undulating") if "--midtime" in sys.argv else "")))
         return
     if "--pacetest" in sys.argv:  # Harry 19 Dec: does the predicted pace of a race change who wins (vs the market)?
         print(rules.pace_test(h, horses, loose="--loose" in sys.argv, refine="--refine" in sys.argv,
@@ -3173,6 +3175,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--latesire", action="store_true", help="rules: poor handicap runs + late-developing sire")
     ap.add_argument("--midfield", action="store_true", help="rules: midfield runners at one track shape")
+    ap.add_argument("--midtime", action="store_true", help="rules --timebest --longrun: midfield + good time")
     ap.add_argument("--shape", default="sharp-undulating", help="rules --midfield: track shape")
     ap.add_argument("--hcaponly", action="store_true", help="rules --badquick: handicaps only")
     ap.add_argument("--examples", action="store_true", help="rules --hiddenform: list the winners")

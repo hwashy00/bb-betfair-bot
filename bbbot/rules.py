@@ -2534,7 +2534,7 @@ def pace_test(hist, horse_names: dict, loose: bool = False, refine: bool = False
 
 def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = False, quality: bool = False,
                    longrun: bool = False, filters: bool = False, final: bool = False, heldup: bool = False,
-                   strongrun: bool = False) -> str:
+                   strongrun: bool = False, midshape: str = "") -> str:
     """Harry 19 Dec: do the race TIMES pick winners the market misses? Every jumps race with times on file (results
     keep times for the last ~12 months). Each runner's figure for a past run = the race's pace rating (winner v the
     track/trip standard, after class + the day's going) + its own time behind the winner, adjusted for weight carried
@@ -2585,6 +2585,7 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     from .courses import detail as _det
     rgrp = np.zeros(n, "U10")         # Harry 20 Dec: today's track group (sharp / galloping / stiff)
     hb2 = np.zeros(n, bool)           # Harry 20 Dec: HALF the tracks held back (fixed by name)
+    rdet = np.zeros(n, "U24")         # Harry 21 Dec: today's track SHAPE (e.g. sharp-undulating)
     tscen = np.zeros(n, np.int8)      # Harry 19 Dec: today's predicted pace (1 strong, 2 lone leader, 3 no leader)
     qclose = np.zeros(n, bool)        # the pick's fast similar-track run: won or beaten 5L or less
     qhot = np.zeros(n, np.int8)       # 1 the horse that beat it won next time, 2 it didn't, 3 pick won itself, 0 unknown
@@ -2656,6 +2657,7 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
                     continue
                 best[i], rank[i], held[i] = sc[hid], k + 1, holdout(r["course"])
                 rgrp[i], hb2[i] = g_, int(hashlib.md5(r["course"].encode()).hexdigest(), 16) % 2 == 0
+                rdet[i] = g2_ or ""
                 tscen[i] = sc_pace
                 if k == 0 and len(order) > 1:
                     gap[i] = (sc[order[1]] - sc[hid]) * r["dist"]
@@ -2716,6 +2718,36 @@ def time_best_test(hist, horse_names: dict, combo: bool = False, pace: bool = Fa
     p30 = o["p30"]
     band = (p30 > 1) & (p30 <= 21)
     scope = ~np.isnan(best)
+    if midshape:  # Harry 21 Dec: MIDFIELD runners at one track shape + a good weight-adjusted time
+        bst = np.zeros(n, np.int8)
+        idx_ = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+        try:
+            for d_, hid_, hn_, st_r in db.execute(
+                    "SELECT pr.date, ru.horse_id, ru.horse, pn.sty FROM pace_runners pn JOIN pace_races pr"
+                    " USING(race_id) JOIN runs ru ON ru.race_id = pn.race_id AND ru.horse_id = pn.horse_id"):
+                i = idx_.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid_) or _norm(hn_ or "")))
+                if i is not None:
+                    bst[i] = st_r
+        except Exception:  # noqa: BLE001 - run rules --pacebase first
+            pass
+        check = {"sharp-undulating": "sharp-flat", "sharp-flat": "sharp-undulating",
+                 "galloping-flat": "galloping-undulating", "galloping-undulating": "galloping-flat"}.get(midshape, "")
+        b = (p30 > 1) & (p30 <= 51) & (bst == 3)
+        out = [f"MIDFIELD + GOOD WEIGHT-ADJUSTED TIME - {midshape} tracks (check: {check}) · midfield = usual position "
+               "in its last 6 runs · time = best figure in its last 5 timed runs (past year), weight-adjusted, "
+               "walk-forward standards · ranked within today's race · jumps · up to 50/1 · CLV v BSP",
+               f"  midfield runners here with a time figure: {(b & (rdet == midshape) & (rank > 0)).sum()}"]
+        for lab, m in (("midfield, ALL (reference)", b),
+                       ("MIDFIELD + QUICKEST at similar tracks (THE IDEA)", b & (ranksim == 1)),
+                       ("midfield + top 3 at similar tracks", b & (ranksim >= 1) & (ranksim <= 3)),
+                       ("midfield + quickest on ANY track", b & (rank == 1)),
+                       ("midfield + top 3 on any track", b & (rank >= 1) & (rank <= 3)),
+                       ("midfield, NOT top 3 on any track", b & (rank > 3))):
+            out.append(f"\n{lab}:")
+            out.append(ln(m & (rdet == midshape), f"  {midshape}", years=True, minn=30))
+            out.append(ln(m & (rdet == check), f"  {check} (check)", years=True, minn=30))
+        out.append(f"\n  ({time.time() - t0:.0f}s)")
+        return "\n".join(x for x in out if x)
     if strongrun:  # Harry 21 Dec: GOOD TIMES IN STRONG-PACE RACES at similar tracks (times from truly-run races)
         yr = np.asarray(o["day"]) // 10000
         hb2_ = hb2
