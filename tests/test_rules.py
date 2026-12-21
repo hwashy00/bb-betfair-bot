@@ -410,3 +410,38 @@ def test_bb_price_10am_swaps_price(tmp_path, monkeypatch):
     assert steam.load(h.db, {})["p30"][0] == 5.0
     monkeypatch.setenv("BB_PRICE", "10am")
     assert steam.load(h.db, {})["p30"][0] == 7.0
+
+
+def test_feature_table_no_lookahead(tmp_path):
+    import sqlite3, datetime
+    from bbbot.bfhist import _ensure
+    from bbbot.factors import SCHEMA
+    from bbbot.history import History
+    from bbbot import featuretable
+    h = History(str(tmp_path / "h.sqlite"))
+    _ensure(h.db)
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    # horse A: 3 runs at Fontwell (sharp-undulating): 1st, PU, 2nd; then today
+    days = ["2016-01-10", "2016-03-01", "2016-06-15", "2016-07-01"]
+    for k, d in enumerate(days):
+        h.db.execute("INSERT INTO races2 (race_id,date,off,course,type,hcap,going,dist,cls) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (f"R{k}", d, "1:00", "Fontwell", "Hurdle", 1, "Soft", 18, "Class 4"))
+        res = [(1, 0), (None, 1), (2, 0), (1, 0)][k]
+        h.db.execute("INSERT INTO runs (race_id,horse_id,horse,pos,nf,ovr,wt,age,rating) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (f"R{k}", "A", "Aaa", res[0], res[1], 0 if res[0] == 1 else 3, 150, 6, 100 + k))
+        h.db.execute("INSERT INTO runs (race_id,horse_id,horse,pos,nf,ovr,wt,age,rating) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (f"R{k}", f"B{k}", f"Bbb{k}", 2 if res[0] == 1 else 1, 0, 2, 160, 7, 110))
+    h.db.commit()
+    fp = str(tmp_path / "f.sqlite")
+    r = featuretable.build(h.db, fp, {}, progress=None)
+    assert r["rows"] == 8
+    con = sqlite3.connect(fp)
+    row = con.execute("SELECT pos1,pos2,pos3,dnf3,lto_won,n_jumps,shp_runs,shp_w,go_runs,days_off,last_firstback,"
+                      "won,rating_chg2 FROM features WHERE race_id='R3' AND horse_id='A'").fetchone()
+    # last 3 before today (newest first): 2, PU(99), 1 · not LTO winner · 3 jumps runs · all at this shape, 1 win
+    assert row[:9] == (2, 99, 1, 1, 0, 3, 3, 1, 3)
+    assert row[9] == 16 and row[10] == 1 and row[11] == 1 and row[12] == 2.0
+    first = con.execute("SELECT n_jumps, pos1, days_off FROM features WHERE race_id='R0' AND horse_id='A'").fetchone()
+    assert first == (0, None, None)   # nothing known before its first run
+    assert "FACTOR TABLE" in featuretable.summary(fp)
