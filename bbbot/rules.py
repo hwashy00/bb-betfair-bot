@@ -4276,6 +4276,7 @@ def bad_but_quick_test(hist, horse_names: dict) -> str:
                    ("bad last 3, NONE good on the clock", b & (ngood == 0) & (ntimed >= 2)),
                    ("bad last 3, ONE good on the clock", b & (ngood == 1)),
                    ("THE RULE: bad last 3, 2 OR 3 good on the clock", b & (ngood >= 2)),
+                   ("JUDGED (21 Dec): bad last 3, AT LEAST ONE good on the clock", b & (ngood >= 1)),
                    ("  ... all 3 good on the clock", b & (ngood == 3)),
                    ("THE RULE, 4/1-20/1 only", b & (ngood >= 2) & (p30 > 5) & (p30 <= 21))):
         out.append(f"\n{lab}:")
