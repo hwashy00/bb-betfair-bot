@@ -3977,3 +3977,82 @@ def georges_test(hist, horse_names: dict) -> str:
         out.append(ln(m & held, "  HELD-BACK", minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def two_bad_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec: TWO BAD RUNS (4th or worse / didn't finish in both of its last 2 jumps runs) at the BIGGER prices -
+    outside the first 3 in the betting - and is there a HIDDEN EXCUSE for the bad runs? Jumps 2016-26, decision price
+    = the report price (10am with BB_PRICE=10am), test v HALF the tracks held back. Every line shows CLV v Betfair SP."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    p30 = o["p30"]
+    mk = np.asarray(o["mkt"])
+    rank = np.zeros(n, np.int16)
+    prev, r_ = None, 0
+    for i in np.lexsort((np.where(p30 > 1, p30, 1e9), mk)):
+        if mk[i] != prev:
+            prev, r_ = mk[i], 0
+        if p30[i] > 1:
+            r_ += 1
+            rank[i] = r_
+    GO = {"good": 0, "soft": 1, "heavy": 2}
+    jumps, bad2, held = np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
+    ex = {k: np.zeros(n, bool) for k in ("dnf", "firstback", "newchaser", "classdrop", "trip", "ground", "track")}
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        for k in range(2, len(jr)):
+            a, b, now = jr[k - 2], jr[k - 1], jr[k]
+            i = idx.get((int(now[3].replace("-", "")), now[4]))
+            if i is None:
+                continue
+            jumps[i] = True
+            held[i] = int(hashlib.md5(races[now[1]][6].encode()).hexdigest(), 16) % 2 == 0
+            if (a[2] is not None and a[2] <= 3) or (b[2] is not None and b[2] <= 3):
+                continue
+            bad2[i] = True
+            ra, rb, rt = races[a[1]], races[b[1]], races[now[1]]
+            ex["dnf"][i] = a[2] is None or b[2] is None
+            ex["firstback"][i] = b[0] - a[0] >= 60 or (k >= 3 and a[0] - jr[k - 3][0] >= 60)
+            if rt[2] == "C":
+                ex["newchaser"][i] = sum(1 for x in jr[:k] if races[x[1]][2] == "C") <= 3 and \
+                    any(races[x[1]][2] == "H" for x in jr[:k])
+            ex["classdrop"][i] = bool(rt[1] and ra[1] and rb[1] and rt[1] > max(ra[1], rb[1]))
+            dt = float(rt[8] or 0)
+            ex["trip"][i] = all(abs(dt - float(r[8] or 0)) >= 2 for r in (ra, rb)) and dt > 0
+            g = GO.get(rt[7])
+            ex["ground"][i] = g is not None and all(GO.get(r[7]) is not None and GO.get(r[7]) != g for r in (ra, rb))
+            ex["track"][i] = bool(rt[5]) and all(r[5] and r[5] != rt[5] for r in (ra, rb))
+    out_top3 = jumps & (rank > 3) & (p30 > 1)
+    anyex = np.zeros(n, bool)
+    for v in ex.values():
+        anyex |= v
+    ln = steam.reporter(o)
+    b1, b2, b3 = (p30 > 5) & (p30 <= 11), (p30 > 11) & (p30 <= 21), (p30 > 21) & (p30 <= 51)
+    upto50 = (p30 > 1) & (p30 <= 51)
+    out = ["TWO BAD RUNS AT BIGGER PRICES - 4th or worse / didn't finish in BOTH last 2 jumps runs · OUTSIDE the first 3 "
+           "in the betting · jumps 2016-26 · test v HALF the tracks held back · CLV = price taken v Betfair SP",
+           "  hidden excuse = the bad runs: a DNF · one was first back after 60+ days · today a NEW CHASER · today a "
+           "CLASS DROP below both · today's trip 2f+ different from BOTH · ground different from BOTH · track type "
+           "different from BOTH"]
+    for lab, m in (("reference: ALL runners outside the top 3, up to 50/1", out_top3 & upto50),
+                   ("TWO BAD RUNS, 4/1-10/1", out_top3 & bad2 & b1),
+                   ("TWO BAD RUNS, 10/1-20/1", out_top3 & bad2 & b2),
+                   ("TWO BAD RUNS, 20/1-50/1", out_top3 & bad2 & b3),
+                   ("two bad runs, up to 50/1, NO hidden excuse", out_top3 & bad2 & upto50 & ~anyex),
+                   ("  excuse: a DNF in the 2", out_top3 & bad2 & upto50 & ex["dnf"]),
+                   ("  excuse: a bad run was FIRST BACK", out_top3 & bad2 & upto50 & ex["firstback"]),
+                   ("  excuse: NEW CHASER today", out_top3 & bad2 & upto50 & ex["newchaser"]),
+                   ("  excuse: CLASS DROP today", out_top3 & bad2 & upto50 & ex["classdrop"]),
+                   ("  excuse: TRIP different from both", out_top3 & bad2 & upto50 & ex["trip"]),
+                   ("  excuse: GROUND different from both", out_top3 & bad2 & upto50 & ex["ground"]),
+                   ("  excuse: TRACK TYPE different from both", out_top3 & bad2 & upto50 & ex["track"])):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", minn=50))
+        out.append(ln(m & held, "  HELD-BACK", minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

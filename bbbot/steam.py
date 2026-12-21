@@ -397,8 +397,15 @@ def reporter(o: dict):
         upm = sum(1 for mm in mons if r[mon[m] == mm].sum() > 0)
         hold = m & (yr >= 2025)
         h = f" · 2025-26 {pl(hold, price).mean():+.1%} (n{int(hold.sum())})" if hold.sum() >= 50 else ""
+        bs = o.get("bsp")
+        clv = ""
+        if bs is not None:  # Harry 21 Dec: closing line value - the price taken v Betfair SP
+            cm = m & (np.asarray(bs) > 1) & (price > 1)
+            if cm.sum() >= 20:
+                lr = np.log(price[cm] / np.asarray(bs)[cm])
+                clv = f" · CLV v BSP {np.exp(lr.mean()) - 1:+.1%}, beat BSP {(lr > 0).mean():.0%}"
         s = (f"    {lab:46} n{k:<7} {ae}ROI {r.mean():+.1%} · 1 tick worse {r1.mean():+.1%} · winning years "
-             f"{up}/{len(yrs)} · months {upm}/{len(mons)}{h}")
+             f"{up}/{len(yrs)} · months {upm}/{len(mons)}{h}{clv}")
         if years:
             s += "\n      by year: " + " | ".join(f"{yy} {r[yr[m] == yy].mean():+.0%}" for yy in yrs)
         return s
