@@ -4201,3 +4201,85 @@ def proven_bad_test(hist, horse_names: dict) -> str:
         out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def bad_but_quick_test(hist, horse_names: dict) -> str:
+    """Harry 21 Dec: RAN POORLY IN ITS LAST 3 jumps runs (4th or worse / didn't finish in all 3) BUT 2 OF THOSE 3 WERE
+    GOOD FOR TIME - its own finishing time (v the track/trip standard, after the day's going; walk-forward, fitted on
+    earlier years only) at least as quick as an AVERAGE WINNER of that race's class. Looks out of form on the figures,
+    running well on the clock. Jumps, up to 50/1, the report price (10am with BB_PRICE=10am), 2026 locked by the
+    reporter, HALF the tracks held back."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+
+    def secs(t):
+        try:
+            t = str(t).strip()
+            if ":" in t:
+                m_, s_ = t.split(":")
+                return int(m_) * 60 + float(s_)
+            return float(t)
+        except ValueError:
+            return None
+    rows = [r for r in race_time_flags(db, tracks=None, source="careers", walk=True) if r["code"] in ("H", "C")]
+    rows.sort(key=lambda r: (r["day"], r["off"]))
+    hist_: dict = {}   # hid -> [(bad?, good time? True/False/None)] its jumps runs, oldest first
+    ngood = np.full(n, -1, np.int8)   # good-time runs among the last 3 (-1 = not three bad runs)
+    ntimed = np.zeros(n, np.int8)
+    held = np.zeros(n, bool)
+    i_day = 0
+    while i_day < len(rows):
+        day = rows[i_day]["day"][:10]
+        j = i_day
+        while j < len(rows) and rows[j]["day"][:10] == day:
+            j += 1
+        for r in rows[i_day:j]:  # today's runners: were the last 3 all bad, and how many were good on the clock?
+            for rn in r["runners"]:
+                hid = rn.get("horse_id")
+                last3 = hist_.get(hid, [])[-3:]
+                if not hid or len(last3) < 3 or not all(b for b, _g in last3):
+                    continue
+                nm = horse_names.get(hid) or _norm(rn.get("horse") or "")
+                i = idx.get((int(day.replace("-", "")), nm))
+                if i is None:
+                    continue
+                ngood[i] = sum(1 for _b, g in last3 if g)
+                ntimed[i] = sum(1 for _b, g in last3 if g is not None)
+                held[i] = int(hashlib.md5(r["course"].encode()).hexdigest(), 16) % 2 == 0
+        for r in rows[i_day:j]:  # then record today's runs
+            tab = r.get("cls_tab") or {}
+            par = tab.get((r["code"], r.get("cls"))) if r.get("cls") else None
+            for rn in r["runners"]:
+                hid = rn.get("horse_id")
+                if not hid:
+                    continue
+                pos = str(rn.get("position") or "").strip()
+                bad = pos not in ("1", "2", "3")
+                g = None
+                th = secs(rn.get("time"))
+                if th and par is not None and r.get("dev") is not None and pos.isdigit():
+                    raw = r["dev"] + (th / r["dist"] - r["spf"]) - r.get("ga", 0.0)
+                    g = raw <= par
+                hist_.setdefault(hid, []).append((bad, g))
+        i_day = j
+    ln = steam.reporter(o)
+    p30 = o["p30"]
+    b = (ngood >= 0) & (p30 > 1) & (p30 <= 51)
+    out = ["BAD LAST 3, BUT QUICK - 4th or worse / didn't finish in ALL of its last 3 jumps runs · GOOD FOR TIME = own "
+           "time (v standard, after going) as quick as an average WINNER of that race's class · jumps · up to 50/1 · "
+           "HALF the tracks held back · CLV v BSP"]
+    for lab, m in (("reference: bad last 3, ALL", b),
+                   ("bad last 3, NONE good on the clock", b & (ngood == 0) & (ntimed >= 2)),
+                   ("bad last 3, ONE good on the clock", b & (ngood == 1)),
+                   ("THE RULE: bad last 3, 2 OR 3 good on the clock", b & (ngood >= 2)),
+                   ("  ... all 3 good on the clock", b & (ngood == 3)),
+                   ("THE RULE, 4/1-20/1 only", b & (ngood >= 2) & (p30 > 5) & (p30 <= 21))):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", years=True, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", years=True, minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

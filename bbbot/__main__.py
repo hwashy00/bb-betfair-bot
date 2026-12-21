@@ -1696,6 +1696,9 @@ def cmd_rules(cfg: Config) -> None:
             a = sum(ts) / len(ts)
             print(f"    by class: {g:<14} Class {c or '?'}  {len(ts)} races  {int(a // 60)}:{a % 60:05.2f}")
         return
+    if "--badquick" in sys.argv:  # Harry 21 Dec: bad last 3, but 2 of the 3 good on the clock
+        print(rules.bad_but_quick_test(h, horses))
+        return
     if "--provenbad" in sys.argv:  # Harry 21 Dec: two bad runs but proven in the last year + conditions check
         print(rules.proven_bad_test(h, horses))
         return
@@ -3160,6 +3163,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--georges", action="store_true", help="rules: top 3 in the betting, bad last run, steady price")
     ap.add_argument("--twobad", action="store_true", help="rules: two bad runs at bigger prices + hidden excuses")
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
+    ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--examples", action="store_true", help="rules --hiddenform: list the winners")
     ap.add_argument("--split", action="store_true", help="rules --hiddenform: tightened + split by set-up v Rule H")
     ap.add_argument("--profile", action="store_true", help="rules --hiddenform: what changed for winners v losers")
