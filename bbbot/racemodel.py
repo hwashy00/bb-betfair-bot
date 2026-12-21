@@ -28,7 +28,7 @@ LOAD = ("race_id, date, course, shape, code, hcap, pos1, pos2, pos3, dnf3, lto_w
         " last_excused, last_firstback, hot_w, hot_n, days_off, fresh, fresh_runs, fresh_pl, n_jumps, n_hcap, n_code,"
         " shp_runs, shp_w, shp_pl, shp_rw, grp_runs, grp_w, grp_pl, grp_rw, shpgo_runs, shpgo_pl, go_runs, go_w,"
         " go_pl, trip_runs, trip_w, trip_pl, trip_chg, go_chg, cls_chg, age, wt, rating, rating_chg2, sire_sr,"
-        " p10am, bsp, won, field")
+        " p10am, bsp, won, field, p30")
 
 
 def _rate(w, n, prior, k=3.0):
@@ -131,7 +131,9 @@ def _probs(Z, th, starts, n):
 def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 21.0) -> str:
     t0 = time.time()
     con = sqlite3.connect(path)
-    where = " WHERE p10am IS NOT NULL AND p10am > 1 AND shape != ''"
+    # Harry 21 Dec: historic prices are Betfair LAST TRADED prices - stale and noisy at 10am. So the model decides on
+    # the 30-min price (traded within 15 min, busy markets) and every bet is settled at Betfair SP (always backable).
+    where = " WHERE p30 IS NOT NULL AND p30 > 1 AND bsp IS NOT NULL AND bsp > 1 AND shape != ''"
     n_all = con.execute("SELECT COUNT(*) FROM features" + where).fetchone()[0]
     cols = [x.strip() for x in LOAD.split(",")]
     STR = {"race_id", "date", "course", "shape", "code"}
@@ -154,7 +156,7 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
     year = np.array([int(str(d)[:4]) for d in c["date"]])
     shape = c["shape"]
     course = c["course"]
-    p10 = c["p10am"].astype(float)
+    p10 = c["p30"].astype(float)   # the DECISION price: 30 min before the off
     bsp = np.nan_to_num(c["bsp"].astype(float))
     won = np.nan_to_num(c["won"].astype(float))
     field_ = c["field"].astype(float)
@@ -164,7 +166,7 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
         if k not in ("race_id",):
             del c[k]
     held = np.array([int(hashlib.md5(str(x).encode()).hexdigest(), 16) % 2 == 0 for x in course])
-    # keep only races where EVERY runner had a 10am price (4+ runners). Never choose races by who won - the first
+    # keep only races where EVERY runner had a 30-min price and an SP (4+ runners). Never choose races by who won - the first
     # version kept races whose WINNER was priced, which made the priced horses look far better than they were.
     st = np.flatnonzero(np.r_[True, rid[1:] != rid[:-1]])
     sz = np.diff(np.append(st, len(rid)))
@@ -173,16 +175,16 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
     okr = (sz >= 4) & (sz == fld) & (wsum == 1)
     keep = np.repeat(okr, sz)
     inv = 1 / p10
-    q = inv / np.repeat(np.add.reduceat(inv, st), sz)  # the market's chances at 10am, margin removed
+    q = inv / np.repeat(np.add.reduceat(inv, st), sz)  # the market's chances at 30 min, margin removed
     base = np.log(q)
     final = steam.FINAL
     test_years = [2026] if final else list(range(2018, 2026))
-    out = [f"  races used: {int(okr.sum())} of {len(st)} (only races with a 10am price for EVERY runner)",
+    out = [f"  races used: {int(okr.sum())} of {len(st)} (only races with a 30-min price and SP for EVERY runner)",
            ("FINAL CHECK - 2026 priced by models trained on 2016-25" if final else
             "DEVELOPMENT - walk-forward: each year priced by a model trained on the years before it (2026 locked)"),
-           f"OUR OWN ODDS, ONE MODEL PER TRACK SHAPE - starts from the 10am Betfair price, learns how much each "
-           f"factor should move it · value bet = our chance at least {margin:.0%} above the market's 10am chance (margin removed), "
-           f"{maxp - 1:.0f}/1 or shorter · ROI after 2% commission · CLV = 10am price v Betfair SP"]
+           f"OUR OWN ODDS, ONE MODEL PER TRACK SHAPE - starts from the 30-min Betfair price, learns how much each "
+           f"factor should move it · value bet = our chance at least {margin:.0%} above the market's 30-min chance "
+           f"(margin removed), {maxp - 1:.0f}/1 or shorter at 30 min · SETTLED AT BETFAIR SP · ROI after 2% commission"]
     for g, shapes in GROUPS.items():
         if only and only != g:
             continue
@@ -215,10 +217,11 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
             ll_o += float(np.log(np.clip(qt[yt == 1], 1e-9, 1)).sum())
             nraces += len(stt)
             pr = p10[te]
+            sp_ = bsp[te]
             v = (pm >= qt * (1 + margin)) & (pr <= maxp)  # the MODEL disagrees with the market by 10%+
-            for pp, ww, bb, hh in zip(pr[v], yt[v], bsp[te][v], held[te][v]):
+            for pp, ww, bb, hh in zip(sp_[v], yt[v], pr[v], held[te][v]):  # settled at Betfair SP
                 bets_all.append((Y, pp, ww, bb, hh))
-            for pp, ww in zip(pr[pr <= maxp], yt[pr <= maxp]):  # benchmark: back EVERY runner at 10am
+            for pp, ww in zip(sp_[pr <= maxp], yt[pr <= maxp]):  # benchmark: back EVERY runner at SP
                 bench.append((pp, ww))
             bk = np.add.reduceat(1 / pr, stt)
             books.extend(bk.tolist())
@@ -228,10 +231,11 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
         bm = np.array(bench, dtype=float)
         bpl = np.where(bm[:, 1] == 1, (bm[:, 0] - 1) * (1 - steam.COMM), -1.0)
         bka = np.array(books)
-        out.append(f"  BENCHMARK - back EVERY runner at its 10am price (20/1 or shorter): n{len(bm)} ROI {bpl.mean():+.1%}"
-                   f" · 10am book % per race: median {np.median(bka):.0%}, under 100% in {(bka < 1).mean():.0%} of races")
+        out.append(f"  BENCHMARK - back EVERY runner at Betfair SP (20/1 or shorter at 30 min): n{len(bm)} ROI "
+                   f"{bpl.mean():+.1%} · 30-min book % per race: median {np.median(bka):.0%}, under 100% in "
+                   f"{(bka < 1).mean():.0%} of races")
         gain = (ll_m - ll_o) / nraces
-        out.append(f"  knows more than the market? log-likelihood per race v the 10am price alone: {gain:+.4f} "
+        out.append(f"  knows more than the market? log-likelihood per race v the 30-min price alone: {gain:+.4f} "
                    f"({'model better' if gain > 0 else 'market better'}) over {nraces} races")
         if not bets_all:
             out.append("  no value bets")
@@ -244,12 +248,12 @@ def run(path: str, only: str | None = None, margin: float = 0.10, maxp: float = 
                 continue
             pl = np.where(bb[:, 2] == 1, (bb[:, 1] - 1) * (1 - steam.COMM), -1.0)
             pl1 = np.where(bb[:, 2] == 1, (steam.tick_down(bb[:, 1]) - 1) * (1 - steam.COMM), -1.0)
-            okb = bb[:, 3] > 1
+            okb = bb[:, 3] > 1   # col 3 = the 30-min price: did SP drift (+) or shorten (-) from it?
             clv = np.exp(np.log(bb[okb, 1] / bb[okb, 3]).mean()) - 1 if okb.sum() >= 20 else float("nan")
             yrs = sorted(set(bb[:, 0].astype(int)))
             by = " | ".join(f"{y_} {pl[bb[:, 0] == y_].mean():+.0%}" for y_ in yrs)
             out.append(f"  {lab:18} n{len(bb):<6} ROI {pl.mean():+.1%} · 1 tick worse {pl1.mean():+.1%} · winners "
-                       f"{int(bb[:, 2].sum())} · CLV v BSP {clv:+.1%} · winning years "
+                       f"{int(bb[:, 2].sum())} · SP v 30-min price {clv:+.1%} · winning years "
                        f"{sum(1 for y_ in yrs if pl[bb[:, 0] == y_].sum() > 0)}/{len(yrs)}\n      by year: {by}")
         if coef is not None:
             w = coef[1:]
