@@ -107,3 +107,7 @@ def test_one_close_outsider(monkeypatch):
                                  {f"h{r}_{j}": f"n{r}_{j}" for r in range(k) for j in range(5)})
     j = txt.split("JUDGED")[1].split("reference")[0]
     assert "50 winners, 18 expected" in j and "ROI +" in j
+    five = oddshist.oneclose_test(SimpleNamespace(db=db),
+                                  {f"h{r}_{j}": f"n{r}_{j}" for r in range(k) for j in range(5)}, five=True)
+    assert "50 winners" in five.split("JUDGED")[1].split("compare")[0]  # 11 v 10.5 is within 5%
+    assert "(the rest of the same picks): none" in five
