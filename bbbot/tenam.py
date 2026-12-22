@@ -53,6 +53,39 @@ def todo_list(hist_path: str, out) -> tuple[list, int]:
     return [(r, h) for _d, _c, r, h in todo], len(rows) - len(todo)
 
 
+def _pack(odds: list) -> bytes:
+    return zlib.compress(json.dumps(odds, separators=(",", ":")).encode())
+
+
+def _ask(api, rid: str, hid: str, pause: float):
+    """One runner's price history; None if it can't be had, 'refused' if the API turns us away."""
+    for go in range(4):
+        try:
+            return api._get(f"/v1/odds/{rid}/{hid}").get("odds") or []
+        except RuntimeError as e:
+            if "HTTP 401" in str(e) or "HTTP 403" in str(e):
+                return "refused"
+            if "HTTP 404" in str(e):
+                return None
+            wait = 5
+        except (OSError, ValueError):  # connection dropped / half an answer
+            wait = 15
+        time.sleep(wait * (go + 1) if pause and go < 3 else 0)
+    return None
+
+
+def _prices(odds: list, off: str):
+    """(Betfair at 10am, 60 min, 30 min, best bookie at 10am), or None if the off time can't be read."""
+    try:
+        t = datetime.fromisoformat(off)
+    except (TypeError, ValueError):
+        return None
+    loc = t.astimezone(UK)
+    ten = datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK)
+    return (exchange_at(odds, ten), exchange_at(odds, t - timedelta(minutes=60)),
+            exchange_at(odds, t - timedelta(minutes=30)), price_at(odds, ten))
+
+
 def download(hist_path: str, out_path: str, api, pause: float = PAUSE) -> str:
     out = _open(out_path)
     todo, stored = todo_list(hist_path, out)
@@ -65,24 +98,14 @@ def download(hist_path: str, out_path: str, api, pause: float = PAUSE) -> str:
         batch.clear()
     for i, (rid, hid) in enumerate(todo, 1):
         began = time.time()
-        for go in range(4):
-            try:
-                odds = api._get(f"/v1/odds/{rid}/{hid}").get("odds") or []
-                batch.append((rid, hid, zlib.compress(json.dumps(odds, separators=(",", ":")).encode())))
-                break
-            except RuntimeError as e:
-                if "HTTP 401" in str(e) or "HTTP 403" in str(e):
-                    save()
-                    raise SystemExit(f"Racing API refused ({str(e)[:60]})")
-                if "HTTP 404" in str(e) or go == 3:
-                    failed += 1
-                    break
-                time.sleep(5 * (go + 1) if pause else 0)
-            except (OSError, ValueError):  # connection dropped / half an answer
-                if go == 3:
-                    failed += 1
-                    break
-                time.sleep(15 * (go + 1) if pause else 0)
+        odds = _ask(api, rid, hid, pause)
+        if odds == "refused":
+            save()
+            raise SystemExit("Racing API refused the request")
+        if odds is None:
+            failed += 1
+        else:
+            batch.append((rid, hid, _pack(odds)))
         time.sleep(max(0.0, pause - (time.time() - began)))
         if i % 200 == 0:
             save()
@@ -108,15 +131,10 @@ def build(hist_path: str, out_path: str) -> str:
         for rid, hid in keys:  # one short read at a time: the live bot needs to write to this database
             (raw,) = con.execute(f"SELECT raw FROM {table} WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
             o_s, day = off[(rid, hid)]
-            try:
-                t = datetime.fromisoformat(o_s)
-            except (TypeError, ValueError):
+            px = _prices(json.loads(zlib.decompress(raw)), o_s)
+            if px is None:
                 continue
-            loc = t.astimezone(UK)
-            ten = datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK)
-            odds = json.loads(zlib.decompress(raw))
-            rows.append((rid, hid, day, exchange_at(odds, ten), exchange_at(odds, t - timedelta(minutes=60)),
-                         exchange_at(odds, t - timedelta(minutes=30)), price_at(odds, ten)))
+            rows.append((rid, hid, day, *px))
             done.add((rid, hid))
             if len(rows) >= 2000:
                 out.executemany("INSERT OR REPLACE INTO p10 VALUES (?,?,?,?,?,?,?)", rows)
@@ -173,3 +191,40 @@ def proper(hist_db) -> dict:
         return {}
     finally:
         con.close()
+
+
+def fetch(hist_db, api, keys: list, pause: float = PAUSE) -> int:
+    """Get the proper 10am price for just these (race_id, horse_id) runners now, without waiting for the full download
+    (which can carry on alongside). Returns how many are priced."""
+    from pathlib import Path
+    path = next(r[2] for r in hist_db.execute("PRAGMA database_list") if r[1] == "main")
+    out = _open(str(Path(path).parent / "odds10.sqlite"))
+    stored = hist_db.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
+    done = {(r, h) for r, h in out.execute("SELECT race_id, horse_id FROM p10")}
+    todo = [k for k in keys if k not in done]
+    print(f"proper 10am prices: {len(keys)} runners needed, {len(todo)} to work out or fetch", flush=True)
+    for i, (rid, hid) in enumerate(todo, 1):
+        q = "SELECT raw FROM {} WHERE race_id=? AND horse_id=?"
+        r = out.execute(q.format("raw10"), (rid, hid)).fetchone()
+        r = r or (hist_db.execute(q.format("odds_raw"), (rid, hid)).fetchone() if stored else None)
+        off, day = hist_db.execute("SELECT off, date FROM races2 WHERE race_id=?", (rid,)).fetchone()
+        if r:
+            odds = json.loads(zlib.decompress(r[0]))
+        else:
+            began = time.time()
+            odds = _ask(api, rid, hid, pause)
+            if odds == "refused":
+                raise SystemExit("Racing API refused the request")
+            time.sleep(max(0.0, pause - (time.time() - began)))
+            if odds is None:
+                continue
+            out.execute("INSERT OR REPLACE INTO raw10 VALUES (?,?,?)", (rid, hid, _pack(odds)))
+        px = _prices(odds, off)
+        if px:
+            out.execute("INSERT OR REPLACE INTO p10 VALUES (?,?,?,?,?,?,?)", (rid, hid, str(day)[:10], *px))
+        out.commit()  # every runner: never holds the file against the full download
+        if i % 50 == 0:
+            print(f"  {i}/{len(todo)}", flush=True)
+    n = sum(1 for k in keys if (out.execute("SELECT ex10 FROM p10 WHERE race_id=? AND horse_id=?", k).fetchone() or [0])[0])
+    out.close()
+    return n

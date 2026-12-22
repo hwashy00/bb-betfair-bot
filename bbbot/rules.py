@@ -4935,7 +4935,7 @@ def raider_test(hist, horse_names: dict) -> str:
     return "\n".join(x for x in out if x)
 
 
-def first_handicap_test(hist, horse_names: dict) -> str:
+def first_handicap_test(hist, horse_names: dict, api=None) -> str:
     """Harry 22 Dec (trainer intent 2): FIRST HANDICAP AFTER THREE QUIET RUNS. GB hurdle / chase handicap, Class 4 or
     lower; the horse's first ever handicap over jumps; its last 3 jumps runs (all non-handicaps, necessarily) were all
     unplaced (4th or worse / didn't finish) - the runs that got it a mark. Picked at the 10am price, 20/1 or shorter,
@@ -4951,7 +4951,7 @@ def first_handicap_test(hist, horse_names: dict) -> str:
     races, seqs = _career(db, horse_names)
     n = len(o["won"])
     idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
-    real = tenam.proper(db)
+    keys: dict = {}  # row -> (race_id, horse_id), to price at the proper 10am price
     ex10 = np.zeros(n)
     hc4, first, quiet, longer, rested, held = (np.zeros(n, bool) for _ in range(6))
     for hid, sq in seqs.items():
@@ -4969,12 +4969,18 @@ def first_handicap_test(hist, horse_names: dict) -> str:
                     longer[i] = bool(r[8] and races[L[1]][8] and r[8] - races[L[1]][8] >= 3)
                     rested[i] = now[0] - L[0] >= 60
                     held[i] = int(hashlib.md5(r[6].encode()).hexdigest(), 16) % 2 == 0
-                    ex10[i] = real.get((now[1], hid), 0.0)
+                    if first[i] and quiet[i] and now[3] >= tenam.START:
+                        keys[i] = (now[1], hid)
             hcaps += bool(r[3])
     ln = steam.reporter(o)
     p10, bsp = o["p30"], o["bsp"]
     yr = o["day"] // 10000
     vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    if api is not None:  # Harry 22 Dec: just this rule's horses, now - and never a locked year's
+        tenam.fetch(db, api, [k for i, k in keys.items() if vis[i]])
+    real = tenam.proper(db)
+    for i, k in keys.items():
+        ex10[i] = real.get(k, 0.0)
     b = hc4 & (p10 > 1) & (p10 <= 21) & (bsp > 1)
     rule = first & quiet
     out = ["FIRST HANDICAP AFTER THREE QUIET RUNS - GB hurdle / chase handicaps, Class 4 or lower · first ever handicap "
@@ -5001,6 +5007,9 @@ def first_handicap_test(hist, horse_names: dict) -> str:
         out.append(ln(x & ~held, "  test - paid at 10am", price=ex10, minn=30))
         out.append(ln(x & held, "  HELD-BACK - paid at 10am", price=ex10, minn=30))
         out.append(ln(x, "  both together - paid at 10am", price=ex10, minn=30))
+        wanted = [i for i in keys if vis[i]]
+        out.append(f"  priced: {sum(ex10[i] > 1 for i in wanted)} of {len(wanted)} of the rule's horses had a Betfair "
+                   "price at 10am; the ones over 20/1 are left out" if wanted else "")
     else:
         out.append("\nPAID AT THE PROPER 10am PRICE: not downloaded yet (oddsdl --tenam)")
     out.append(f"\n  ({time.time() - t0:.0f}s)")

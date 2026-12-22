@@ -620,3 +620,18 @@ def test_first_handicap_after_three_quiet_runs(tmp_path, monkeypatch):
     c.close()
     t = rules.first_handicap_test(h, {})
     assert "beat BSP 100%" in t.split("PROPER 10am")[1] and "CLV v BSP +60.0%" in t
+    (tmp_path / "odds10.sqlite").unlink()  # --now: only the rule's own horses are asked for
+    asked = []
+
+    class Api:
+        def _get(self, p):
+            asked.append(p.split("/")[-1])
+            return {"odds": [{"bookmaker": "Betfair Exchange", "history": [
+                {"decimal": "7.0", "changed_at": "2025-01-01T08:00:00+00:00"}]}]}
+    from bbbot import tenam
+    monkeypatch.setattr(tenam, "PAUSE", 0)
+    monkeypatch.setattr(tenam.fetch, "__defaults__", (0,))
+    h.db.execute("UPDATE races2 SET off = date || 'T14:00:00+00:00'")
+    t = rules.first_handicap_test(h, {}, api=Api())
+    assert len(asked) == 120 and all(a[0] == "q" for a in asked)
+    assert "priced: 120 of 120" in t and "CLV v BSP +40.0%" in t
