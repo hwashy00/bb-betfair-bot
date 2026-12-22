@@ -503,3 +503,57 @@ def oneclose_test(hist, horse_names: dict, five: bool = False) -> str:
     block(peers, "reference: the other 6/1-20/1 horses in the SAME races")
     block(loose, "wider net, for the pattern only: within 15%")
     return "\n".join(out)
+
+
+def rule_close_test(hist, horse_names: dict) -> str:
+    """Harry 22 Dec: put 'close to the bookies' ON TOP of a live rule, biggest one first: Rule A (handicap hurdle,
+    shortened 20%+ from 60 to 30 min, 3/1-20/1 at 30 min). Filter: Betfair SP within 10% of the bookies' SP. The
+    filter is only known at the off, so EVERY line is bet at Betfair SP (the 30-min price would be a leak)."""
+    import hashlib
+
+    import numpy as np
+
+    from . import steam
+    from .bftest import _norm
+    o = steam.load(hist.db, horse_names)
+    n = len(o["won"])
+    p30, p60, sp, bsp = o["p30"], o["p60"], o["sp"], o["bsp"]
+    hh = np.char.startswith(o["kind"].astype(str), "Hurdle handicap")
+    both = hh & (sp > 1) & (bsp > 1)
+    s60 = np.where((p60 > 1) & (p30 > 1), p60 / np.where(p30 > 1, p30, 1), 0.0)
+    band = both & (p30 >= 4) & (p30 <= 21) & (s60 > 0)
+    a = band & (s60 >= 1.20)
+    near = np.zeros(n, bool)
+    near[both] = bsp[both] / sp[both] <= 1.10
+    idx = {(int(o["day"][i]), o["name"][i]): i for i in np.flatnonzero(band)}
+    known, held = np.zeros(n, bool), np.zeros(n, bool)
+    for hid, horse, d_, crs in hist.db.execute(
+            "SELECT r.horse_id, r.horse, ra.date, ra.course FROM runs r JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= '2016-01-01'"):
+        i = idx.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
+        if i is not None:
+            known[i] = True
+            held[i] = int(hashlib.md5(str(crs or "").encode()).hexdigest(), 16) % 2 == 0
+    yr = o["day"] // 10000
+    vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    ln = steam.reporter(o)
+    out = ["RULE A + CLOSE TO THE BOOKIES - handicap hurdle, shortened 20%+ from 60 to 30 min, 3/1-20/1 at 30 min · "
+           "filter: Betfair SP within 10% of the bookies' SP (or shorter) · every line bet at Betfair SP · HALF the "
+           "tracks held back"]
+
+    def block(m, lab, years=True):
+        m = m & known
+        v = m & vis
+        if not v.any():
+            out.append(f"\n{lab}: none")
+            return
+        out.append(f"\n{lab} · middle Betfair SP {np.median(bsp[v]):.1f} · {int(o['won'][v].sum())} winners, "
+                   f"{(1 / bsp[v]).sum():.0f} expected from the prices:")
+        out.append(ln(m & ~held, "  test", price=bsp, minn=30, years=years))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, minn=30, years=years))
+
+    block(a, "Rule A as it is, bet at SP")
+    block(a & near, "JUDGED: Rule A + within 10% of the bookies")
+    block(a & ~near, "compare: Rule A, more than 10% bigger than the bookies")
+    block(band & ~(s60 >= 1.20) & near, "reference: NOT steamers, within 10% (does Rule A add anything?)", years=False)
+    return "\n".join(out)

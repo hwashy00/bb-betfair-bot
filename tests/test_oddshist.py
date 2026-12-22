@@ -111,3 +111,29 @@ def test_one_close_outsider(monkeypatch):
                                   {f"h{r}_{j}": f"n{r}_{j}" for r in range(k) for j in range(5)}, five=True)
     assert "50 winners" in five.split("JUDGED")[1].split("compare")[0]  # 11 v 10.5 is within 5%
     assert "(the rest of the same picks): none" in five
+
+
+def test_rule_a_close_to_bookies(monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from bbbot import oddshist, steam
+    k = 800
+    i = np.arange(k)
+    steamer, near = i % 2 == 0, i % 4 < 2
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE runs (race_id, horse_id, horse)")
+    db.execute("CREATE TABLE races2 (race_id, off, date, course, type)")
+    for j in range(k):
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)", (f"r{j}", "", "2025-06-01", f"c{j // 4 % 9}", "Hurdle"))
+        db.execute("INSERT INTO runs VALUES (?,?,?)", (f"r{j}", f"h{j}", f"n{j}"))
+    o = {"won": steamer & near & (i % 8 < 4), "day": np.full(k, 20250601), "p30": np.full(k, 6.0),
+         "p60": np.where(steamer, 8.0, 6.0), "bsp": np.full(k, 5.5), "sp": np.where(near, 5.0, 4.0), "mkt": i,
+         "kind": np.full(k, "Hurdle handicap IRE"), "name": np.array([f"n{j}" for j in range(k)])}
+    monkeypatch.setattr(steam, "load", lambda *a, **kw: o)
+    txt = oddshist.rule_close_test(SimpleNamespace(db=db), {f"h{j}": f"n{j}" for j in range(k)})
+    j = txt.split("JUDGED")[1].split("compare")[0]
+    assert "100 winners, 36 expected" in j and "ROI +" in j and "ROI -" not in j
+    assert "· 0 winners" in txt.split("compare")[1].split("reference")[0]
