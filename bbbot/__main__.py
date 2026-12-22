@@ -1559,9 +1559,9 @@ def cmd_rules(cfg: Config) -> None:
         from . import shorten
         print(shorten.backed_list(str(base / "history.sqlite"), base))
         return
-    if "--hunt2h" in sys.argv:  # Harry 22 Dec: which horses are worth backing 2 hours out? (safe during racing)
+    if "--hunt2h" in sys.argv or "--hunt1h" in sys.argv:  # Harry 22 Dec: worth backing 2h / 1h out? (safe during racing)
         from . import shorten
-        print(shorten.hunt(str(base / "history.sqlite"), base))
+        print(shorten.hunt(str(base / "history.sqlite"), base, 60 if "--hunt1h" in sys.argv else 120))
         return
     if "--besttime" in sys.argv:  # Harry 22 Dec: the earliest time Betfair is worth betting (safe during racing)
         from . import shorten
@@ -3327,6 +3327,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--whole", action="store_true", help="rules --quickback: March-December 2025, both halves")
     ap.add_argument("--raceday", action="store_true", help="rules: one 2025 day of Class 4-5 handicaps, backed v not (--day=)")
     ap.add_argument("--backed", action="store_true", help="rules: list the horses backed most from 10am, Dec 2025")
+    ap.add_argument("--hunt1h", action="store_true", help="rules: --hunt2h at 1 hour before the off")
     ap.add_argument("--hunt2h", action="store_true", help="rules: which horses are worth backing 2 hours before the off")
     ap.add_argument("--besttime", action="store_true", help="rules: the earliest time Betfair prices are fair")
     ap.add_argument("--shorten", action="store_true", help="rules: which horses shorten from the proper 10am price?")

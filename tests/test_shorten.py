@@ -203,3 +203,8 @@ def test_quick_back_month_then_whole(tmp_path):
     assert "Horse0 (WON)" in t and "2nd 14 days ago" in t and "every horse in these races: 4 horses" in t
     w = shorten.quick_back(tmp_path, "2025-03-17", "2026-12-31", both=True)
     assert "within 14 days: 2 horses" in w and w.count("THE RULE: ") == 2 and "within 14 days: 1 horses" in w.split("HELD-BACK")[1]
+
+
+def test_hunt_title_at_one_hour():
+    t = shorten.hunt_report(_hunt_data(3000, True), np.zeros((3000, 10), bool), 60)
+    assert t.startswith("THE 1-HOUR HUNT - which horses are worth backing 1 hour before the off?")

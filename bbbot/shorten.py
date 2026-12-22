@@ -363,7 +363,7 @@ def hunt_report(d: dict, S: np.ndarray, mins: int = 120) -> str:
     tab = sorted(((w[m & ~held].mean(), w[m & held].mean(), k, m) for k, m in F.items()
                   if (m & ~held).sum() >= MIN_N and (m & held).sum() >= MIN_N), key=lambda x: -x[0])
     al = np.ones(len(w), bool)
-    out = [f"THE {mins // 60}-HOUR HUNT - which horses are worth backing {mins // 60} hours before the off? · jumps, 20/1 or "
+    out = [f"THE {mins // 60}-HOUR HUNT - which horses are worth backing {mins // 60} hour{'s' if mins > 60 else ''} before the off? · jumps, 20/1 or "
            "shorter · proper Betfair price then · 'worth' = against Betfair SP after commission (over 0 = a good bet)",
            f"\nEVERY HORSE: n{len(w)} · shortened {short.mean():.0%} · worth: {two(w, al)} · actual profit: {two(pl, al)}",
            f"\nBEST 10 single facts (of {len(tab)}, ranked on the test tracks):"]
