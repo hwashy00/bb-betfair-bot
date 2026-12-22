@@ -441,10 +441,12 @@ def oneclose_mask(mkt, bsp, sp, ok, near: float = 1.10, wide: float = 1.20, lo: 
     return pick, peers
 
 
-def oneclose_test(hist, horse_names: dict) -> str:
+def oneclose_test(hist, horse_names: dict, five: bool = False) -> str:
     """Harry (Nov, tested 22 Dec): most outsiders are way bigger on Betfair than with the bookies, but often ONE in the
     race, around 10/1, is close to the bookies' price - does it run better than its price? At the off: SP v Betfair SP.
-    JUDGED line fixed before running (see oneclose_mask defaults)."""
+    JUDGED line fixed before running (see oneclose_mask defaults).
+    five=True (22 Dec, second look at the same data): the SAME picks split by how close - within 5% of SP or shorter
+    (JUDGED) v 5-10%. A real signal should be clearly stronger in the closer half."""
     import hashlib
 
     import numpy as np
@@ -489,6 +491,14 @@ def oneclose_test(hist, horse_names: dict) -> str:
         out.append(ln(m & ~held, "  test", price=bsp, minn=30, years=True))
         out.append(ln(m & held, "  HELD-BACK", price=bsp, minn=30, years=True))
 
+    if five:
+        near5 = np.zeros(n, bool)
+        near5[ok] = bsp[ok] / sp[ok] <= 1.05
+        out[0] = out[0].replace("THE ONE CLOSE OUTSIDER", "THE ONE CLOSE OUTSIDER, SPLIT BY HOW CLOSE")
+        block(pick & near5, "JUDGED: within 5% of the bookies' SP, or shorter")
+        block(pick & ~near5, "compare: 5-10% bigger than SP (the rest of the same picks)")
+        block(pick, "both together (the last test)")
+        return "\n".join(out)
     block(pick, "JUDGED: the one close outsider")
     block(peers, "reference: the other 6/1-20/1 horses in the SAME races")
     block(loose, "wider net, for the pattern only: within 15%")
