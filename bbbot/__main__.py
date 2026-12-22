@@ -1545,6 +1545,10 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--askprice" in sys.argv:  # Harry 22 Dec: ask for a bigger price on Betfair instead of taking the early one
+        from . import askprice
+        print(askprice.report(askprice.load(str(base / "history.sqlite"), base)))
+        return
     if "--rightcond" in sys.argv:  # Harry 22 Dec: back at the right trip / on the right ground - does the money come?
         from . import conditions, steam as _st1
         print(f"*** {'2026 ONLY - the locked year' if _st1.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
@@ -3336,6 +3340,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
+    ap.add_argument("--askprice", action="store_true", help="rules: ask for a bigger Betfair price early, SP if unmatched")
     ap.add_argument("--rightcond", action="store_true", help="rules: back at the right trip / ground, 1 hour out")
     ap.add_argument("--everything", action="store_true", help="rules: every 2025 result, every pattern, 1 hour out")
     ap.add_argument("--quickback", action="store_true", help="rules: 2nd/3rd last time + back within 14 days (Nov 2025; --whole)")
