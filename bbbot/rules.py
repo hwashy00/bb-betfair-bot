@@ -4933,3 +4933,75 @@ def raider_test(hist, horse_names: dict) -> str:
     out.append(ln(v & held, "  HELD-BACK - paid at 10am", minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def first_handicap_test(hist, horse_names: dict) -> str:
+    """Harry 22 Dec (trainer intent 2): FIRST HANDICAP AFTER THREE QUIET RUNS. GB hurdle / chase handicap, Class 4 or
+    lower; the horse's first ever handicap over jumps; its last 3 jumps runs (all non-handicaps, necessarily) were all
+    unplaced (4th or worse / didn't finish) - the runs that got it a mark. Picked at the 10am price, 20/1 or shorter,
+    settled at Betfair SP; since March 2025 also paid at the PROPER 10am price, with how often it beat SP. Fixed before
+    running. Irish handicaps have no class on file, so they are left out."""
+    import hashlib
+
+    from . import tenam
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    o["p30"] = o["p10"].copy()  # always the 10am-on-the-day price
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    real = tenam.proper(db)
+    ex10 = np.zeros(n)
+    hc4, first, quiet, longer, rested, held = (np.zeros(n, bool) for _ in range(6))
+    for hid, sq in seqs.items():
+        jr = [x for x in sq if races[x[1]][2] in ("H", "C")]
+        hcaps = 0
+        for k, now in enumerate(jr):
+            r = races[now[1]]
+            if r[3] and k >= 3 and (r[1] or 0) >= 8:  # level 8 = Class 4, 9 = Class 5 ...
+                i = idx.get((int(now[3].replace("-", "")), now[4]))
+                if i is not None:
+                    hc4[i] = True
+                    first[i] = hcaps == 0
+                    quiet[i] = all(x[2] is None or x[2] > 3 for x in jr[k - 3:k])
+                    L = jr[k - 1]
+                    longer[i] = bool(r[8] and races[L[1]][8] and r[8] - races[L[1]][8] >= 3)
+                    rested[i] = now[0] - L[0] >= 60
+                    held[i] = int(hashlib.md5(r[6].encode()).hexdigest(), 16) % 2 == 0
+                    ex10[i] = real.get((now[1], hid), 0.0)
+            hcaps += bool(r[3])
+    ln = steam.reporter(o)
+    p10, bsp = o["p30"], o["bsp"]
+    yr = o["day"] // 10000
+    vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    b = hc4 & (p10 > 1) & (p10 <= 21) & (bsp > 1)
+    rule = first & quiet
+    out = ["FIRST HANDICAP AFTER THREE QUIET RUNS - GB hurdle / chase handicaps, Class 4 or lower · first ever handicap "
+           "over jumps · last 3 jumps runs all unplaced · 20/1 or shorter at 10am · bet at Betfair SP · HALF the tracks "
+           "held back"]
+
+    def head(m, lab):
+        v = m & vis
+        w, e = int(o["won"][v].sum()), (1 / bsp[v]).sum() if v.any() else 0.0
+        out.append(f"\n{lab}" + (f" · middle Betfair SP {np.median(bsp[v]):.1f} · {w} winners, {e:.0f} expected "
+                                 f"({w / e - 1:+.0%}):" if v.any() else ":"))
+    for lab, m, yrs in (("reference: every runner in these handicaps (3+ runs)", b, False),
+                        ("JUDGED: first handicap after three quiet runs", b & rule, True),
+                        ("  ... stepping up 3f+ in trip", b & rule & longer, False),
+                        ("  ... first run for 60+ days", b & rule & rested, False),
+                        ("compare: first handicap, but placed in one of its last 3", b & first & ~quiet, False),
+                        ("compare: three quiet runs, NOT its first handicap", b & ~first & quiet, False)):
+        head(m, lab)
+        out.append(ln(m & ~held, "  test", price=bsp, years=yrs, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, years=yrs, minn=50))
+    if real:
+        x = hc4 & rule & (ex10 > 1) & (ex10 <= 21) & (bsp > 1)
+        head(x, "PAID AT THE PROPER 10am PRICE (from March 2025; chosen on it too)")
+        out.append(ln(x & ~held, "  test - paid at 10am", price=ex10, minn=30))
+        out.append(ln(x & held, "  HELD-BACK - paid at 10am", price=ex10, minn=30))
+        out.append(ln(x, "  both together - paid at 10am", price=ex10, minn=30))
+    else:
+        out.append("\nPAID AT THE PROPER 10am PRICE: not downloaded yet (oddsdl --tenam)")
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

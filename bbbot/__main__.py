@@ -1791,6 +1791,9 @@ def cmd_rules(cfg: Config) -> None:
         dt_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--shape=")), "sharp-undulating")
         print(rules.midfield_test(h, horses, dt_))
         return
+    if "--firsthcap" in sys.argv:  # Harry 22 Dec: first handicap after three quiet runs
+        print(rules.first_handicap_test(h, horses))
+        return
     if "--quietmoney" in sys.argv:  # Harry 22 Dec: Rule A steamers with hardly any obvious points
         from . import obvious
         print(obvious.steamer_test(h, horses))
@@ -3282,6 +3285,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--twobad", action="store_true", help="rules: two bad runs at bigger prices + hidden excuses")
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
+    ap.add_argument("--firsthcap", action="store_true", help="rules: first handicap after three quiet runs, 10am")
     ap.add_argument("--quietmoney", action="store_true", help="rules: Rule A steamers split by obvious points")
     ap.add_argument("--tenam", action="store_true", help="oddsdl: proper 10am prices for every jumps runner since Mar 2025")
     ap.add_argument("--obvious", action="store_true", help="rules: points for obvious signs - are those horses too short?")

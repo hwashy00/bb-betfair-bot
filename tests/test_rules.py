@@ -364,6 +364,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "QUICK" in rules.bad_but_quick_test(h, {})
     assert "LATE-DEVELOPING" in rules.late_sire_test(h, {})
     assert "MIDFIELD" in rules.midfield_test(h, {})
+    assert "THREE QUIET RUNS" in rules.first_handicap_test(h, {})
     assert "MILES AWAY" in rules.raider_test(h, {})
     assert "HASN'T TRIED" in rules.bred_untried_test(h, {})
     assert "ONLY RIDE" in rules.lone_ride_test(h, {})
@@ -569,3 +570,53 @@ def test_raider_one_runner_at_a_track_the_trainer_hardly_uses(tmp_path, monkeypa
     assert "80 winners, 32 expected" in t.split("JUDGED")[1].split("\n")[0] and count("JUDGED") == 160
     assert count("(Poets Express type)") == 160
     assert count("compare: 2+ runners") == 160 and count("at a track it DOES use") == 0
+
+
+def test_first_handicap_after_three_quiet_runs(tmp_path, monkeypatch):
+    import re
+    import sqlite3
+
+    import numpy as np
+
+    from bbbot import steam
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    k = 0
+
+    def run(hid, day, hcap, pos, cls="Class 4", course="Exeter"):
+        nonlocal k
+        k += 1
+        h.db.execute("INSERT INTO races2 (race_id, date, off, course, type, hcap, cls, region, dist) VALUES"
+                     " (?,?,?,?,'Hurdle',?,?,'GB',16.0)", (f"r{k}", day, day, course, hcap, cls))
+        h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,?,?,0)", (f"r{k}", hid, hid, pos))
+        return f"r{k}"
+    rows, real = [], []
+    for i in range(120):
+        d = i % 28 + 1
+        day = f"2025-06-{d:02d}"
+        kinds = {"q": ((0, 6), (0, 5), (0, 9)), "p": ((0, 6), (0, 2), (0, 9)), "s": ((1, 6), (0, 5), (0, 9)),
+                 "c": ((0, 6), (0, 5), (0, 9))}  # quiet / placed once / had a handicap / Class 3 today
+        for g, prev in kinds.items():
+            for m, (hc, pos) in enumerate(prev):
+                run(f"{g}{i}", f"2025-0{m + 2}-{d:02d}", hc, pos)
+            rid = run(f"{g}{i}", day, 1, 1, cls="Class 3" if g == "c" else "Class 5", course=f"T{i % 9}")
+            rows.append((day, f"{g}{i}", int(g == "q" and i % 2 == 0)))
+            real.append((rid, f"{g}{i}", day, 8.0))
+    h.db.commit()
+    n = len(rows)
+    o = {"won": np.array([r[2] for r in rows]), "day": np.full(n, 0), "name": np.array([r[1] for r in rows]),
+         "mkt": np.arange(n), "p30": np.zeros(n), "p10": np.full(n, 6.0), "bsp": np.full(n, 5.0)}
+    o["day"] = np.array([int(r[0].replace("-", "")) for r in rows])
+    monkeypatch.setattr(steam, "load", lambda *a, **kw: {**o})
+    cnt = lambda t, lab: sum(int(x) for x in re.findall(r" n(\d+) ", t.split(lab)[1].split("\n\n")[0]))  # noqa: E731
+    t = rules.first_handicap_test(h, {})
+    assert "60 winners, 24 expected" in t.split("JUDGED")[1].split("\n")[0] and cnt(t, "JUDGED") == 120
+    assert cnt(t, "but placed in one") == 120 and cnt(t, "NOT its first handicap") == 120 and "not downloaded yet" in t
+    c = sqlite3.connect(str(tmp_path / "odds10.sqlite"))
+    c.execute("CREATE TABLE p10 (race_id TEXT, horse_id TEXT, day TEXT, ex10 REAL)")
+    c.executemany("INSERT INTO p10 VALUES (?,?,?,?)", real)
+    c.commit()
+    c.close()
+    t = rules.first_handicap_test(h, {})
+    assert "beat BSP 100%" in t.split("PROPER 10am")[1] and "CLV v BSP +60.0%" in t

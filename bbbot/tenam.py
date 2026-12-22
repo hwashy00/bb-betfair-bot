@@ -157,3 +157,19 @@ def check(out, off: dict) -> str:
             s += f" · v best bookie at 10am {np.median(r) - 1:+.0%}"
         lines.append(s)
     return "\n".join(lines)
+
+
+def proper(hist_db) -> dict:
+    """{(race_id, horse_id): Betfair price really on offer at 10am} from odds10.sqlite, or {} if not built yet."""
+    from pathlib import Path
+    path = next((r[2] for r in hist_db.execute("PRAGMA database_list") if r[1] == "main"), "")
+    f = Path(path).parent / "odds10.sqlite" if path else None
+    if not f or not f.exists():
+        return {}
+    con = sqlite3.connect(f"file:{f}?mode=ro", uri=True, timeout=60)
+    try:
+        return {(r, h): p for r, h, p in con.execute("SELECT race_id, horse_id, ex10 FROM p10 WHERE ex10 > 1")}
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        con.close()
