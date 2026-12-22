@@ -182,7 +182,9 @@ def test(hist, commission: float = 0.02) -> str:
                  "30 min before": price_at(odds, off - timedelta(minutes=30)),
                  "10 min before": price_at(odds, off - timedelta(minutes=10))}
         labels = {"core": ["CORE angle"], "core*": ["CORE angle", "CORE ⭐ Class 4 / Ireland"],
-                  "sample": ["baseline sample (other runners)"]}[grp]
+                  "sample": ["baseline sample (other runners)"]}.get(grp)
+        if not labels:  # held-up / Flat downloads are not part of this test
+            continue
         if grp != "sample":
             labels.append(f"CORE × {band}")
         for lab in labels:

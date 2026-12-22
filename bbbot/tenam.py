@@ -1,0 +1,159 @@
+"""Proper 10am prices (Harry 22 Dec: 'anything we do needs to be at 10am prices').
+
+The free Betfair history only has the last price TRADED by 10am (up to an hour old). The Racing API's runner odds carry
+every price CHANGE with its time, Betfair Exchange included, since 17 March 2025. This fetches them for every jumps runner
+and works out the price that was really on offer at 10am.
+
+Everything is written to its own file (odds10.sqlite): history.sqlite is only read, and never held open, because the live
+bot writes to it all afternoon. Resumable - just run it again."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import zlib
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+from .factors import code
+from .livereplay import exchange_at
+from .oddshist import START, price_at
+
+UK = ZoneInfo("Europe/London")
+PAUSE = 0.4  # at least this many seconds from one request to the next: leaves room under the API's 5 a second for the live bot
+
+
+def _open(out_path: str):
+    out = sqlite3.connect(out_path, timeout=60)
+    out.execute("CREATE TABLE IF NOT EXISTS raw10 (race_id TEXT, horse_id TEXT, raw BLOB, PRIMARY KEY (race_id, horse_id))")
+    out.execute("CREATE TABLE IF NOT EXISTS p10 (race_id TEXT, horse_id TEXT, day TEXT, ex10 REAL, ex60 REAL, ex30 REAL,"
+                " best10 REAL, PRIMARY KEY (race_id, horse_id))")
+    out.commit()
+    return out
+
+
+def todo_list(hist_path: str, out) -> tuple[list, int]:
+    """Runners still to fetch - 2025 first (what the tests are built on), bumpers last - and how many are stored."""
+    db = sqlite3.connect(hist_path, timeout=60)
+    try:
+        rows = [(str(d)[:10], code(str(t or "")), r, h) for d, t, r, h in db.execute(
+            "SELECT ra.date, ra.type, ru.race_id, ru.horse_id FROM runs ru JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= ? AND ru.horse_id IS NOT NULL", (START,))]
+        try:
+            have = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM odds_raw")}
+        except sqlite3.OperationalError:
+            have = set()
+    finally:
+        db.close()
+    have |= {(r, h) for r, h in out.execute("SELECT race_id, horse_id FROM raw10")}
+    rows = [x for x in rows if x[1] in ("H", "C", "B")]
+    todo = sorted((x for x in rows if (x[2], x[3]) not in have), key=lambda x: (x[1] == "B", x[0][:4], x[0], x[2]))
+    return [(r, h) for _d, _c, r, h in todo], len(rows) - len(todo)
+
+
+def download(hist_path: str, out_path: str, api, pause: float = PAUSE) -> str:
+    out = _open(out_path)
+    todo, stored = todo_list(hist_path, out)
+    print(f"jumps runners since {START}: {stored} already stored, {len(todo)} to fetch", flush=True)
+    t0, failed, batch = time.time(), 0, []
+
+    def save():
+        out.executemany("INSERT OR REPLACE INTO raw10 VALUES (?,?,?)", batch)
+        out.commit()
+        batch.clear()
+    for i, (rid, hid) in enumerate(todo, 1):
+        began = time.time()
+        for go in range(4):
+            try:
+                odds = api._get(f"/v1/odds/{rid}/{hid}").get("odds") or []
+                batch.append((rid, hid, zlib.compress(json.dumps(odds, separators=(",", ":")).encode())))
+                break
+            except RuntimeError as e:
+                if "HTTP 401" in str(e) or "HTTP 403" in str(e):
+                    save()
+                    raise SystemExit(f"Racing API refused ({str(e)[:60]})")
+                if "HTTP 404" in str(e) or go == 3:
+                    failed += 1
+                    break
+                time.sleep(5 * (go + 1) if pause else 0)
+            except (OSError, ValueError):  # connection dropped / half an answer
+                if go == 3:
+                    failed += 1
+                    break
+                time.sleep(15 * (go + 1) if pause else 0)
+        time.sleep(max(0.0, pause - (time.time() - began)))
+        if i % 200 == 0:
+            save()
+            left = (len(todo) - i) * (time.time() - t0) / i / 60
+            print(f"  {i}/{len(todo)} (~{left:.0f} min left)", flush=True)
+    save()
+    out.close()
+    return f"fetched {len(todo) - failed}, failed {failed} (run it again to retry those)"
+
+
+def build(hist_path: str, out_path: str) -> str:
+    """Work out the prices at 10am / 60 / 30 min from the stored histories, then check them."""
+    out = _open(out_path)
+    db = sqlite3.connect(hist_path, timeout=60)
+    off = {(r, h): (o, str(d)[:10]) for r, h, o, d, t in db.execute(
+        "SELECT ru.race_id, ru.horse_id, ra.off, ra.date, ra.type FROM runs ru JOIN races2 ra USING(race_id)"
+        " WHERE ra.date >= ? AND ru.horse_id IS NOT NULL", (START,)) if code(str(t or "")) in ("H", "C", "B")}
+    done = {(r, h) for r, h in out.execute("SELECT race_id, horse_id FROM p10")}
+
+    def work(con, table):
+        keys = [k for k in con.execute(f"SELECT race_id, horse_id FROM {table}").fetchall() if k in off and k not in done]
+        rows = []
+        for rid, hid in keys:  # one short read at a time: the live bot needs to write to this database
+            (raw,) = con.execute(f"SELECT raw FROM {table} WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
+            o_s, day = off[(rid, hid)]
+            try:
+                t = datetime.fromisoformat(o_s)
+            except (TypeError, ValueError):
+                continue
+            loc = t.astimezone(UK)
+            ten = datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK)
+            odds = json.loads(zlib.decompress(raw))
+            rows.append((rid, hid, day, exchange_at(odds, ten), exchange_at(odds, t - timedelta(minutes=60)),
+                         exchange_at(odds, t - timedelta(minutes=30)), price_at(odds, ten)))
+            done.add((rid, hid))
+            if len(rows) >= 2000:
+                out.executemany("INSERT OR REPLACE INTO p10 VALUES (?,?,?,?,?,?,?)", rows)
+                out.commit()
+                rows.clear()
+        out.executemany("INSERT OR REPLACE INTO p10 VALUES (?,?,?,?,?,?,?)", rows)
+        out.commit()
+    work(out, "raw10")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone():
+        work(db, "odds_raw")
+    db.close()
+    txt = check(out, off)
+    out.close()
+    return txt
+
+
+def check(out, off: dict) -> str:
+    """Are the prices believable? A real set of back prices can't add up to under 100%. No results are looked at."""
+    got = {(r, h): (d, e, b) for r, h, d, e, b in out.execute("SELECT race_id, horse_id, day, ex10, best10 FROM p10")}
+    lines = ["PROPER 10am PRICES - every jumps runner since 17 March 2025"]
+    races: dict = {}
+    for k in off:
+        races.setdefault(k[0], []).append(got.get(k))
+    for y in ("2025", "2026"):
+        ks = [k for k, v in off.items() if v[1][:4] == y]
+        if not ks:
+            continue
+        ex = sum(1 for k in ks if k in got and got[k][1])
+        full = [sum(1 / g[1] for g in v) for r, v in races.items() if len(v) > 1 and all(g and g[1] for g in v)
+                and v[0][0][:4] == y]
+        r = [got[k][1] / got[k][2] for k in ks if k in got and got[k][1] and got[k][2]]
+        s = (f"  {y}: {len(ks)} runners · history stored {sum(k in got for k in ks) / len(ks):.0%} · Betfair price at 10am "
+             f"{ex / len(ks):.0%}")
+        if full:
+            s += (f" · {len(full)} races fully priced, middle book {np.median(full):.1%}, under 100% in "
+                  f"{np.mean(np.array(full) < 1):.0%}")
+        if r:
+            s += f" · v best bookie at 10am {np.median(r) - 1:+.0%}"
+        lines.append(s)
+    return "\n".join(lines)

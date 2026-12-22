@@ -1097,6 +1097,14 @@ def cmd_oddsdl(cfg: Config) -> None:
     from .pace import RacingApi
 
     base = Path(cfg.db_path).resolve().parent
+    if "--tenam" in sys.argv:  # Harry 22 Dec: proper 10am prices for every jumps runner (own file; never locks history)
+        from . import tenam
+        hp, op = str(base / "history.sqlite"), str(base / "odds10.sqlite")
+        if "--check" not in sys.argv:
+            print(tenam.download(hp, op, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")), flush=True)
+        print(tenam.build(hp, op))
+        print("FINISHED")
+        return
     h = History(str(base / "history.sqlite"))
     if "--test" in sys.argv:
         print(oddshist.test(h))
@@ -3275,6 +3283,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--quietmoney", action="store_true", help="rules: Rule A steamers split by obvious points")
+    ap.add_argument("--tenam", action="store_true", help="oddsdl: proper 10am prices for every jumps runner since Mar 2025")
     ap.add_argument("--obvious", action="store_true", help="rules: points for obvious signs - are those horses too short?")
     ap.add_argument("--raider", action="store_true", help="rules: one runner at a track the trainer hardly uses, 10am")
     ap.add_argument("--untried", action="store_true", help="rules: bred for ground/trip it has not tried, 10am price")
