@@ -71,3 +71,39 @@ def test_avg_price_and_gap_test(monkeypatch):
     j = txt.split("JUDGED")[1].split("---")[0]
     assert "cross-check" in j and "ROI +" in j and "ROI -" not in j  # the planted winners are the 50%-bigger ones
     assert "exchange 0-10% bigger" in txt and "20-30% bigger" not in txt
+
+
+def test_one_close_outsider(monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from bbbot import oddshist, steam
+    #        fav  close  the rest        two close: no pick     close one too short: no pick
+    bsp = np.array([3.0, 11, 13, 15, 26, 3.0, 11, 11, 15, 26, 28, 3.0, 13, 15, 26, 30])
+    sp = np.array([2.9, 10.5, 10, 11, 17, 2.9, 10.5, 10.5, 11, 17, 18, 2.9, 10, 11, 17, 20])
+    mkt = np.array(["a"] * 5 + ["b"] * 6 + ["c"] * 5)
+    pick, peers = oddshist.oneclose_mask(mkt, bsp, sp, np.ones(16, bool))
+    assert list(np.flatnonzero(pick)) == [1] and list(np.flatnonzero(peers)) == [2, 3]
+    ok = np.ones(16, bool)
+    ok[4] = False  # a runner with a price missing: the race is left out
+    assert not oddshist.oneclose_mask(mkt, bsp, sp, ok)[0].any()
+
+    k = 200
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE runs (race_id, horse_id, horse)")
+    db.execute("CREATE TABLE races2 (race_id, off, date, course, type)")
+    for r in range(k):
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)", (f"r{r}", "", "2025-06-01", f"c{r % 9}", "Hurdle"))
+        for j in range(5):
+            db.execute("INSERT INTO runs VALUES (?,?,?)", (f"r{r}", f"h{r}_{j}", f"n{r}_{j}"))
+    won = np.array([(j == 1) if r % 4 == 0 else (j == 0) for r in range(k) for j in range(5)])
+    b5 = np.tile(bsp[:5], k)
+    o = {"won": won, "day": np.full(5 * k, 20250601), "p30": b5, "bsp": b5, "sp": np.tile(sp[:5], k),
+         "mkt": np.repeat(np.arange(k), 5), "name": np.array([f"n{r}_{j}" for r in range(k) for j in range(5)])}
+    monkeypatch.setattr(steam, "load", lambda *a, **kw: o)
+    txt = oddshist.oneclose_test(SimpleNamespace(db=db),
+                                 {f"h{r}_{j}": f"n{r}_{j}" for r in range(k) for j in range(5)})
+    j = txt.split("JUDGED")[1].split("reference")[0]
+    assert "50 winners, 18 expected" in j and "ROI +" in j

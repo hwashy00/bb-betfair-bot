@@ -1726,6 +1726,10 @@ def cmd_rules(cfg: Config) -> None:
             print(f"built {res['rows']} rows from {res['races']} jumps races in {res['secs']:.0f}s -> {res['path']}")
         print(featuretable.summary(fp))
         return
+    if "--oneclose" in sys.argv:  # Harry 22 Dec: the one outsider close to the bookies' price
+        from . import oddshist
+        print(oddshist.oneclose_test(h, horses))
+        return
     if "--avggap" in sys.argv:  # Harry 22 Dec: average bookie price v exchange, big differences
         from . import oddshist
         print(oddshist.avggap_test(h, horses))
@@ -3229,6 +3233,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--life", action="store_true", help="rules: first sign of life after bad runs")
     ap.add_argument("--anysp", action="store_true", help="rules --life --fitness: no last-SP condition")
     ap.add_argument("--fitness", action="store_true", help="rules --life: fitness pattern, same track")
+    ap.add_argument("--oneclose", action="store_true", help="rules: the one outsider priced close to the bookies")
     ap.add_argument("--avggap", action="store_true", help="rules: bookies (SP) v exchange (BSP) at the off, big gaps, 2025")
     ap.add_argument("--exbook", action="store_true", help="rules: exchange v bookie price, held-up horses")
     ap.add_argument("--features", action="store_true", help="rules: build the factor table (model step 1)")

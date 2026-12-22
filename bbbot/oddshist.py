@@ -414,3 +414,82 @@ def avggap_test(hist, horse_names: dict, year: int = 2025) -> str:
     for lo, hi, lab in GAP_BANDS:
         block(b & (ratio >= lo) & (ratio < hi), lab)
     return "\n".join(out)
+
+
+def oneclose_mask(mkt, bsp, sp, ok, near: float = 1.10, wide: float = 1.20, lo: float = 7.0, hi: float = 21.0):
+    """(pick, peers). pick = the ONE outsider in the race (BSP lo-hi) whose BSP is within `near` of the bookies' SP
+    while the other outsiders (3+ of them, BSP lo or bigger) are typically `wide`+ bigger. peers = the other runners
+    in the same races and the same price range. mkt must be grouped by race; every runner needs both prices."""
+    import numpy as np
+    n = len(mkt)
+    pick, peers = np.zeros(n, bool), np.zeros(n, bool)
+    st = np.flatnonzero(np.r_[True, mkt[1:] != mkt[:-1]])
+    for a, z in zip(st, np.append(st[1:], n)):
+        if not ok[a:z].all():
+            continue
+        r, x = bsp[a:z] / sp[a:z], bsp[a:z]
+        out = x >= lo
+        close = np.flatnonzero(out & (r <= near))
+        if len(close) != 1 or x[close[0]] > hi:
+            continue
+        rest = out.copy()
+        rest[close[0]] = False
+        if rest.sum() < 3 or np.median(r[rest]) < wide:
+            continue
+        pick[a + close[0]] = True
+        peers[a:z] = rest & (x <= hi)
+    return pick, peers
+
+
+def oneclose_test(hist, horse_names: dict) -> str:
+    """Harry (Nov, tested 22 Dec): most outsiders are way bigger on Betfair than with the bookies, but often ONE in the
+    race, around 10/1, is close to the bookies' price - does it run better than its price? At the off: SP v Betfair SP.
+    JUDGED line fixed before running (see oneclose_mask defaults)."""
+    import hashlib
+
+    import numpy as np
+
+    from . import steam
+    from .bftest import _norm
+    o = steam.load(hist.db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    jumps, held = np.zeros(n, bool), np.zeros(n, bool)
+    side: dict[str, bool] = {}
+    for hid, horse, d_, crs, typ in hist.db.execute(
+            "SELECT r.horse_id, r.horse, ra.date, ra.course, ra.type FROM runs r JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= '2016-01-01'"):
+        i = idx.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
+        if i is None or steam.code(str(typ or "")) == "F":
+            continue
+        c = str(crs or "")
+        if c not in side:
+            side[c] = int(hashlib.md5(c.encode()).hexdigest(), 16) % 2 == 0
+        jumps[i], held[i] = True, side[c]
+    del idx
+    sp, bsp = o["sp"], o["bsp"]
+    ok = jumps & (sp > 1) & (bsp > 1)
+    yr = o["day"] // 10000
+    vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    ln = steam.reporter(o)
+    pick, peers = oneclose_mask(o["mkt"], bsp, sp, ok)
+    loose, _ = oneclose_mask(o["mkt"], bsp, sp, ok, near=1.15)
+    out = ["THE ONE CLOSE OUTSIDER - jumps races at the off · Betfair SP 6/1 to 20/1 and within 10% of the bookies' SP · "
+           "the ONLY outsider in the race that close · 3+ other outsiders, typically 20%+ bigger on Betfair · bet at "
+           "Betfair SP · HALF the tracks held back"]
+
+    def block(m, lab):
+        v = m & vis
+        if not v.any():
+            out.append(f"\n{lab}: none")
+            return
+        exp = (1 / bsp[v]).sum()
+        out.append(f"\n{lab} · middle Betfair SP {np.median(bsp[v]):.1f} · {int(o['won'][v].sum())} winners, "
+                   f"{exp:.0f} expected from the prices:")
+        out.append(ln(m & ~held, "  test", price=bsp, minn=30, years=True))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, minn=30, years=True))
+
+    block(pick, "JUDGED: the one close outsider")
+    block(peers, "reference: the other 6/1-20/1 horses in the SAME races")
+    block(loose, "wider net, for the pattern only: within 15%")
+    return "\n".join(out)
