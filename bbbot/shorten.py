@@ -236,3 +236,168 @@ def best_time(hist_path: str, base) -> str:
     rows = [rows[i] for i in keep]
     return time_report(np.array(P), np.array([r[3] for r in rows], float), np.array([r[4] for r in rows], float),
                        np.array([r[0] for r in rows]), np.array([r[5] for r in rows], float))
+
+
+# ------------------------------------------------------------------ the 2-hour hunt
+def bookies_at(odds: list, whens: list) -> list:
+    """[(best, average)] of the bookies' latest prices at each moment; (0, 0) unless 3+ are priced."""
+    from .oddshist import _dec, is_exchange
+    got: list = [{} for _ in whens]
+    for o in odds or []:
+        if is_exchange(o.get("bookmaker")):
+            continue
+        b = str(o.get("bookmaker"))
+        for h in o.get("history") or []:
+            p = _dec(h.get("decimal"))
+            try:
+                t = datetime.fromisoformat(h.get("changed_at"))
+            except (TypeError, ValueError):
+                continue
+            if not p:
+                continue
+            for k, w in enumerate(whens):
+                if t <= w and (b not in got[k] or t > got[k][b][0]):
+                    got[k][b] = (t, p)
+    return [(max(v[1] for v in g.values()), sum(v[1] for v in g.values()) / len(g)) if len(g) >= 3 else (0.0, 0.0)
+            for g in got]
+
+
+def load_at(hist_path: str, base, year: int, mins: int = 120) -> dict:
+    """The jumps runners of `year` with Betfair + bookie prices `mins` before the off (now_*) and at 10am (am_*, only if
+    10am had already passed by then)."""
+    import json
+    import zlib
+    from datetime import timedelta
+
+    from .tenam import START, UK
+    con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
+    cols = ["race_id", "horse_id", "date", "off", "course", "shape", "going5", "code", "hcap", "field", "horse", "pos1",
+            "pos2", "pos3", "dnf3", "last_ranwell", "last_topweight", "last_excused", "days_off", "n_jumps", "n_hcap",
+            "n_code", "shp_runs", "shp_w", "go_runs", "go_w", "trip_runs", "trip_w", "trip_chg", "go_chg", "cls_chg",
+            "age", "rating_chg2", "bsp", "won"]
+    rows = con.execute(f"SELECT {', '.join(cols)} FROM features WHERE date >= ? AND date < ? AND bsp > 1",
+                       (max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
+    con.close()
+    raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
+    hist = sqlite3.connect(hist_path, timeout=60)
+    old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
+    keep, px = [], []
+    for i, row in enumerate(rows, 1):
+        if i % 5000 == 0:
+            print(f"  {i}/{len(rows)}", flush=True)
+        r = raw.execute("SELECT raw FROM raw10 WHERE race_id=? AND horse_id=?", row[:2]).fetchone()
+        if not r and old:
+            r = hist.execute("SELECT raw FROM odds_raw WHERE race_id=? AND horse_id=?", row[:2]).fetchone()
+        try:
+            t = datetime.fromisoformat(str(row[3]))
+        except ValueError:
+            continue
+        if not r or not t.tzinfo:
+            continue
+        loc = t.astimezone(UK)
+        now, ten = t - timedelta(minutes=mins), datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK)
+        odds = json.loads(zlib.decompress(r[0]))
+        line = exchange_line(odds)
+        e = [next((p for q, p in reversed(line) if q <= w), 0.0) for w in (now, ten)]
+        (b1, a1), (b0, a0) = bookies_at(odds, [now, ten])
+        if not 1 < e[0] <= 21:
+            continue
+        am = ten < now
+        keep.append(row)
+        px.append((e[0], b1, a1, e[1] if am else 0.0, b0 if am else 0.0, a0 if am else 0.0))
+    raw.close()
+    hist.close()
+    text = {"race_id", "horse_id", "date", "off", "course", "shape", "code", "horse"}
+    d = {c: np.array([r[k] for r in keep], dtype=object) if c in text else
+         np.array([np.nan if r[k] is None else r[k] for r in keep], dtype=float) for k, c in enumerate(cols)}
+    P = np.array(px, float).reshape(-1, 6)
+    P[P <= 1] = np.nan
+    for k, c in enumerate(("ex10", "best10", "avg_now", "am_ex", "am_best", "am_avg")):
+        d[c] = P[:, k]  # ex10 / best10 keep their names so facts() can be used as it is: here they are the prices NOW
+    return d
+
+
+def money_facts(d: dict) -> dict:
+    bf, bk = d["am_ex"] / d["ex10"], d["am_avg"] / d["avg_now"]
+    return {"Betfair already 10%+ shorter than at 10am": bf >= 1.10, "Betfair 10%+ bigger than at 10am": bf <= 0.90,
+            "bookies already 10%+ shorter than at 10am": bk >= 1.10, "bookies 10%+ bigger than at 10am": bk <= 0.90,
+            "bookies have cut it, Betfair hasn't": (bk >= 1.05) & (bf < 1.05),
+            "Betfair 10%+ bigger than the AVERAGE bookie": d["ex10"] / d["avg_now"] >= 1.10}
+
+
+def design(d: dict, F: dict) -> tuple:
+    """Every fact (0/1) plus the money signals as numbers."""
+    def lg(a, b):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.nan_to_num(np.clip(np.log(a / b), -0.6, 0.6))
+    lp = np.log(d["ex10"])
+    num = {"size of the gap to the best bookie": lg(d["ex10"], d["best10"]), "size of the gap to the average bookie":
+           lg(d["ex10"], d["avg_now"]), "how far Betfair has moved since 10am": lg(d["am_ex"], d["ex10"]),
+           "how far the bookies have moved since 10am": lg(d["am_avg"], d["avg_now"]), "the price": lp,
+           "gap to the average bookie x price": lg(d["ex10"], d["avg_now"]) * lp}
+    names = list(F) + list(num)
+    X = np.column_stack([np.asarray(m, float) for m in F.values()] + list(num.values()))
+    return names, X
+
+
+def ridge(X: np.ndarray, y: np.ndarray, lam: float = 200.0) -> tuple:
+    mu, sd = X.mean(axis=0), X.std(axis=0)
+    sd[sd == 0] = 1.0
+    Z = (X - mu) / sd
+    return np.linalg.solve(Z.T @ Z + lam * np.eye(Z.shape[1]), Z.T @ (y - y.mean())), y.mean(), mu, sd
+
+
+def hunt_report(d: dict, S: np.ndarray, mins: int = 120) -> str:
+    held = np.array([int(hashlib.md5(str(c).encode()).hexdigest(), 16) % 2 == 0 for c in d["course"]], bool)
+    w = worth(d["ex10"], d["bsp"])
+    pl = np.where(d["won"] == 1, (d["ex10"] - 1) * (1 - COMM), -1.0)
+    short = d["bsp"] < d["ex10"]
+    F = {k.replace(" at 10am", "").replace("10am price", "price"): v for k, v in facts(d, S).items()}
+    F.update(money_facts(d))
+    F = {k: np.asarray(v, bool) for k, v in F.items()}
+
+    def two(x, m):
+        a, b = m & ~held, m & held
+        f = lambda q: f"{x[q].mean():+.1%}" if q.sum() >= 30 else "few"  # noqa: E731
+        return f"test {f(a)}, held-back {f(b)}"
+    tab = sorted(((w[m & ~held].mean(), w[m & held].mean(), k, m) for k, m in F.items()
+                  if (m & ~held).sum() >= MIN_N and (m & held).sum() >= MIN_N), key=lambda x: -x[0])
+    al = np.ones(len(w), bool)
+    out = [f"THE {mins // 60}-HOUR HUNT - which horses are worth backing {mins // 60} hours before the off? · jumps, 20/1 or "
+           "shorter · proper Betfair price then · 'worth' = against Betfair SP after commission (over 0 = a good bet)",
+           f"\nEVERY HORSE: n{len(w)} · shortened {short.mean():.0%} · worth: {two(w, al)} · actual profit: {two(pl, al)}",
+           f"\nBEST 10 single facts (of {len(tab)}, ranked on the test tracks):"]
+    out += [f"  {k}\n     n{int(m.sum())} · shortened {short[m].mean():.0%} · worth: {two(w, m)}" for _a, _b, k, m in tab[:10]]
+    names, X = design(d, F)
+    pred, coef = np.zeros(len(w)), []
+    for fit, use in ((~held, held), (held, ~held)):  # each half is scored ONLY by what was learnt on the other half
+        c, y0, mu, sd = ridge(X[fit], w[fit])
+        pred[use] = y0 + ((X[use] - mu) / sd) @ c
+        coef.append(c)
+    out.append("\nALL OF IT PUT TOGETHER - each half of the tracks is scored only by what was learnt on the other half:")
+    for lo, hi, lab in ((-9, -0.2, "rated a bad bet (-20% or worse)"), (-0.2, -0.1, "rated -20% to -10%"),
+                        (-0.1, 0, "rated -10% to 0"), (0, 0.05, "rated 0 to +5%"), (0.05, 9, "rated +5% or better")):
+        m = (pred >= lo) & (pred < hi)
+        if m.any():
+            out.append(f"  {lab}: n{int(m.sum())} · shortened {short[m].mean():.0%} · worth: {two(w, m)} · actual profit: "
+                       f"{two(pl, m)}")
+    m = pred >= 0
+    out.append("\nJUDGED: everything rated 0 or better (needs worth AND actual profit over 0 on both halves):")
+    out.append(f"  n{int(m.sum())} · shortened {short[m].mean():.0%} · middle price {np.median(d['ex10'][m]):.1f} · worth: "
+               f"{two(w, m)} · actual profit: {two(pl, m)}" if m.any() else "  nothing was rated 0 or better")
+    same = np.sign(coef[0]) == np.sign(coef[1])
+    order = np.argsort(-np.minimum(np.abs(coef[0]), np.abs(coef[1])) * same)[:8]
+    out.append("\nWHAT IT LEANS ON MOST (agreed by both halves): " + " · ".join(
+        f"{names[k]} ({'good' if coef[0][k] > 0 else 'bad'})" for k in order if same[k]))
+    return "\n".join(out)
+
+
+def hunt(hist_path: str, base, mins: int = 120) -> str:
+    year = steam.LOCK_YEAR if steam.FINAL else 2025
+    d = load_at(hist_path, base, year, mins)
+    n = len(d["bsp"])
+    if n < 100:
+        return "Not enough price histories yet (oddsdl --tenam)."
+    idx = {(int(str(d["date"][i])[:10].replace("-", "")), _norm(d["horse"][i] or "")): i for i in range(n)}
+    S, _k, _h = obvious.points(sqlite3.connect(hist_path, timeout=60), idx, n, {})
+    return hunt_report(d, S, mins)

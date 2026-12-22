@@ -1,3 +1,4 @@
+from datetime import datetime as datetime_
 import sqlite3
 
 import numpy as np
@@ -80,3 +81,44 @@ def test_best_time_reads_the_price_on_offer_at_each_moment(tmp_path):
     ten, two, half = (t.split(x)[1].split("\n\n")[0] for x in ("\n  10am", "\n  2 hours", "\n  30 min"))
     assert "add up to 133.3%" in ten and "add up to 133.3%" in t.split("\n  3 hours")[1].split("\n\n")[0]
     assert "add up to 100.0%" in two and "worth -1.0%" in two and "actual profit -1.0%" in half
+
+
+def _hunt_data(n, planted, seed=3):
+    rng = np.random.default_rng(seed)
+    nan = np.full(n, np.nan)
+    d = {k: nan.copy() for k in ("going5", "pos1", "pos2", "pos3", "dnf3", "last_ranwell", "last_topweight", "last_excused",
+                                 "days_off", "n_hcap", "n_code", "shp_runs", "shp_w", "go_runs", "go_w", "trip_runs",
+                                 "trip_w", "trip_chg", "go_chg", "cls_chg", "age", "rating_chg2")}
+    d.update(course=np.array([f"T{i % 40}" for i in range(n)], object), shape=np.full(n, "", object),
+             code=np.full(n, "H", object), off=np.full(n, "2025-06-01T14:00:00+00:00", object), hcap=np.ones(n),
+             field=np.full(n, 9.0), n_jumps=np.full(n, 5.0))
+    true = rng.uniform(3, 12, n)
+    gap = rng.uniform(-0.3, 0.25, n)  # Betfair against the bookies, who are right
+    d["ex10"] = np.minimum(true * np.exp(gap if planted else rng.permutation(gap)), 21)
+    d["avg_now"] = d["best10"] = true * (1 if planted else np.exp(gap))
+    d["am_ex"] = d["am_avg"] = d["am_best"] = d["ex10"]
+    d["bsp"] = true * np.exp(rng.normal(0, 0.1, n))
+    d["won"] = (rng.random(n) < 1 / d["bsp"]).astype(float)
+    return d
+
+
+def test_hunt_finds_a_real_signal_and_not_a_fake_one():
+    n = 12000
+    S = np.zeros((n, 10), bool)
+    t = shorten.hunt_report(_hunt_data(n, True), S)
+    j = t.split("JUDGED")[1]
+    assert "worth: test +" in j and "held-back +" in j and "gap to the" in j.split("LEANS ON")[1]
+    fake = _hunt_data(n, False)
+    rng = np.random.default_rng(9)
+    fake["ex10"] = fake["bsp"] * 0.9 * np.exp(rng.normal(0, 0.05, n))  # everything 10% short, nothing to find
+    fake["avg_now"] = fake["best10"] = fake["ex10"] * np.exp(rng.normal(0, 0.1, n))
+    fake["am_ex"] = fake["am_avg"] = fake["ex10"] * np.exp(rng.normal(0, 0.1, n))
+    assert "nothing was rated 0 or better" in shorten.hunt_report(fake, S)
+
+
+def test_bookies_and_no_peeking_at_10am_for_early_races():
+    from datetime import timezone, timedelta
+    t = datetime_(2025, 6, 1, 12, tzinfo=timezone.utc)
+    odds = [{"bookmaker": f"B{k}", "history": [{"decimal": str(4 + k), "changed_at": (t - timedelta(hours=1)).isoformat()},
+                                              {"decimal": "50", "changed_at": (t + timedelta(hours=1)).isoformat()}]} for k in range(3)]
+    assert shorten.bookies_at(odds, [t, t - timedelta(hours=2)]) == [(6.0, 5.0), (0.0, 0.0)]
