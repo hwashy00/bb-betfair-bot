@@ -123,7 +123,7 @@ def build(hist_path: str, out_path: str) -> str:
     db = sqlite3.connect(hist_path, timeout=60)
     off = {(r, h): (o, str(d)[:10]) for r, h, o, d, t in db.execute(
         "SELECT ru.race_id, ru.horse_id, ra.off, ra.date, ra.type FROM runs ru JOIN races2 ra USING(race_id)"
-        " WHERE ra.date >= ? AND ru.horse_id IS NOT NULL", (START,)) if code(str(t or "")) in ("H", "C", "B")}
+        " WHERE ra.date >= ? AND ru.horse_id IS NOT NULL", (START,)).fetchall() if code(str(t or "")) in ("H", "C", "B")}
     done = {(r, h) for r, h in out.execute("SELECT race_id, horse_id FROM p10")}
 
     def work(con, table):

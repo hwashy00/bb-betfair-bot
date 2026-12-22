@@ -45,6 +45,17 @@ def _f(x):
         return None
 
 
+def _by_month(db, sql: str):
+    """Rows in date order, a month at a time, each read finished before it's used: a long open read would stop the live
+    bot saving its prices (it only waits 3 seconds)."""
+    last = str(db.execute("SELECT MAX(date) FROM races2").fetchone()[0] or "")[:7]
+    y, m = 2014, 1
+    while f"{y}-{m:02d}" <= last:
+        a = f"{y}-{m:02d}-01"
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+        yield from db.execute(sql, (a, f"{y}-{m:02d}-01")).fetchall()
+
+
 def points(db, idx: dict, n: int, horse_names: dict) -> tuple:
     """(signs: n x 10 bool, known, held) - one pass over every jumps race in date order."""
     from .courses import _clean
@@ -57,10 +68,10 @@ def points(db, idx: dict, n: int, horse_names: dict) -> tuple:
     tot, at, ride = Counter(), Counter(), Counter()
     tw, jw, fr, fw = Counter(), Counter(), Counter(), Counter()
     clean: dict = {}
-    q = db.execute(
+    q = _by_month(db,
         "SELECT ra.date, ra.race_id, ra.course, ra.type, ra.hcap, ra.cls, ra.grade, ra.region, ru.horse_id, ru.horse,"
         " ru.pos, ru.nf, ru.rpr, ru.rating, ru.wt, ru.headgear, ru.trainer_id, ru.jockey_id FROM races2 ra"
-        " JOIN runs ru USING(race_id) WHERE ra.date >= '2014-01-01' AND ru.horse_id IS NOT NULL"
+        " CROSS JOIN runs ru USING(race_id) WHERE ra.date >= ? AND ra.date < ? AND ru.horse_id IS NOT NULL"
         " ORDER BY ra.date, ra.off, ra.race_id")
     for day, rows in groupby(q, key=lambda r: str(r[0])[:10]):
         rows = list(rows)
@@ -80,7 +91,9 @@ def points(db, idx: dict, n: int, horse_names: dict) -> tuple:
             fw[t] -= w
         big_t = {t for t, k in tw.most_common(10) if k > 0}
         big_j = {j for j, k in jw.most_common(10) if k > 0}
-        meet = Counter((clean.setdefault(r[2], _clean(str(r[2] or ""))), r[16]) for r in rows if r[16])
+        for r in rows:
+            clean.setdefault(r[2], _clean(str(r[2] or "")))
+        meet = Counter((clean[r[2]], r[16]) for r in rows if r[16])
         jumps = [r for r in rows if code(str(r[3] or "")) in ("H", "C")]
         if day >= "2016-01-01":
             di = int(day.replace("-", ""))

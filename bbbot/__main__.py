@@ -1545,6 +1545,12 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--shorten" in sys.argv:  # Harry 22 Dec: which horses shorten from the proper 10am price? (safe during racing)
+        import sqlite3 as _sq
+        from . import shorten, tenam
+        print(tenam.build(str(base / "history.sqlite"), str(base / "odds10.sqlite")), flush=True)
+        print(shorten.test(_sq.connect(str(base / "history.sqlite"), timeout=60), base))
+        return
     h = History(str(base / "history.sqlite"))
     horses = {}
     for _d, rc in h.races():
@@ -3295,6 +3301,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
+    ap.add_argument("--shorten", action="store_true", help="rules: which horses shorten from the proper 10am price?")
     ap.add_argument("--firsthcap", action="store_true", help="rules: first handicap after three quiet runs, 10am")
     ap.add_argument("--quietmoney", action="store_true", help="rules: Rule A steamers split by obvious points")
     ap.add_argument("--verify", action="store_true", help="oddsdl --tenam: API Betfair prices v our own bot's")
