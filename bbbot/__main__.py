@@ -1100,6 +1100,11 @@ def cmd_oddsdl(cfg: Config) -> None:
     if "--tenam" in sys.argv:  # Harry 22 Dec: proper 10am prices for every jumps runner (own file; never locks history)
         from . import tenam
         hp, op = str(base / "history.sqlite"), str(base / "odds10.sqlite")
+        if "--verify" in sys.argv:  # the API's Betfair prices beside the ones our own bot took
+            import sqlite3 as _sq
+            print(tenam.verify(_sq.connect(hp, timeout=60), RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"),
+                               ["2026-12-20", "2026-12-21"]))
+            return
         if "--check" not in sys.argv:
             print(tenam.download(hp, op, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")), flush=True)
         print(tenam.build(hp, op))
@@ -3292,6 +3297,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--firsthcap", action="store_true", help="rules: first handicap after three quiet runs, 10am")
     ap.add_argument("--quietmoney", action="store_true", help="rules: Rule A steamers split by obvious points")
+    ap.add_argument("--verify", action="store_true", help="oddsdl --tenam: API Betfair prices v our own bot's")
     ap.add_argument("--tenam", action="store_true", help="oddsdl: proper 10am prices for every jumps runner since Mar 2025")
     ap.add_argument("--obvious", action="store_true", help="rules: points for obvious signs - are those horses too short?")
     ap.add_argument("--raider", action="store_true", help="rules: one runner at a track the trainer hardly uses, 10am")

@@ -50,3 +50,28 @@ def test_download_resumes_and_uses_the_price_on_offer_at_10am(tmp_path):
     asked.clear()
     tenam.download(hp, op, Api(), pause=0)
     assert asked == ["r4/b"]
+
+
+def test_verify_compares_api_with_our_own_prices(tmp_path, monkeypatch):
+    from bbbot import livetest
+    db = sqlite3.connect(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        db.execute(sc)
+    livetest.ensure(db)
+    db.execute("CREATE TABLE bspall (day, market_id, sel, horse)")
+    db.execute("INSERT INTO races2 (race_id, date, off, course, type) VALUES ('r1','2025-12-01','2025-12-01T14:00:00+00:00','Ayr','Hurdle')")
+    for s, h in ((1, "Big Al"), (2, "Wee Jo")):
+        db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES ('r1',?,?,1,0)", (f"h{s}", h + " (IRE)"))
+        db.execute("INSERT INTO bspall VALUES ('2025-12-01','m1',?,?)", (s, h))
+        for snap in ("p60", "p30"):
+            db.execute("INSERT INTO livepx VALUES ('2025-12-01','m1',?,?,?)", (s, snap, 2.0 if s == 1 else 1.6))
+    db.execute("INSERT INTO livetest (day, rule, market_id, sel, horse, taken) VALUES ('2025-12-01','I','m1',1,'Big Al',2.5)")
+    db.commit()
+
+    class Api:
+        def _get(self, p):
+            return {"odds": _odds(2.5, 2.0)}
+    monkeypatch.setattr(tenam.fetch, "__defaults__", (0,))
+    t = tenam.verify(db, Api(), ["2025-12-01"])
+    assert "60 min: 2 runners" in t and "within 5% of ours 50%" in t and "ours 112.5%, API 100.0%" in t
+    assert "ours 2.50 · API 2.50" in t

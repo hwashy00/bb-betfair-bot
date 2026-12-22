@@ -233,3 +233,61 @@ def fetch(hist_db, api, keys: list, pause: float = PAUSE) -> int:
     n = sum(1 for k in keys if (out.execute("SELECT ex10 FROM p10 WHERE race_id=? AND horse_id=?", k).fetchone() or [0])[0])
     out.close()
     return n
+
+
+def verify(hist_db, api, days: list[str]) -> str:
+    """Harry 22 Dec ('I don't think this is right at all'): is the Racing API's 'Betfair Exchange' price the real one? Set
+    it beside the best back prices our own bot took from Betfair at 60 / 30 min (every runner) and at 10am (Rule I's
+    bets). Prices only, no results."""
+    from .factors import _has_table
+    from .livetest import norm
+    q = ",".join("?" * len(days))
+    who = {(str(d)[:10], norm(h)): (r, hid) for d, h, r, hid in hist_db.execute(
+        "SELECT ra.date, ru.horse, ru.race_id, ru.horse_id FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= ?"
+        " AND ra.date <= ?", (min(days), max(days)))}
+    names = {(m, s): (d, norm(h)) for d, m, s, h in hist_db.execute(
+        f"SELECT day, market_id, sel, horse FROM livetest WHERE day IN ({q})", days)}
+    if _has_table(hist_db, "bspall"):
+        names.update({(m, s): (d, norm(h)) for d, m, s, h in hist_db.execute(
+            f"SELECT day, market_id, sel, horse FROM bspall WHERE day IN ({q})", days)})
+    ours: dict = {}  # (snap) -> [(race_id, horse_id), our price]
+    for m, s, snap, p in hist_db.execute(
+            f"SELECT market_id, sel, snap, price FROM livepx WHERE day IN ({q}) AND snap IN ('p60','p30')", days):
+        k = who.get(names.get((m, s)))
+        if k and p:
+            ours.setdefault(snap, []).append((k, p))
+    for d, h, p in hist_db.execute(f"SELECT day, horse, taken FROM livetest WHERE rule='I' AND day IN ({q})", days):
+        k = who.get((d, norm(h)))
+        if k and p:
+            ours.setdefault("10am", []).append((k, p))
+    keys = sorted({k for v in ours.values() for k, _p in v})
+    fetch(hist_db, api, keys)
+    from pathlib import Path
+    path = next(r[2] for r in hist_db.execute("PRAGMA database_list") if r[1] == "main")
+    con = sqlite3.connect(str(Path(path).parent / "odds10.sqlite"), timeout=60)
+    api_px = {k: con.execute("SELECT ex10, ex60, ex30 FROM p10 WHERE race_id=? AND horse_id=?", k).fetchone() for k in keys}
+    con.close()
+    size: dict = {}
+    for r, _h in who.values():
+        size[r] = size.get(r, 0) + 1
+    out = ["IS THE RACING API'S BETFAIR PRICE RIGHT? - v the price our own bot took from Betfair at the same moment · "
+           + ", ".join(days)]
+    for snap, col, lab in (("p60", 1, "60 min"), ("p30", 2, "30 min"), ("10am", 0, "10am (Rule I bets)")):
+        pairs = [(k, p, api_px[k][col]) for k, p in ours.get(snap, []) if api_px.get(k) and api_px[k][col]]
+        if not pairs:
+            out.append(f"  {lab}: nothing to compare")
+            continue
+        r = np.array([a / p for _k, p, a in pairs])
+        s = (f"  {lab}: {len(pairs)} runners · API v ours, middle {np.median(r) - 1:+.1%} · within 5% of ours "
+             f"{np.mean(np.abs(r - 1) <= 0.05):.0%} · more than 20% out {np.mean(np.abs(r - 1) > 0.2):.0%}")
+        by: dict = {}
+        for k, p, a in pairs:
+            by.setdefault(k[0], []).append((1 / p, 1 / a))
+        full = [v for rid, v in by.items() if len(v) == size.get(rid)]
+        if full and snap != "10am":
+            s += (f" · prices add up to: ours {np.median([sum(x[0] for x in v) for v in full]):.1%}, API "
+                  f"{np.median([sum(x[1] for x in v) for v in full]):.1%} ({len(full)} races)")
+        out.append(s)
+        if snap == "10am":
+            out += [f"     ours {p:.2f} · API {a:.2f}" for _k, p, a in pairs]
+    return "\n".join(out)
