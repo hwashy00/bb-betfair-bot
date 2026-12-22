@@ -364,6 +364,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "QUICK" in rules.bad_but_quick_test(h, {})
     assert "LATE-DEVELOPING" in rules.late_sire_test(h, {})
     assert "MIDFIELD" in rules.midfield_test(h, {})
+    assert "MILES AWAY" in rules.raider_test(h, {})
     assert "HASN'T TRIED" in rules.bred_untried_test(h, {})
     assert "ONLY RIDE" in rules.lone_ride_test(h, {})
     assert "THE PLOT" in rules.plot_test(h, {})
@@ -525,3 +526,46 @@ def test_bred_untried_finds_new_ground_the_sire_likes(tmp_path, monkeypatch):
     assert "2022 100%" in t
     assert count("JUDGED") == 120 and "ROI -" not in t.split("JUDGED")[1].split("\n\n")[0]
     assert count("ALREADY tried it") == 120 and "ROI +" not in t.split("ALREADY tried it")[1].split("\n\n")[0]
+
+
+def test_raider_one_runner_at_a_track_the_trainer_hardly_uses(tmp_path, monkeypatch):
+    import re
+
+    import numpy as np
+
+    from bbbot import steam
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    k = 0
+
+    def run(day, course, horses, typ="Hurdle"):
+        nonlocal k
+        k += 1
+        h.db.execute("INSERT INTO races2 (race_id, date, off, course, type) VALUES (?,?,?,?,?)", (f"r{k}", day, day, course, typ))
+        for hid, tr, jk in horses:
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, trainer_id, jockey_id, pos, nf) VALUES (?,?,?,?,?,2,0)",
+                         (f"r{k}", hid, hid, tr, jk))
+    rows = []
+    for i in range(300):  # the trainer's normal business is all at Exeter
+        run(f"2020-{i % 12 + 1:02d}-{i % 28 + 1:02d}", "Exeter", [(f"base{i}", "T", "J")])
+    for i in range(160):
+        day = f"2021-{i % 8 + 1:02d}-{i % 28 + 1:02d}"
+        far = f"Far{i}"
+        run(day, far, [(f"lone{i}", "T", "J")])  # one runner, never been: judged
+        run(day, f"Two{i}", [(f"pair{i}", "T", "J")])
+        run(day, f"Two{i}", [(f"mate{i}", "T", "X")], typ="Flat")  # a Flat runner there counts as a second runner
+        rows += [(day, f"lone{i}", 1 if i % 2 else 0), (day, f"pair{i}", 0)]
+    h.db.commit()
+    m = len(rows)
+    o = {"won": np.array([r[2] for r in rows]), "day": np.array([int(r[0].replace("-", "")) for r in rows]),
+         "name": np.array([r[1] for r in rows]), "mkt": np.arange(m), "p30": np.zeros(m), "p10": np.full(m, 6.0),
+         "bsp": np.full(m, 5.0)}
+    monkeypatch.setattr(steam, "load", lambda *a, **kw: o)
+    t = rules.raider_test(h, {})
+
+    def count(lab):
+        return sum(int(x) for x in re.findall(r" n(\d+) ", t.split(lab)[1].split("\n\n")[0]))
+    assert "80 winners, 32 expected" in t.split("JUDGED")[1].split("\n")[0] and count("JUDGED") == 160
+    assert count("(Poets Express type)") == 160
+    assert count("compare: 2+ runners") == 160 and count("at a track it DOES use") == 0

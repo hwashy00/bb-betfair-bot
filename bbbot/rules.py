@@ -4846,3 +4846,90 @@ def bred_untried_test(hist, horse_names: dict) -> str:
         out.append(ln(m & held, "  HELD-BACK - paid at 10am", minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def raider_test(hist, horse_names: dict) -> str:
+    """Harry 22 Dec (Poets Express, Pauling's one runner at Sedgefield): ONE RUNNER, MILES AWAY. Jumps race; the
+    trainer's ONLY runner at the meeting (any code), at a track that had 1% or less of the trainer's jumps runners over
+    the 2 years before today (100+ runners in that time, so the share means something). We have no stable locations -
+    a track the trainer hardly uses stands in for 'miles away'. Picked at the 10am price, 20/1 or shorter, settled at
+    Betfair SP. Splits (pattern only): the trainer's regular jockey (20%+ of its rides), and that jockey's only ride
+    at the meeting. All fixed before running."""
+    import hashlib
+    from collections import Counter, deque
+    from itertools import groupby
+
+    from .courses import _clean
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    o["p30"] = o["p10"].copy()  # always the 10am-on-the-day price
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    known, only, rare, reg, jonly, held = (np.zeros(n, bool) for _ in range(6))
+    cov: dict = {}  # year -> [jumps runners, with a trainer on file]
+    win: deque = deque()  # the last 2 years' jumps runners
+    tot, at, ride = Counter(), Counter(), Counter()
+    clean: dict = {}
+    q = db.execute("SELECT ra.date, ra.course, ra.type, ru.horse_id, ru.horse, ru.trainer_id, ru.jockey_id FROM races2 ra"
+                   " JOIN runs ru USING(race_id) WHERE ra.date >= '2014-01-01' ORDER BY ra.date")
+    for day, rows in groupby(q, key=lambda r: str(r[0])[:10]):
+        today = date.fromisoformat(day).toordinal()
+        while win and win[0][0] < today - 730:
+            _d, t, c, j = win.popleft()
+            tot[t] -= 1
+            at[(t, c)] -= 1
+            ride[(t, j)] -= 1
+        rows = [(clean.setdefault(crs, _clean(str(crs or ""))), code(str(typ or "")), hid, horse, t, j)
+                for _d, crs, typ, hid, horse, t, j in rows]
+        meet = Counter((c, t) for c, _k, _h, _n, t, _j in rows if t)
+        jmeet = Counter((c, j) for c, _k, _h, _n, _t, j in rows if j)
+        jumps = [r for r in rows if r[1] in ("H", "C", "B")]
+        for c, _k, hid, horse, t, j in jumps:
+            cv = cov.setdefault(int(day[:4]), [0, 0])
+            cv[0] += 1
+            cv[1] += bool(t)
+            i = idx.get((int(day.replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
+            if i is None or not t or tot[t] < 100:
+                continue
+            known[i] = True
+            only[i] = meet[(c, t)] == 1
+            rare[i] = at[(t, c)] <= 0.01 * tot[t]
+            reg[i] = bool(j) and ride[(t, j)] >= 0.2 * tot[t]
+            jonly[i] = bool(j) and jmeet[(c, j)] == 1
+            held[i] = int(hashlib.md5(c.encode()).hexdigest(), 16) % 2 == 0
+        for c, _k, _h, _n, t, j in jumps:  # only after the day is judged
+            if t:
+                win.append((today, t, c, j))
+                tot[t] += 1
+                at[(t, c)] += 1
+                ride[(t, j)] += 1
+    ln = steam.reporter(o)
+    p10, bsp = o["p30"], o["bsp"]
+    yr = o["day"] // 10000
+    vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    b = known & (p10 > 1) & (p10 <= 21) & (bsp > 1)
+    raid = b & only & rare
+    ok_y = sorted(set(int(y) for y in yr[vis]))
+    out = ["ONE RUNNER, MILES AWAY - jumps · the trainer's ONLY runner at the meeting · a track with 1% or less of its "
+           "jumps runners in the last 2 years (100+ runners) · 20/1 or shorter at 10am · settled at Betfair SP · HALF "
+           "the tracks held back",
+           "  runners with a trainer on file: " + " | ".join(f"{y} {cov[y][1] / cov[y][0]:.0%}" for y in ok_y if y in cov)]
+    for lab, m, yrs in (("reference: every runner from these trainers", b, True),
+                        ("JUDGED: only runner, at a track it hardly uses", raid, True),
+                        ("  ... with its regular jockey", raid & reg, False),
+                        ("  ... with its regular jockey, on his only ride there (Poets Express type)",
+                         raid & reg & jonly, False),
+                        ("compare: only runner, at a track it DOES use", b & only & ~rare, False),
+                        ("compare: 2+ runners, at a track it hardly uses", b & ~only & rare, False)):
+        v = m & vis
+        exp = (1 / bsp[v]).sum() if v.any() else 0
+        out.append(f"\n{lab} · {int(o['won'][v].sum())} winners, {exp:.0f} expected from the prices:")
+        out.append(ln(m & ~held, "  test", price=bsp, years=yrs, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, years=yrs, minn=50))
+    v = raid
+    out.append("\nthe judged bets paid at the 10am price (old 10am prices are unreliable - don't lean on this):")
+    out.append(ln(v & ~held, "  test - paid at 10am", minn=50))
+    out.append(ln(v & held, "  HELD-BACK - paid at 10am", minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

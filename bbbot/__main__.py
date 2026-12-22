@@ -1783,6 +1783,9 @@ def cmd_rules(cfg: Config) -> None:
         dt_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--shape=")), "sharp-undulating")
         print(rules.midfield_test(h, horses, dt_))
         return
+    if "--raider" in sys.argv:  # Harry 22 Dec: the trainer's one runner, at a track it hardly uses
+        print(rules.raider_test(h, horses))
+        return
     if "--untried" in sys.argv:  # Harry 22 Dec: bred for ground / a trip it has never tried, 10am price
         print(rules.bred_untried_test(h, horses))
         return
@@ -3263,6 +3266,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--twobad", action="store_true", help="rules: two bad runs at bigger prices + hidden excuses")
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
+    ap.add_argument("--raider", action="store_true", help="rules: one runner at a track the trainer hardly uses, 10am")
     ap.add_argument("--untried", action="store_true", help="rules: bred for ground/trip it has not tried, 10am price")
     ap.add_argument("--latesire", action="store_true", help="rules: poor handicap runs + late-developing sire")
     ap.add_argument("--midfield", action="store_true", help="rules: midfield runners at one track shape")
