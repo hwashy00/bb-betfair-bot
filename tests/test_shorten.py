@@ -176,6 +176,15 @@ def test_race_day_shows_every_runner_side_by_side(tmp_path):
     assert "Wednesday 05 November 2025" in t and "2 races · 6 horses · 2 backed (10%+ shorter), 0 of those won" in t
     assert "BACKED  10.0 -> 5.0 · A Horse0 (1)" in t and "drifted 4.0 -> 6.0 · A Horse1 (WON)" in t and "T One / J One" in t
     assert "Class 5 handicap hurdle · 2.5 miles · soft" in t and "D Horse" not in t
+    o.execute("CREATE TABLE raw10 (race_id TEXT, horse_id TEXT, raw BLOB)")
+    line = [{"bookmaker": "Betfair Exchange", "history": [
+        {"decimal": p, "changed_at": f"2025-11-05T{hh}:00+00:00"} for p, hh in (("9.0", "11:30"), ("6.0", "12:45"))]}]
+    for rid in "ab":
+        for k in range(3):
+            o.execute("INSERT INTO raw10 VALUES (?,?,?)", (rid, f"{rid}{k}", zlib.compress(json.dumps(line).encode())))
+    o.commit()
+    late = shorten.race_day(hp, tmp_path, late=True)
+    assert "BACKED  9.0 -> 6.0 -> 5.0 · A Horse0 (1)" in late and "2 were backed 10%+ in the last hour alone" in late
     assert "locked" in shorten.race_day(hp, tmp_path, "2026-11-05") and "C Horse0" in shorten.race_day(hp, tmp_path, "2025-11-06")
 
 

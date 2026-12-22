@@ -1553,7 +1553,7 @@ def cmd_rules(cfg: Config) -> None:
     if "--raceday" in sys.argv:  # Harry 22 Dec: one 2025 day, every Class 4-5 handicap, who was backed from 10am
         from . import shorten
         day_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--day=")), None)
-        print(shorten.race_day(str(base / "history.sqlite"), base, day_))
+        print(shorten.race_day(str(base / "history.sqlite"), base, day_, late="--from2h" in sys.argv))
         return
     if "--backed" in sys.argv:  # Harry 22 Dec: the actual horses backed from 10am to the off (safe during racing)
         from . import shorten
@@ -3325,6 +3325,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--quickback", action="store_true", help="rules: 2nd/3rd last time + back within 14 days (Nov 2025; --whole)")
     ap.add_argument("--whole", action="store_true", help="rules --quickback: March-December 2025, both halves")
+    ap.add_argument("--from2h", action="store_true", help="rules --raceday: backed from 2 hours / 1 hour out, not 10am")
     ap.add_argument("--raceday", action="store_true", help="rules: one 2025 day of Class 4-5 handicaps, backed v not (--day=)")
     ap.add_argument("--backed", action="store_true", help="rules: list the horses backed most from 10am, Dec 2025")
     ap.add_argument("--hunt1h", action="store_true", help="rules: --hunt2h at 1 hour before the off")

@@ -494,9 +494,34 @@ def _names(db, rid: str) -> dict:
     return {}
 
 
-def race_day(hist_path: str, base, day: str | None = None) -> str:
+def _late_prices(hist_path: str, base, rows) -> dict:
+    """(race_id, horse_id) -> (Betfair price 2 hours out, 1 hour out), from the stored histories."""
+    import json
+    import zlib
+    raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
+    hist = sqlite3.connect(hist_path, timeout=60)
+    old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
+    k2, k1 = ([lab for lab, _m in TIMES].index(x) for x in ("2 hours", "1 hour"))
+    out = {}
+    for r in rows:
+        k = (r["race_id"], r["horse_id"])
+        got = raw.execute("SELECT raw FROM raw10 WHERE race_id=? AND horse_id=?", k).fetchone()
+        if not got and old:
+            got = hist.execute("SELECT raw FROM odds_raw WHERE race_id=? AND horse_id=?", k).fetchone()
+        t = datetime.fromisoformat(str(r["off"]))
+        if got and t.tzinfo:
+            p = prices_at(exchange_line(json.loads(zlib.decompress(got[0]))), t)
+            if p[k2] > 1 and p[k1] > 1:
+                out[k] = (p[k2], p[k1])
+    raw.close()
+    hist.close()
+    return out
+
+
+def race_day(hist_path: str, base, day: str | None = None, late: bool = False) -> str:
     """Harry 22 Dec: one 2025 race day, every Class 4 and 5 jumps handicap, EVERY runner: who was backed from 10am and who
-    wasn't, side by side. Test tracks only (the held-back ones stay unseen). No day given = the day with the most of them."""
+    wasn't, side by side. Test tracks only (the held-back ones stay unseen). No day given = the day with the most of them.
+    late=True: backed from 2 hours / 1 hour out instead of 10am, and a day other than 20 March (already read)."""
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
     con.execute("ATTACH DATABASE ? AS o", (f"file:{base / 'odds10.sqlite'}?mode=ro",))
@@ -517,13 +542,18 @@ def race_day(hist_path: str, base, day: str | None = None) -> str:
     if not day:
         n: dict = {}
         for v in races.values():
-            n[v[0]["date"]] = n.get(v[0]["date"], 0) + 1
+            if not (late and v[0]["date"] == "2025-03-20"):
+                n[v[0]["date"]] = n.get(v[0]["date"], 0) + 1
         day = max(n, key=lambda d: (n[d], d))
         races = {k: v for k, v in races.items() if v[0]["date"] == day}
+    lp = _late_prices(hist_path, base, [r for v in races.values() for r in v]) if late else {}
+
+    def start(r):  # the price a move is measured from
+        return lp.get((r["race_id"], r["horse_id"]), (None,))[0] if late else r["ex10"]
     db = sqlite3.connect(hist_path, timeout=60)
     from .tenam import UK
-    out = [f"{datetime.fromisoformat(day):%A %d %B %Y} - every Class 4 and 5 jumps handicap (test tracks) · 10am price -> "
-           "Betfair SP · most backed first · form: latest run last, X = didn't finish"]
+    out = [f"{datetime.fromisoformat(day):%A %d %B %Y} - every Class 4 and 5 jumps handicap (test tracks) · "
+           + ("2 hours out -> 1 hour out -> " if late else "10am price -> ") + "Betfair SP · most backed first · form: latest run last, X = didn't finish"]
     go = ("good to firm", "good", "good to soft", "soft", "heavy")
     for rid, v in sorted(races.items(), key=lambda kv: str(kv[1][0]["off"])):
         r0 = v[0]
@@ -533,22 +563,26 @@ def race_day(hist_path: str, base, day: str | None = None) -> str:
         out.append(f"\n=== {off:%H:%M} {r0['course']} · Class {int(r0['cls']) - 4} handicap "
                    f"{'hurdle' if r0['code'] == 'H' else 'chase'} · {r0['dist'] / 8:.1f} miles · {g} · {len(v)} ran")
         nm = _names(db, rid)
-        ok = [r for r in v if r["ex10"] and r["bsp"]]
-        for r in sorted(ok, key=lambda r: r["bsp"] / r["ex10"]):
-            q = r["bsp"] / r["ex10"]
+        ok = [r for r in v if start(r) and r["bsp"]]
+        for r in sorted(ok, key=lambda r: r["bsp"] / start(r)):
+            q = r["bsp"] / start(r)
             mark = "BACKED " if q <= 0.9 else "drifted" if q >= 1.1 else "steady "
             fig = "".join("X" if p == 99 else "0" if p > 9 else str(int(p)) for p in (r["pos3"], r["pos2"], r["pos1"])
                           if p is not None)
             rn = nm.get(r["horse_id"], {})
             res = "WON" if r["won"] == 1 else str(r["pos"]) if r["pos"] else "DNF"
-            out.append(f"{mark} {r['ex10']:.1f} -> {r['bsp']:.1f} · {r['horse']} ({res}) · form {fig or '-'} · "
+            mid = f" -> {lp[(rid, r['horse_id'])][1]:.1f}" if late else ""
+            out.append(f"{mark} {start(r):.1f}{mid} -> {r['bsp']:.1f} · {r['horse']} ({res}) · form {fig or '-'} · "
                        f"{r['days_off'] if r['days_off'] is not None else '?'} days · {rn.get('trainer') or '?'} / "
                        f"{rn.get('jockey') or '?'}" + "".join(f" · {t}" for t in _tags(r, rn)))
     db.close()
-    al = [r for v in races.values() for r in v if r["ex10"] and r["bsp"]]
-    bk = [r for r in al if r["bsp"] / r["ex10"] <= 0.9]
+    al = [r for v in races.values() for r in v if start(r) and r["bsp"]]
+    bk = [r for r in al if r["bsp"] / start(r) <= 0.9]
     out.append(f"\n{len(races)} races · {len(al)} horses · {len(bk)} backed (10%+ shorter), {sum(r['won'] == 1 for r in bk)} of "
                "those won")
+    if late:
+        lh = [r for r in al if r["bsp"] / lp[(r["race_id"], r["horse_id"])][1] <= 0.9]
+        out.append(f"{len(lh)} were backed 10%+ in the last hour alone")
     return "\n".join(out)
 
 
