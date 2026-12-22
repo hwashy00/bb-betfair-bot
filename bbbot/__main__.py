@@ -3229,7 +3229,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--life", action="store_true", help="rules: first sign of life after bad runs")
     ap.add_argument("--anysp", action="store_true", help="rules --life --fitness: no last-SP condition")
     ap.add_argument("--fitness", action="store_true", help="rules --life: fitness pattern, same track")
-    ap.add_argument("--avggap", action="store_true", help="rules: average bookie v exchange price, big gaps")
+    ap.add_argument("--avggap", action="store_true", help="rules: bookies (SP) v exchange (BSP) at the off, big gaps, 2025")
     ap.add_argument("--exbook", action="store_true", help="rules: exchange v bookie price, held-up horses")
     ap.add_argument("--features", action="store_true", help="rules: build the factor table (model step 1)")
     ap.add_argument("--ownodds", action="store_true", help="rules: our own odds per track shape (model step 2)")

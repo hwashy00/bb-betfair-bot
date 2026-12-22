@@ -342,15 +342,16 @@ def avg_price_at(odds: list, when: datetime, minbk: int = 5) -> float | None:
     return sum(p for _, p in ps.values()) / len(ps) if len(ps) >= minbk else None
 
 
-GAP_BANDS = ((0, 1.0, "exchange SHORTER than the average bookie"), (1.0, 1.1, "exchange 0-10% bigger"),
+GAP_BANDS = ((0, 1.0, "exchange SHORTER than the bookies"), (1.0, 1.1, "exchange 0-10% bigger"),
              (1.1, 1.2, "exchange 10-20% bigger"), (1.2, 1.3, "exchange 20-30% bigger"),
              (1.3, 1.5, "exchange 30-50% bigger"), (1.5, 99, "exchange 50%+ bigger"))
 
 
-def avggap_test(hist, horse_names: dict) -> str:
-    """Harry 22 Dec: AVERAGE bookie price v Betfair price, do BIG differences pay? Any jumps runner with stored
-    bookie history. Both prices 30 min before the off, exchange 20/1 or shorter, settled at Betfair SP (and shown at
-    the 30-min price). JUDGED line fixed before running: exchange 30%+ bigger than the average bookie."""
+def avggap_test(hist, horse_names: dict, year: int = 2025) -> str:
+    """Harry 22 Dec: AVERAGE bookie price v Betfair price RIGHT AT THE OFF, do BIG differences pay? One year (2025).
+    Bookies at the off = the returned SP (drawn from the main bookies' prices at the off; on file for every runner).
+    Betfair at the off = BSP. JUDGED line fixed before running: BSP 30%+ bigger than SP, BSP 20/1 or shorter.
+    Cross-check: the true average of 5+ bookies' last prices by the scheduled off, where that history is stored."""
     import hashlib
 
     import numpy as np
@@ -359,61 +360,57 @@ def avggap_test(hist, horse_names: dict) -> str:
     from .bftest import _norm
     db = hist.db
     _ensure(db)
+    if steam.FINAL:
+        year = steam.LOCK_YEAR
     o = steam.load(db, horse_names)
     n = len(o["won"])
-    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
-    meta = {(rid, hid): (horse, off, str(d_)[:10], str(crs or "")) for rid, hid, horse, off, d_, crs in db.execute(
-        "SELECT r.race_id, r.horse_id, r.horse, ra.off, ra.date, ra.course FROM runs r JOIN races2 ra"
-        " USING(race_id) WHERE ra.date >= ?", (START,))}
-    ratio = np.full(n, np.nan)
-    rnd, held = np.zeros(n, bool), np.zeros(n, bool)
-    for rid, hid, g, raw in db.execute("SELECT race_id, horse_id, grp, raw FROM odds_raw WHERE grp != 'flat'"):
-        m = meta.get((rid, hid))
-        if not m:
+    p, bsp = o["sp"], o["bsp"]
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"])) if d // 10000 == year}
+    meta = {}
+    jumps, held = np.zeros(n, bool), np.zeros(n, bool)
+    for rid, hid, horse, off, d_, crs, typ in db.execute(
+            "SELECT r.race_id, r.horse_id, r.horse, ra.off, ra.date, ra.course, ra.type FROM runs r JOIN races2 ra"
+            " USING(race_id) WHERE ra.date >= ? AND ra.date < ?", (f"{year}-01-01", f"{year + 1}-01-01")):
+        i = idx.get((int(str(d_)[:10].replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
+        if i is None or steam.code(str(typ or "")) == "F":
             continue
-        horse, off_s, d10, crs = m
-        i = idx.get((int(d10.replace("-", "")), horse_names.get(hid) or _norm(horse or "")))
-        if i is None or not o["p30"][i] > 1:
+        meta[(rid, hid)] = (i, off)
+        jumps[i] = True
+        held[i] = int(hashlib.md5(str(crs or "").encode()).hexdigest(), 16) % 2 == 0
+    b = jumps & (p > 1) & (bsp > 1) & (bsp <= 21)
+    if not b.any():
+        return f"No {year} jumps runners with both an SP and a Betfair SP."
+    avg = np.full(n, np.nan)
+    for rid, hid, raw in db.execute("SELECT race_id, horse_id, raw FROM odds_raw WHERE grp != 'flat'"):
+        m = meta.get((rid, hid))
+        if not m or not b[m[0]]:
             continue
         try:
-            off = datetime.fromisoformat(off_s)
+            when = datetime.fromisoformat(m[1])
         except (TypeError, ValueError):
             continue
-        bk = avg_price_at(json.loads(zlib.decompress(raw)), off - timedelta(minutes=30))
-        if not bk:
-            continue
-        ratio[i] = o["p30"][i] / bk
-        # the 1-in-15 draw is by hash, so it can be re-made for every stored runner, whatever group it was saved under
-        rnd[i] = _z.crc32(f"{rid}{hid}".encode()) % 15 == 0
-        held[i] = int(hashlib.md5(crs.encode()).hexdigest(), 16) % 2 == 0
-    p30, bsp = o["p30"], o["bsp"]
-    b = ~np.isnan(ratio) & (p30 > 1) & (p30 <= 21) & (bsp > 1)
-    yr = o["day"] // 10000
-    if steam.LOCK_YEAR:
-        b &= (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < steam.LOCK_YEAR)
-    if not b.any():
-        return "No runners with both prices yet - run: bbbot oddsdl --heldup"
+        avg[m[0]] = avg_price_at(json.loads(zlib.decompress(raw)), when) or np.nan
+    ratio = np.where(b, bsp / np.where(p > 1, p, 1), np.nan)
+    r2 = bsp / avg
+    both = b & ~np.isnan(r2)
     ln = steam.reporter(o)
-    out = ["AVERAGE BOOKIE v EXCHANGE - any jumps runner with stored bookie prices · ratio = Betfair price / average of "
-           "5+ bookies, both 30 min before the off · 20/1 or shorter on Betfair · SETTLED AT BETFAIR SP · HALF the "
-           "tracks held back",
-           f"  runners: {b.sum()} ({(b & rnd).sum()} from the random 1-in-15 sample; the rest are mostly held-up "
-           f"horses) · days {o['day'][b].min()} to {o['day'][b].max()} · typical gap: exchange "
-           f"{np.median(ratio[b]) - 1:+.0%} v the average bookie"]
+    out = [f"AVERAGE BOOKIE v EXCHANGE AT THE OFF - every jumps runner in {year} · bookies = SP · exchange = Betfair SP "
+           "· Betfair SP 20/1 or shorter · bet at Betfair SP · HALF the tracks held back",
+           f"  runners: {b.sum()} · typical gap: exchange {np.median(ratio[b]) - 1:+.0%} v SP"
+           + (f" · true bookie average also on file for {both.sum()} (typical gap {np.median(r2[both]) - 1:+.0%}; "
+              f"average v SP {np.median(avg[both] / p[both]) - 1:+.0%})" if both.any() else "")]
 
     def block(m, lab):
-        if not m.any():
-            return
-        out.append(f"\n{lab} · middle Betfair price {np.median(p30[m]):.1f}:")
-        out.append(ln(m & ~held, "  test", price=bsp, minn=30))
-        out.append(ln(m & held, "  HELD-BACK", price=bsp, minn=30))
-        out.append(ln(m & ~held, "  test - paid at the 30-min price", minn=30))
-        out.append(ln(m & held, "  HELD-BACK - paid at the 30-min price", minn=30))
-        out.append(ln(m & rnd, "  random sample only, all tracks", price=bsp, minn=30))
+        if m.any():
+            out.append(f"\n{lab} · middle Betfair SP {np.median(bsp[m]):.1f}:")
+            out.append(ln(m & ~held, "  test", price=bsp, minn=30))
+            out.append(ln(m & held, "  HELD-BACK", price=bsp, minn=30))
 
     block(b, "reference: every runner, any gap")
-    block(b & (ratio >= 1.3), "JUDGED: exchange 30%+ BIGGER than the average bookie")
-    out.append("\n--- every band, for the pattern only ---")
+    block(b & (ratio >= 1.3), "JUDGED: exchange 30%+ BIGGER than the bookies")
+    block(both & (r2 >= 1.3), "cross-check: 30%+ bigger than the TRUE average of 5+ bookies (part of the runners, mostly "
+                              "held-up horses)")
+    out.append("\n--- every gap size, for the pattern only ---")
     for lo, hi, lab in GAP_BANDS:
         block(b & (ratio >= lo) & (ratio < hi), lab)
     return "\n".join(out)

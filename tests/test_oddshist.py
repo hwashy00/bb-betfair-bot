@@ -53,20 +53,21 @@ def test_avg_price_and_gap_test(monkeypatch):
 
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE runs (race_id, horse_id, horse)")
-    db.execute("CREATE TABLE races2 (race_id, off, date, course)")
+    db.execute("CREATE TABLE races2 (race_id, off, date, course, type)")
     oddshist._ensure(db)
     blob = zlib.compress(json.dumps(odds).encode())
     k = 400
     for i in range(k):
         db.execute("INSERT INTO runs VALUES (?,?,?)", (f"r{i}", f"h{i}", f"n{i}"))
-        db.execute("INSERT INTO races2 VALUES (?,?,?,?)", (f"r{i}", "2025-06-01T14:00:00+00:00", "2025-06-01", f"c{i % 9}"))
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,?)",
+                   (f"r{i}", "2025-06-01T13:30:00+00:00", "2025-06-01", f"c{i % 9}", "Hurdle"))
         db.execute("INSERT INTO odds_raw VALUES (?,?,?,?)", (f"r{i}", f"h{i}", "heldup", blob))
     big = np.arange(k) % 2 == 0
     p = np.where(big, 9.0, 6.0)
-    o = {"won": big & (np.arange(k) % 4 == 0), "day": np.full(k, 20250601), "p30": p, "bsp": p, "mkt": np.arange(k),
+    o = {"won": big & (np.arange(k) % 4 == 0), "day": np.full(k, 20250601), "p30": p, "bsp": p, "sp": np.full(k, 6.0), "mkt": np.arange(k),
          "name": np.array([f"n{i}" for i in range(k)])}
     monkeypatch.setattr(steam, "load", lambda *a, **kw: o)
     txt = oddshist.avggap_test(SimpleNamespace(db=db), {f"h{i}": f"n{i}" for i in range(k)})
     j = txt.split("JUDGED")[1].split("---")[0]
-    assert "ROI +" in j and "ROI -" not in j  # the planted winners are the 50%-bigger ones
+    assert "cross-check" in j and "ROI +" in j and "ROI -" not in j  # the planted winners are the 50%-bigger ones
     assert "exchange 0-10% bigger" in txt and "20-30% bigger" not in txt
