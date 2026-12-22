@@ -53,3 +53,30 @@ def test_runs_end_to_end(tmp_path):
     db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES ('y','h1','H1',1,0)")
     db.commit()
     assert "EVERY HORSE" in shorten.test(db, tmp_path)
+
+
+def test_best_time_reads_the_price_on_offer_at_each_moment(tmp_path):
+    import json
+    import zlib
+    c = sqlite3.connect(tmp_path / "features.sqlite")
+    c.execute("CREATE TABLE features (" + ", ".join(f"{a} {t}" for a, t in COLS) + ")")
+    raw = sqlite3.connect(tmp_path / "odds10.sqlite")
+    raw.execute("CREATE TABLE raw10 (race_id TEXT, horse_id TEXT, raw BLOB)")
+    h = sqlite3.connect(tmp_path / "history.sqlite")
+    h.execute("CREATE TABLE odds_raw (race_id TEXT, horse_id TEXT, grp TEXT, raw BLOB)")
+    # off 15:00 BST = 14:00 UTC; 10am UK = 09:00 UTC. Poor price early, fair from 2 hours out
+    odds = [{"bookmaker": "Betfair Exchange", "history": [
+        {"decimal": "2.0", "changed_at": "2025-06-01T12:00:00+00:00"}, {"decimal": "1.5", "changed_at": "2025-06-01T08:30:00+00:00"},
+        {"decimal": "9.0", "changed_at": "2025-06-01T14:01:00+00:00"}]}]
+    z = zlib.compress(json.dumps(odds).encode())
+    for hid, won in (("a", 1), ("b", 0)):
+        c.execute("INSERT INTO features (race_id, horse_id, date, off, field, bsp, won) VALUES ('r',?,'2025-06-01',"
+                  "'2025-06-01T15:00:00+01:00',2,2.0,?)", (hid, won))
+    raw.execute("INSERT INTO raw10 VALUES ('r','a',?)", (z,))
+    h.execute("INSERT INTO odds_raw VALUES ('r','b','heldup',?)", (z,))
+    for x in (c, raw, h):
+        x.commit()
+    t = shorten.best_time(str(tmp_path / "history.sqlite"), tmp_path)
+    ten, two, half = (t.split(x)[1].split("\n\n")[0] for x in ("\n  10am", "\n  2 hours", "\n  30 min"))
+    assert "add up to 133.3%" in ten and "add up to 133.3%" in t.split("\n  3 hours")[1].split("\n\n")[0]
+    assert "add up to 100.0%" in two and "worth -1.0%" in two and "actual profit -1.0%" in half

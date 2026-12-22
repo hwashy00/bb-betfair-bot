@@ -135,3 +135,104 @@ def test(db, base) -> str:
            for i in range(n)}
     S, _known, _held = obvious.points(db, idx, n, {})
     return report(d, S)
+
+
+TIMES = (("10am", None), ("4 hours", 240), ("3 hours", 180), ("2 hours", 120), ("90 min", 90), ("1 hour", 60),
+         ("30 min", 30), ("10 min", 10))
+
+
+def exchange_line(odds: list) -> list:
+    """Betfair Exchange's price changes in time order: [(datetime, price)]."""
+    from .oddshist import _dec
+    out = []
+    for o in odds or []:
+        nm = str(o.get("bookmaker") or "").lower()
+        if "betfair" in nm and "exchange" in nm:
+            for h in o.get("history") or []:
+                p = _dec(h.get("decimal"))
+                try:
+                    t = datetime.fromisoformat(h.get("changed_at"))
+                except (TypeError, ValueError):
+                    continue
+                if p:
+                    out.append((t, p))
+    out.sort()
+    return out
+
+
+def prices_at(line: list, off: datetime) -> list:
+    """The price on offer at each of TIMES (0 = none yet)."""
+    from bisect import bisect_right
+    from datetime import timedelta
+
+    from .tenam import UK
+    loc = off.astimezone(UK)
+    ts = [t for t, _p in line]
+    out = []
+    for _lab, m in TIMES:
+        w = datetime(loc.year, loc.month, loc.day, 10, tzinfo=UK) if m is None else off - timedelta(minutes=m)
+        k = bisect_right(ts, w)
+        out.append(line[k - 1][1] if k else 0.0)
+    return out
+
+
+def time_report(P: np.ndarray, bsp: np.ndarray, won: np.ndarray, race: np.ndarray, field: np.ndarray) -> str:
+    out = ["WHEN IS BETFAIR WORTH BETTING? - every jumps runner, 17 March to December 2025 · back EVERY horse at that time, "
+           "20/1 or shorter · 'worth' = against Betfair SP, after commission · fair races add up to just over 100%"]
+    _u, ri = np.unique(race, return_inverse=True)
+    cnt = np.bincount(ri)
+    fld = np.zeros(len(cnt))
+    fld[ri] = field
+    for k, (lab, _m) in enumerate(TIMES):
+        p = P[:, k]
+        m = (p > 1) & (p <= 21)
+        if not m.any():
+            out.append(f"  {lab}: no prices")
+            continue
+        w = worth(p[m], bsp[m])
+        pl = np.where(won[m] == 1, (p[m] - 1) * (1 - COMM), -1.0)
+        s, b = p[m] <= 7, p[m] > 7
+        have = np.bincount(ri, weights=p > 1)
+        book = np.bincount(ri, weights=np.where(p > 1, 1 / np.maximum(p, 1.0), 0))[(have == cnt) & (cnt == fld)]
+        out.append(f"\n  {lab} before the off" if _m else f"\n  {lab}")
+        out.append(f"     n{int(m.sum())} · worth {w.mean():+.1%} (up to 6/1 {w[s].mean() if s.any() else 0:+.1%}, 6/1-20/1 "
+                   f"{w[b].mean() if b.any() else 0:+.1%}) · actual profit {pl.mean():+.1%} · shortened "
+                   f"{(bsp[m] < p[m]).mean():.0%}" + (f" · races add up to {np.median(book):.1%}" if len(book) else ""))
+    return "\n".join(out)
+
+
+def best_time(hist_path: str, base) -> str:
+    """Harry 22 Dec: the earliest time before the off when backing every horse only costs 2-3%. Prices + results of 2025
+    only. Safe during racing: one tiny read at a time from the main database."""
+    import json
+    import zlib
+
+    from .tenam import START
+    con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
+    rows = con.execute("SELECT race_id, horse_id, off, bsp, won, field FROM features WHERE date >= ? AND date < '2026-01-01'"
+                       " AND bsp > 1", (START,)).fetchall()
+    con.close()
+    raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
+    hist = sqlite3.connect(hist_path, timeout=60)
+    old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
+    P, keep = [], []
+    for i, (rid, hid, off, _b, _w, _f) in enumerate(rows, 1):
+        if i % 5000 == 0:
+            print(f"  {i}/{len(rows)}", flush=True)
+        r = raw.execute("SELECT raw FROM raw10 WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
+        if not r and old:
+            r = hist.execute("SELECT raw FROM odds_raw WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
+        try:
+            t = datetime.fromisoformat(str(off))
+        except ValueError:
+            continue
+        if r and t.tzinfo:
+            P.append(prices_at(exchange_line(json.loads(zlib.decompress(r[0]))), t))
+            keep.append(i - 1)
+    raw.close()
+    hist.close()
+    if not keep:
+        return "No price histories yet (oddsdl --tenam)."
+    rows = [rows[i] for i in keep]
+    return time_report(np.array(P), np.array([r[3] for r in rows], float), np.array([r[4] for r in rows], float),
+                       np.array([r[0] for r in rows]), np.array([r[5] for r in rows], float))
