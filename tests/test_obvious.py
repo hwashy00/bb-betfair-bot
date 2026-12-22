@@ -57,3 +57,22 @@ def test_report_flags_planted_short_priced_obvious_horses(monkeypatch):
     j = [x for x in t.split("JUDGED")[1].split("EACH SIGN")[0].splitlines() if "ROI" in x]
     assert len(j) == 4 and all("ROI -" in x for x in j[:2]) and all("ROI +" in x for x in j[2:])
     assert "6+ points" in t and "none" in t
+
+
+def test_quiet_money_split(monkeypatch):
+    n = 4000
+    i = np.arange(n)
+    rng = np.random.default_rng(2)
+    steamer, plain = i % 2 == 0, i % 4 < 2
+    S = np.zeros((n, 10), bool)
+    S[~plain, :3] = True
+    won = rng.random(n) < np.where(steamer & plain, 0.35, 0.12)
+    o = {"won": won, "day": np.full(n, 20190601), "name": np.array([f"n{k}" for k in i]), "mkt": i,
+         "p60": np.where(steamer, 8.0, 6.0), "p30": np.full(n, 6.0), "p10": np.zeros(n), "bsp": np.full(n, 5.5),
+         "kind": np.full(n, "Hurdle handicap GB Class 4/5")}
+    monkeypatch.setattr(steam, "load", lambda *a, **k: o)
+    monkeypatch.setattr(obvious, "points", lambda *a: (S, np.ones(n, bool), (i // 4) % 2 == 0))
+    t = obvious.steamer_test(SimpleNamespace(db=None), {})
+    j, c = t.split("JUDGED")[1].split("compare")[0], t.split("compare")[1].split("reference")[0]
+    assert "ROI -" not in j and "ROI +" in j and "ROI +" not in c and "n500" in j
+    assert "0 points: 1000 bets" in t and "3 points: 1000 bets" in t

@@ -189,3 +189,47 @@ def test(hist, horse_names: dict) -> str:
     out += [row(b & S[:, k], s) for k, s in enumerate(SIGNS)]
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(out)
+
+
+def steamer_test(hist, horse_names: dict) -> str:
+    """Harry 22 Dec: LATE MONEY FOR A HORSE WITH NO OBVIOUS REASON. Rule A's bets (handicap hurdle, shortened 20%+ from
+    60 to 30 min, 3/1-20/1 at 30 min) split by obvious points: money for a loaded horse can be tipsters and the crowd,
+    money for a plain one might be somebody who knows. JUDGED: 0-1 points. All bets settled at Betfair SP."""
+    t0 = time.time()
+    o = steam.load(hist.db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    S, known, held = points(hist.db, idx, n, horse_names)
+    pts = S.sum(axis=1)
+    p60, p30, bsp = o["p60"], o["p30"], o["bsp"]
+    s60 = np.where((p60 > 1) & (p30 > 1), p60 / np.where(p30 > 1, p30, 1), 0.0)
+    b = (np.char.startswith(o["kind"].astype(str), "Hurdle handicap") & known & (p30 >= 4) & (p30 <= 21) & (s60 > 0)
+         & (bsp > 1))
+    a = b & (s60 >= 1.20)
+    yr = o["day"] // 10000
+    vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    ln = steam.reporter(o)
+    out = ["LATE MONEY, NO OBVIOUS REASON - Rule A bets (handicap hurdle, shortened 20%+ from 60 to 30 min, 3/1-20/1) "
+           "split by obvious points · bet at Betfair SP · HALF the tracks held back"]
+
+    def block(m, lab, years=True):
+        v = m & vis
+        if not v.any():
+            out.append(f"\n{lab}: none")
+            return
+        w, e = int(o["won"][v].sum()), (1 / bsp[v]).sum()
+        out.append(f"\n{lab} · middle Betfair SP {np.median(bsp[v]):.1f} · {w} winners, {e:.0f} expected ({w / e - 1:+.0%}):")
+        out.append(ln(m & ~held, "  test", price=bsp, years=years, minn=30))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, years=years, minn=30))
+    block(a, "all of Rule A")
+    block(a & (pts <= 1), "JUDGED: steamers with 0-1 obvious points")
+    block(a & (pts >= 2), "compare: steamers with 2+ obvious points")
+    block(b & ~a & (pts <= 1), "reference: 0-1 points, NOT steamers", years=False)
+    out.append("\nby points (pattern only):")
+    for k in range(5):
+        m = a & vis & ((pts == k) if k < 4 else (pts >= 4))
+        if m.any():
+            w, e = int(o["won"][m].sum()), (1 / bsp[m]).sum()
+            out.append(f"  {k}{'+' if k == 4 else ''} points: {int(m.sum())} bets · {w} winners v {e:.0f} expected ({w / e - 1:+.0%})")
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(out)
