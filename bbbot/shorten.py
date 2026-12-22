@@ -550,3 +550,56 @@ def race_day(hist_path: str, base, day: str | None = None) -> str:
     out.append(f"\n{len(races)} races · {len(al)} horses · {len(bk)} backed (10%+ shorter), {sum(r['won'] == 1 for r in bk)} of "
                "those won")
     return "\n".join(out)
+
+
+def quick_back(base, start: str = "2025-11-01", end: str = "2025-11-30", both: bool = False) -> str:
+    """Harry 22 Dec, from reading 20 March 2025: 2nd or 3rd last time AND back within 14 days, Class 4-5 jumps handicaps -
+    do they get backed from 10am? One month first, test tracks only; both=True shows the held-back tracks as well.
+    20 March itself is always left out: it's where the idea came from."""
+    con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
+    con.row_factory = sqlite3.Row
+    con.execute("ATTACH DATABASE ? AS o", (f"file:{base / 'odds10.sqlite'}?mode=ro",))
+    end = end if steam.FINAL else min(end, "2025-12-31")
+    rows = con.execute(
+        "SELECT f.*, x.ex10 FROM features f JOIN o.p10 x ON x.race_id = f.race_id AND x.horse_id = f.horse_id"
+        " WHERE f.date >= ? AND f.date <= ? AND f.date != '2025-03-20' AND f.hcap = 1 AND f.cls IN (8, 9) AND f.bsp > 1"
+        " AND x.ex10 > 1 AND x.ex10 <= 21 ORDER BY f.date, f.off", (start, end)).fetchall()
+    con.close()
+    test_side = [int(hashlib.md5(str(r["course"]).encode()).hexdigest(), 16) % 2 == 1 for r in rows]
+    out = [f"2nd OR 3rd LAST TIME, BACK WITHIN 14 DAYS - Class 4-5 jumps handicaps, {start} to {end} · 20/1 or shorter at 10am "
+           "· bet at the proper 10am Betfair price · backed = 10%+ shorter by Betfair SP"]
+
+    def near(r):
+        return r["days_off"] is not None and r["days_off"] <= 14
+
+    def plc(r):
+        return r["pos1"] in (2, 3)
+
+    def row(lab, m):
+        if not m:
+            return f"  {lab}: none"
+        q = np.array([r["bsp"] / r["ex10"] for r in m])
+        w = worth(np.array([r["ex10"] for r in m]), np.array([r["bsp"] for r in m]))
+        pl = np.array([(r["ex10"] - 1) * (1 - COMM) if r["won"] == 1 else -1.0 for r in m])
+        return (f"  {lab}: {len(m)} horses · backed {np.mean(q <= 0.9):.0%}, drifted 10%+ {np.mean(q >= 1.1):.0%} · worth at 10am "
+                f"{w.mean():+.1%} · {sum(r['won'] == 1 for r in m)} won, {pl.sum():+.1f} pts ({pl.mean():+.0%})")
+    for side, lab in ((True, "TEST TRACKS"), (False, "HELD-BACK TRACKS")):
+        if not side and not both:
+            continue
+        rs = [r for r, t in zip(rows, test_side) if t == side]
+        out.append(f"\n{lab}")
+        out.append(row("THE RULE: 2nd/3rd, within 14 days", [r for r in rs if near(r) and plc(r)]))
+        out.append(row("2nd/3rd, longer ago", [r for r in rs if not near(r) and plc(r)]))
+        out.append(row("within 14 days, won last time", [r for r in rs if near(r) and r["pos1"] == 1]))
+        out.append(row("within 14 days, 4th or worse", [r for r in rs if near(r) and not plc(r) and r["pos1"] != 1]))
+        out.append(row("every horse in these races", rs))
+    if not both:
+        out.append("\nTHE HORSES:")
+        for r, t in zip(rows, test_side):
+            if t and near(r) and plc(r):
+                res = "WON" if r["won"] == 1 else str(r["pos"]) if r["pos"] else "DNF"
+                q = r["bsp"] / r["ex10"]
+                out.append(f"  {'BACKED ' if q <= 0.9 else 'drifted' if q >= 1.1 else 'steady '} {r['ex10']:.1f} -> {r['bsp']:.1f} · "
+                           f"{r['horse']} ({res}) · {r['date'][8:10]} {r['course']} · {int(r['pos1'])}{'nd' if r['pos1'] == 2 else 'rd'} "
+                           f"{r['days_off']} days ago")
+    return "\n".join(out)

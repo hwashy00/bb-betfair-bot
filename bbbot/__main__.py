@@ -1545,6 +1545,11 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--quickback" in sys.argv:  # Harry 22 Dec: 2nd/3rd last time + back within 14 days, Class 4-5 handicaps
+        from . import shorten
+        print(shorten.quick_back(base, "2025-03-17", "2025-12-31", both=True) if "--whole" in sys.argv
+              else shorten.quick_back(base))
+        return
     if "--raceday" in sys.argv:  # Harry 22 Dec: one 2025 day, every Class 4-5 handicap, who was backed from 10am
         from . import shorten
         day_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--day=")), None)
@@ -3318,6 +3323,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
+    ap.add_argument("--quickback", action="store_true", help="rules: 2nd/3rd last time + back within 14 days (Nov 2025; --whole)")
+    ap.add_argument("--whole", action="store_true", help="rules --quickback: March-December 2025, both halves")
     ap.add_argument("--raceday", action="store_true", help="rules: one 2025 day of Class 4-5 handicaps, backed v not (--day=)")
     ap.add_argument("--backed", action="store_true", help="rules: list the horses backed most from 10am, Dec 2025")
     ap.add_argument("--hunt2h", action="store_true", help="rules: which horses are worth backing 2 hours before the off")

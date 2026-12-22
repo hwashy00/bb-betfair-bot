@@ -177,3 +177,29 @@ def test_race_day_shows_every_runner_side_by_side(tmp_path):
     assert "BACKED  10.0 -> 5.0 · A Horse0 (1)" in t and "drifted 4.0 -> 6.0 · A Horse1 (WON)" in t and "T One / J One" in t
     assert "Class 5 handicap hurdle · 2.5 miles · soft" in t and "D Horse" not in t
     assert "locked" in shorten.race_day(hp, tmp_path, "2026-11-05") and "C Horse0" in shorten.race_day(hp, tmp_path, "2025-11-06")
+
+
+def test_quick_back_month_then_whole(tmp_path):
+    import hashlib
+    side = lambda c: int(hashlib.md5(c.encode()).hexdigest(), 16) % 2  # noqa: E731
+    pool = ("Ayr", "Exeter", "Taunton", "Plumpton", "Wincanton", "Hexham")
+    t_, h_ = next(c for c in pool if side(c) == 1), next(c for c in pool if side(c) == 0)
+    f = sqlite3.connect(tmp_path / "features.sqlite")
+    f.execute("CREATE TABLE features (" + ", ".join(f"{a} {t}" for a, t in COLS) + ")")
+    o = sqlite3.connect(tmp_path / "odds10.sqlite")
+    o.execute("CREATE TABLE p10 (race_id TEXT, horse_id TEXT, ex10 REAL)")
+    # course, date, days, last pos, class, SP from 10.0
+    for k, (c, d, days, pos1, cls, sp) in enumerate((
+            (t_, "2025-11-03", 14, 2, 8, 5.0), (t_, "2025-11-04", 15, 3, 9, 12.0), (t_, "2025-11-05", 9, 1, 8, 10.0),
+            (t_, "2025-11-05", 9, 99, 8, 10.0), (t_, "2025-11-05", 9, 2, 7, 5.0), (h_, "2025-11-05", 9, 2, 8, 5.0),
+            (t_, "2025-03-20", 9, 2, 8, 5.0), (t_, "2026-11-05", 9, 2, 8, 5.0), (t_, "2025-06-05", 9, 3, 8, 5.0))):
+        f.execute("INSERT INTO features (race_id, horse_id, horse, date, off, course, hcap, cls, days_off, pos1, bsp, won, pos)"
+                  " VALUES (?,?,?,?,?,?,1,?,?,?,?,?,1)", (f"r{k}", f"h{k}", f"Horse{k}", d, d, c, cls, days, pos1, sp, int(k == 0)))
+        o.execute("INSERT INTO p10 VALUES (?,?,10.0)", (f"r{k}", f"h{k}"))
+    f.commit()
+    o.commit()
+    t = shorten.quick_back(tmp_path)
+    assert "THE RULE: 2nd/3rd, within 14 days: 1 horses · backed 100%" in t and "1 won, +8.8 pts" in t and "HELD-BACK" not in t
+    assert "Horse0 (WON)" in t and "2nd 14 days ago" in t and "every horse in these races: 4 horses" in t
+    w = shorten.quick_back(tmp_path, "2025-03-17", "2026-12-31", both=True)
+    assert "within 14 days: 2 horses" in w and w.count("THE RULE: ") == 2 and "within 14 days: 1 horses" in w.split("HELD-BACK")[1]
