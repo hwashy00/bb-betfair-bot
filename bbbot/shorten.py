@@ -426,7 +426,7 @@ def backed_list(hist_path: str, base, start: str = "2025-12-01", end: str = "202
     for r in short[:top]:
         got = db.execute("SELECT raw FROM races WHERE race_id=?", (r["race_id"],)).fetchone()
         rc = json.loads(got[0]) if got else {}
-        rn = next((x for x in rc.get("runners") or [] if x.get("horse_id") == r["horse_id"]), {})
+        rn = _names(db, r["race_id"]).get(r["horse_id"], {})
         out.append("\n" + _line(r, rc, rn))
     db.close()
     pl = [(r["ex10"] - 1) * (1 - COMM) if r["won"] == 1 else -1.0 for r in short[:top]]
@@ -444,6 +444,15 @@ def _line(r, rc: dict, rn: dict) -> str:
         when = str(r["date"])
     fig = "".join("X" if p == 99 else "0" if p > 9 else str(int(p)) for p in (r["pos3"], r["pos2"], r["pos1"]) if p is not None)
     kind = ("handicap " if r["hcap"] else "") + ("hurdle" if r["code"] == "H" else "chase")
+    res = "WON" if r["won"] == 1 else f"finished {r['pos']}" if r["pos"] else "didn't finish"
+    days = f"{r['days_off']} days off" if r["days_off"] is not None else "no last run"
+    return (f"{r['horse']} · {r['ex10']:.1f} -> {r['bsp']:.1f} · {res}\n"
+            f"  {when} {r['course']} · {kind}, {rc.get('going') or '?'}, {r['field']} ran\n"
+            f"  form {fig or '-'} · {days} · {rn.get('trainer') or '?'} / {rn.get('jockey') or '?'}\n"
+            f"  {' · '.join(_tags(r, rn)) or 'nothing stands out'}")
+
+
+def _tags(r, rn: dict) -> list:
     tags = []
     if not r["n_jumps"]:
         tags.append("first run over jumps")
@@ -465,9 +474,79 @@ def _line(r, rc: dict, rn: dict) -> str:
         tags.append(f"mark {r['rating_chg2']:+.0f}lb over 2 runs")
     if rn.get("headgear"):
         tags.append(f"headgear {rn['headgear']}")
-    res = "WON" if r["won"] == 1 else f"finished {r['pos']}" if r["pos"] else "didn't finish"
-    days = f"{r['days_off']} days off" if r["days_off"] is not None else "no last run"
-    return (f"{r['horse']} · {r['ex10']:.1f} -> {r['bsp']:.1f} · {res}\n"
-            f"  {when} {r['course']} · {kind}, {rc.get('going') or '?'}, {r['field']} ran\n"
-            f"  form {fig or '-'} · {days} · {rn.get('trainer') or '?'} / {rn.get('jockey') or '?'}\n"
-            f"  {' · '.join(tags) or 'nothing stands out'}")
+    return tags
+
+
+def _names(db, rid: str) -> dict:
+    """horse_id -> its racecard entry (trainer, jockey, headgear), from the stored racecard, else the result."""
+    import json
+    import zlib
+    for sql in ("SELECT raw FROM cards WHERE race_id=?", "SELECT raw FROM races WHERE race_id=?"):
+        try:
+            got = db.execute(sql, (rid,)).fetchone()
+        except sqlite3.OperationalError:
+            continue
+        if got:
+            rc = json.loads(zlib.decompress(got[0]) if isinstance(got[0], bytes) else got[0])
+            out = {x.get("horse_id"): x for x in rc.get("runners") or []}
+            if any(x.get("trainer") for x in out.values()):
+                return out
+    return {}
+
+
+def race_day(hist_path: str, base, day: str | None = None) -> str:
+    """Harry 22 Dec: one 2025 race day, every Class 4 and 5 jumps handicap, EVERY runner: who was backed from 10am and who
+    wasn't, side by side. Test tracks only (the held-back ones stay unseen). No day given = the day with the most of them."""
+    con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
+    con.row_factory = sqlite3.Row
+    con.execute("ATTACH DATABASE ? AS o", (f"file:{base / 'odds10.sqlite'}?mode=ro",))
+    if day and not "2025-03-17" <= day <= "2025-12-31":
+        return "Pick a day from 2025-03-17 to 2025-12-31 (no 10am prices before that, and 2026 is locked)."
+    rows = [r for r in con.execute(
+        "SELECT f.*, x.ex10 FROM features f LEFT JOIN o.p10 x ON x.race_id = f.race_id AND x.horse_id = f.horse_id"
+        " WHERE f.date >= ? AND f.date <= ? AND f.hcap = 1 AND f.cls IN (8, 9)",
+        (day or "2025-03-17", day or "2025-12-31")).fetchall()
+        if int(hashlib.md5(str(r["course"]).encode()).hexdigest(), 16) % 2 == 1]
+    con.close()
+    races: dict = {}
+    for r in rows:
+        races.setdefault(r["race_id"], []).append(r)
+    races = {k: v for k, v in races.items() if sum(bool(r["ex10"] and r["bsp"]) for r in v) >= max(3, 0.8 * len(v))}
+    if not races:
+        return "No Class 4-5 handicaps with 10am prices on the test tracks that day - try another."
+    if not day:
+        n: dict = {}
+        for v in races.values():
+            n[v[0]["date"]] = n.get(v[0]["date"], 0) + 1
+        day = max(n, key=lambda d: (n[d], d))
+        races = {k: v for k, v in races.items() if v[0]["date"] == day}
+    db = sqlite3.connect(hist_path, timeout=60)
+    from .tenam import UK
+    out = [f"{datetime.fromisoformat(day):%A %d %B %Y} - every Class 4 and 5 jumps handicap (test tracks) · 10am price -> "
+           "Betfair SP · most backed first · form: latest run last, X = didn't finish"]
+    go = ("good to firm", "good", "good to soft", "soft", "heavy")
+    for rid, v in sorted(races.items(), key=lambda kv: str(kv[1][0]["off"])):
+        r0 = v[0]
+        off = datetime.fromisoformat(str(r0["off"]))
+        off = off.astimezone(UK) if off.tzinfo else off
+        g = go[int(r0["going5"])] if r0["going5"] is not None and r0["going5"] >= 0 else "?"
+        out.append(f"\n=== {off:%H:%M} {r0['course']} · Class {int(r0['cls']) - 4} handicap "
+                   f"{'hurdle' if r0['code'] == 'H' else 'chase'} · {r0['dist'] / 8:.1f} miles · {g} · {len(v)} ran")
+        nm = _names(db, rid)
+        ok = [r for r in v if r["ex10"] and r["bsp"]]
+        for r in sorted(ok, key=lambda r: r["bsp"] / r["ex10"]):
+            q = r["bsp"] / r["ex10"]
+            mark = "BACKED " if q <= 0.9 else "drifted" if q >= 1.1 else "steady "
+            fig = "".join("X" if p == 99 else "0" if p > 9 else str(int(p)) for p in (r["pos3"], r["pos2"], r["pos1"])
+                          if p is not None)
+            rn = nm.get(r["horse_id"], {})
+            res = "WON" if r["won"] == 1 else str(r["pos"]) if r["pos"] else "DNF"
+            out.append(f"{mark} {r['ex10']:.1f} -> {r['bsp']:.1f} · {r['horse']} ({res}) · form {fig or '-'} · "
+                       f"{r['days_off'] if r['days_off'] is not None else '?'} days · {rn.get('trainer') or '?'} / "
+                       f"{rn.get('jockey') or '?'}" + "".join(f" · {t}" for t in _tags(r, rn)))
+    db.close()
+    al = [r for v in races.values() for r in v if r["ex10"] and r["bsp"]]
+    bk = [r for r in al if r["bsp"] / r["ex10"] <= 0.9]
+    out.append(f"\n{len(races)} races · {len(al)} horses · {len(bk)} backed (10%+ shorter), {sum(r['won'] == 1 for r in bk)} of "
+               "those won")
+    return "\n".join(out)

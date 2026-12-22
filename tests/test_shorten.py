@@ -148,3 +148,32 @@ def test_backed_list_shows_the_biggest_moves_on_test_tracks_only(tmp_path):
     t = shorten.backed_list(str(tmp_path / "history.sqlite"), tmp_path)
     assert "Big Mover · 12.0 -> 5.0 · WON" in t and "form 40X · 30 days off · A Trainer / A Jockey" in t and "up 4f" in t
     assert not any(x in t for x in ("Drifter", "Hidden", "Too New")) and "13:10" in t
+
+
+def test_race_day_shows_every_runner_side_by_side(tmp_path):
+    import hashlib
+    import json
+    import zlib
+    crs = next(c for c in ("Ayr", "Exeter", "Taunton", "Plumpton") if int(hashlib.md5(c.encode()).hexdigest(), 16) % 2 == 1)
+    f = sqlite3.connect(tmp_path / "features.sqlite")
+    f.execute("CREATE TABLE features (" + ", ".join(f"{a} {t}" for a, t in COLS) + ")")
+    o = sqlite3.connect(tmp_path / "odds10.sqlite")
+    o.execute("CREATE TABLE p10 (race_id TEXT, horse_id TEXT, ex10 REAL)")
+    h = sqlite3.connect(tmp_path / "history.sqlite")
+    h.execute("CREATE TABLE cards (race_id TEXT PRIMARY KEY, date TEXT, raw BLOB)")
+    for rid, day, cls in (("a", "2025-11-05", 8), ("b", "2025-11-05", 9), ("c", "2025-11-06", 8), ("d", "2025-11-05", 7), ("e", "2026-11-05", 8)):
+        for k, (ten, sp) in enumerate(((10.0, 5.0), (4.0, 6.0), (6.0, 6.1))):
+            f.execute("INSERT INTO features (race_id, horse_id, horse, date, off, course, code, hcap, cls, dist, going5, field, pos1,"
+                      " n_jumps, n_hcap, n_code, bsp, won, pos) VALUES (?,?,?,?,?,?,'H',1,?,20,3,3,5,6,2,6,?,?,?)",
+                      (rid, f"{rid}{k}", f"{rid.upper()} Horse{k}", day, f"{day}T14:00:00+00:00", crs, cls, sp, int(k == 1), k + 1))
+            o.execute("INSERT INTO p10 VALUES (?,?,?)", (rid, f"{rid}{k}", ten))
+        h.execute("INSERT INTO cards VALUES (?,?,?)", (rid, day, zlib.compress(json.dumps(
+            {"runners": [{"horse_id": f"{rid}{k}", "trainer": "T One", "jockey": "J One"} for k in range(3)]}).encode())))
+    for c in (f, o, h):
+        c.commit()
+    hp = str(tmp_path / "history.sqlite")
+    t = shorten.race_day(hp, tmp_path)
+    assert "Wednesday 05 November 2025" in t and "2 races · 6 horses · 2 backed (10%+ shorter), 0 of those won" in t
+    assert "BACKED  10.0 -> 5.0 · A Horse0 (1)" in t and "drifted 4.0 -> 6.0 · A Horse1 (WON)" in t and "T One / J One" in t
+    assert "Class 5 handicap hurdle · 2.5 miles · soft" in t and "D Horse" not in t
+    assert "locked" in shorten.race_day(hp, tmp_path, "2026-11-05") and "C Horse0" in shorten.race_day(hp, tmp_path, "2025-11-06")
