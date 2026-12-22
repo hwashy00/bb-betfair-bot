@@ -23,6 +23,8 @@ echo '15 5 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot valuefit --fla
 echo '0 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot livetest --am >> /tmp/ruleI.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # 10:55 UK: paper BSP bot watches today's value list until the last race (flock: never two at once)
 echo '55 10 * * * bbbot cd /opt/bbbot && flock -n /tmp/bspbot.lock .venv/bin/python -m bbbot bspbot >> /tmp/bspbot.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# every 10 min in racing hours: Telegram warning if the bot above missed its 30-min prices or never started (22 Dec)
+echo '*/10 11-20 * * * bbbot cd /opt/bbbot && flock -n /tmp/livewatch.lock .venv/bin/python -m bbbot livetest --watch >> /tmp/livewatch.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # DARTS (own database darts.sqlite - never touches history.sqlite; all light jobs):
 # 08:30 UTC top up Mastercaller results/averages (new days + recent tournaments' full results)
 echo '30 8 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartsmc.lock sh -c ".venv/bin/python -m bbbot dartsmcdl && .venv/bin/python -m bbbot dartsmcdl --events" >> /tmp/dartsmcdaily.log 2>&1' >> /etc/cron.d/bbbot-nightly

@@ -310,6 +310,10 @@ class Bot:
         try:  # LIVE paper test of the two locked rules (17 Dec 2026): 60/30/10-min best-back snapshots
             from .livetest import LiveTest
             self.live = LiveTest(self.db, self.note, self.day, markets, getattr(self, "cards", None))
+            try:
+                self.live.register()
+            except Exception:  # noqa: BLE001 - the watchdog's list must never stop the live test
+                log.exception("bspbot: livewatch list")
         except Exception:  # noqa: BLE001
             log.exception("bspbot: livetest")
             self.live = None

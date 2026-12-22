@@ -1405,6 +1405,31 @@ def cmd_livetest(cfg: Config) -> None:
     from .history import History
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
+    if "--watch" in sys.argv:  # Harry 22 Dec: cron, every 10 min - Telegram warning if the bot missed its prices
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        from . import livewatch
+        from .notify import Notifier
+        from .pace import RacingApi
+        now = _dt.now(_tz.utc)
+
+        def races_left() -> int:
+            cards = RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp").racecards()
+            return sum(1 for c in cards if str(c.get("region") or "").upper() in ("GB", "IRE") and c.get("off_dt")
+                       and _dt.fromisoformat(str(c["off_dt"])) > now + _td(minutes=30))
+        txt = livewatch.check(h.db, now.date().isoformat(), now, races_left, Path("/tmp/livewatch.json"))
+        if txt:
+            Notifier(cfg.telegram_token, cfg.telegram_chat_id).send(txt)
+        miss, due, known = livewatch.missed(h.db, now.date().isoformat(), now)
+        print(f"{now:%Y-%m-%d %H:%M} races known {known}, due {due}, missed {len(miss)}{' - WARNED' if txt else ''}")
+        return
+    if "--replaymissed" in sys.argv:  # Harry 22 Dec: how would the rules have done on 17-19 Dec with prices?
+        from . import livereplay
+        from .pace import RacingApi
+        h.db.close()
+        print(livereplay.run(str(base / "history.sqlite"), str(base / "replay.sqlite"),
+                             RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"),
+                             ["2026-12-17", "2026-12-18", "2026-12-19"], "2026-12-20"))
+        return
     if "--health" in sys.argv:  # Harry 22 Dec: are we getting prices for every race? how near Rule A's 20%?
         print(livetest.health(h.db))
         return
@@ -3226,6 +3251,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pacebase", action="store_true", help="rules: pace baseline for every jumps race")
     ap.add_argument("--hiddenform", action="store_true", help="rules: out of form, but pace excuses")
     ap.add_argument("--review", action="store_true", help="livetest: go through a day's jumps results")
+    ap.add_argument("--watch", action="store_true", help="livetest: warn on Telegram if 30-min prices were missed (cron)")
+    ap.add_argument("--replaymissed", action="store_true", help="livetest: re-run the live rules over 17-19 Dec 2026")
     ap.add_argument("--health", action="store_true", help="livetest: races priced per day + Rule A near misses")
     ap.add_argument("--previewk", action="store_true", help="livetest: tomorrow's Rule K candidates")
     ap.add_argument("--blinddnf", action="store_true", help="rules: blind 2024 DNF + pace suits")

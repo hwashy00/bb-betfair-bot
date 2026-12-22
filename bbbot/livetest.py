@@ -469,6 +469,7 @@ class LiveTest:
         self.db, self.note, self.day = db, note, day
         ensure(db)
         self.markets = markets
+        self.watched = False
         try:
             self.r6 = rule6_names(db, day)
         except Exception:  # noqa: BLE001
@@ -540,6 +541,12 @@ class LiveTest:
                                                             (day,))}
         self.taken_snap = {(m, s) for (m, _sel, s) in self.snaps}
 
+    def register(self) -> None:
+        """Tell the watchdog (livewatch) which races should get prices today."""
+        from .livewatch import register
+        register(self.db, self.day, self.markets)
+        self.watched = True
+
     def due(self, now: datetime) -> dict:
         """{snap: [markets]} whose window is open now and not yet snapped."""
         out: dict = {}
@@ -566,6 +573,10 @@ class LiveTest:
             for m in ms:
                 b = books.get(m["market_id"]) or {}
                 if b.get("inplay"):
+                    continue
+                if not b.get("runners"):  # Harry 22 Dec: no prices came back - try again next pass, don't tick it off
+                    if b.get("status") == "CLOSED" and self.watched:  # abandoned: not a missed race
+                        self.db.execute("UPDATE livemkt SET closed=1 WHERE market_id=?", (m["market_id"],))
                     continue
                 for sel, (px, _size) in (b.get("runners") or {}).items():
                     self.snaps[(m["market_id"], sel, snap)] = px
