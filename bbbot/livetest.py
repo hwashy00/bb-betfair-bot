@@ -1080,3 +1080,71 @@ def preview_k(db, cards: list[dict], day: str) -> str:
     if len(out) == 1:
         out.append("  none")
     return "\n".join(out)
+
+
+def health(db, since: str = "2026-12-17") -> str:
+    """Harry 22 Dec 'we should be getting way more bets': did the bot get its prices each day, and how close do the
+    handicap hurdlers come to Rule A's 20%? Races from the results (races2), prices from livepx."""
+    from .factors import code
+    ensure(db)
+    db.execute("CREATE TABLE IF NOT EXISTS bspall (day TEXT, market_id TEXT, sel INTEGER, horse TEXT, venue TEXT,"
+               " start TEXT, bsp REAL, PRIMARY KEY (market_id, sel))")
+    race_of, races = {}, {}
+    for rid, d, typ, hcap, horse in db.execute(
+            "SELECT ra.race_id, ra.date, ra.type, ra.hcap, ru.horse FROM runs ru JOIN races2 ra USING(race_id)"
+            " WHERE ra.date >= ?", (since,)):
+        c = code(str(typ or ""))
+        race_of[(str(d)[:10], norm(horse))] = rid
+        races[rid] = (str(d)[:10], c != "F", c == "H" and bool(hcap))
+    name = {(m, s): (d, norm(h)) for d, m, s, h in db.execute(
+        "SELECT day, market_id, sel, horse FROM bspall WHERE day >= ?", (since,))}
+    for d, m, s, h in db.execute("SELECT day, market_id, sel, horse FROM livetest WHERE day >= ?", (since,)):
+        name.setdefault((m, s), (d, norm(h)))
+    px: dict = {}
+    seen: dict = {}  # snap -> day -> markets priced
+    m2r: dict = {}
+    for d, m, s, snap, p in db.execute("SELECT day, market_id, sel, snap, price FROM livepx WHERE day >= ?", (since,)):
+        px.setdefault((d, m, s), {})[snap] = p
+        seen.setdefault(snap, {}).setdefault(d, set()).add(m)
+        rid = race_of.get(name.get((m, s)))
+        if rid:
+            m2r[m] = rid
+    bets: dict = {}
+    for d, r in db.execute("SELECT day, rule FROM livetest WHERE day >= ?", (since,)):
+        bets.setdefault(d, []).append(r)
+    out = ["LIVE BOT HEALTH - did it get its prices? (races = GB/IRE results on file, all codes)"]
+    tot = {k: 0 for k in ("hr", "hp", "band", 10, 15, 20)}
+    for d in sorted({v[0] for v in races.values()} | {k[0] for k in px}):
+        rr = [v for v in races.values() if v[0] == d]
+        n = {s: len(seen.get(s, {}).get(d, ())) for s in WINDOWS}
+        hh = {r for r, v in races.items() if v[0] == d and v[2]}
+        ok = {m for m, r in m2r.items() if r in hh and m in seen.get("p60", {}).get(d, ())
+              and m in seen.get("p30", {}).get(d, ())}
+        mv = [v["p60"] / v["p30"] for (d_, m, _s), v in px.items()
+              if d_ == d and m in ok and v.get("p60") and v.get("p30") and 4 <= v["p30"] <= 21]
+        cnt = {t: sum(x >= 1 + t / 100 - 1e-9 for x in mv) for t in (10, 15, 20)}
+        for k, v in (("hr", len(hh)), ("hp", len({m2r[m] for m in ok})), ("band", len(mv)), *cnt.items()):
+            tot[k] += v
+        out.append(f"\n{d}: {len(rr)} races ({sum(v[1] for v in rr)} jumps) · priced at 60m {n['p60']}, 30m {n['p30']}, "
+                   f"10m {n['p10']} · bets: {' '.join(sorted(bets.get(d, []))) or 'none'}")
+        out.append(f"   handicap hurdles: {len(hh)}, with both prices {len({m2r[m] for m in ok})} · 3/1-20/1 runners "
+                   f"{len(mv)} · shortened 10%+ {cnt[10]}, 15%+ {cnt[15]}, 20%+ (Rule A) {cnt[20]}")
+    out.append(f"\nTOTAL handicap hurdles {tot['hr']}, with both prices {tot['hp']} · 3/1-20/1 runners {tot['band']} · "
+               f"shortened 10%+ {tot[10]}, 15%+ {tot[15]}, 20%+ {tot[20]}")
+    try:
+        hh25 = {(str(d)[:10], norm(h)) for d, t, h in db.execute(
+            "SELECT ra.date, ra.type, ru.horse FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= '2025-01-01'"
+            " AND ra.date < '2026-01-01' AND ra.hcap = 1") if code(str(t or "")) == "H"}
+        k = up = 0
+        for d, nm, p60, p30 in db.execute(
+                "SELECT day, name, p60, p30 FROM bfhist WHERE day >= '2025-01-01' AND day < '2026-01-01' AND won >= 0"
+                " AND p30 >= 4 AND p30 <= 21 AND a30 <= 15 AND p60 > 1 AND a60 <= 15"):
+            if (d, norm(nm)) in hh25:
+                k += 1
+                up += p60 / p30 >= 1.20
+        if k:
+            out.append(f"BACKTEST 2025, handicap hurdlers 3/1-20/1 on LAST-TRADED prices: {up} of {k} shortened 20%+ "
+                       f"({up / k:.1%})" + (f" v live on best-back prices {tot[20] / tot['band']:.1%}" if tot["band"] else ""))
+    except Exception:  # noqa: BLE001 - no Betfair history here
+        pass
+    return "\n".join(out)

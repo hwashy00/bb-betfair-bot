@@ -1405,6 +1405,9 @@ def cmd_livetest(cfg: Config) -> None:
     from .history import History
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
+    if "--health" in sys.argv:  # Harry 22 Dec: are we getting prices for every race? how near Rule A's 20%?
+        print(livetest.health(h.db))
+        return
     if "--previewk" in sys.argv:  # Harry 21 Dec: tomorrow's (or --day) Rule K candidates from the racecards
         from datetime import date as _d, timedelta as _td
         from .pace import RacingApi
@@ -3223,6 +3226,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pacebase", action="store_true", help="rules: pace baseline for every jumps race")
     ap.add_argument("--hiddenform", action="store_true", help="rules: out of form, but pace excuses")
     ap.add_argument("--review", action="store_true", help="livetest: go through a day's jumps results")
+    ap.add_argument("--health", action="store_true", help="livetest: races priced per day + Rule A near misses")
     ap.add_argument("--previewk", action="store_true", help="livetest: tomorrow's Rule K candidates")
     ap.add_argument("--blinddnf", action="store_true", help="rules: blind 2024 DNF + pace suits")
     ap.add_argument("--georges", action="store_true", help="rules: top 3 in the betting, bad last run, steady price")

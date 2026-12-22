@@ -271,3 +271,31 @@ def test_rule_k_fitness_list(tmp_path):
                    (f"R{k}", "h1", "Just Forty", pos, nf, ovr, sp))
     got = fitness_list(db, {"justforty"}, "2026-12-22")
     assert got["justforty"][:2] == ("Lingfield", 23.0) and got["justforty"][2] is True
+
+
+def test_health_counts_priced_races_and_rule_a_moves():
+    import sqlite3
+
+    from bbbot import livetest
+    db = sqlite3.connect(":memory:")
+    livetest.ensure(db)
+    db.execute("CREATE TABLE runs (race_id, horse_id, horse)")
+    db.execute("CREATE TABLE races2 (race_id, date, off, type, hcap)")
+    db.execute("CREATE TABLE bspall (day, market_id, sel, horse, venue, start, bsp)")
+    db.execute("CREATE TABLE bfhist (market_id, sel, day, name, won, p60, a60, p30, a30)")
+    for r in (1, 2):
+        db.execute("INSERT INTO races2 VALUES (?,?,?,?,1)", (f"r{r}", "2026-12-18", "", "Hurdle"))
+        for s in (1, 2, 3):
+            db.execute("INSERT INTO runs VALUES (?,?,?)", (f"r{r}", f"h{r}{s}", f"Horse {r}{s} (IRE)"))
+            db.execute("INSERT INTO bspall VALUES (?,?,?,?,?,?,?)", ("2026-12-18", f"m{r}", s, f"Horse {r}{s}", "", "", 5))
+    for s, p60 in ((1, 6.0), (2, 5.5), (3, 5.0)):  # race 1 only: 20%, 10%, 0% shorter at 5.0
+        db.execute("INSERT INTO livepx VALUES ('2026-12-18','m1',?,'p60',?)", (s, p60))
+        db.execute("INSERT INTO livepx VALUES ('2026-12-18','m1',?,'p30',5.0)", (s,))
+    db.execute("INSERT INTO races2 VALUES ('o','2025-05-01','','Hurdle',1)")
+    for s, p60 in ((1, 6.0), (2, 5.0)):
+        db.execute("INSERT INTO runs VALUES ('o',?,?)", (f"o{s}", f"Old {s}"))
+        db.execute("INSERT INTO bfhist VALUES ('x',?,'2025-05-01',?,0,?,1,5.0,1)", (s, f"Old {s}", p60))
+    t = livetest.health(db)
+    assert "2 races (2 jumps) · priced at 60m 1, 30m 1, 10m 0" in t
+    assert "handicap hurdles: 2, with both prices 1 · 3/1-20/1 runners 3 · shortened 10%+ 2, 15%+ 1, 20%+ (Rule A) 1" in t
+    assert "1 of 2 shortened 20%+ (50.0%) v live on best-back prices 33.3%" in t
