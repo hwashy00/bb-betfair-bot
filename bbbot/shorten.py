@@ -401,3 +401,73 @@ def hunt(hist_path: str, base, mins: int = 120) -> str:
     idx = {(int(str(d["date"][i])[:10].replace("-", "")), _norm(d["horse"][i] or "")): i for i in range(n)}
     S, _k, _h = obvious.points(sqlite3.connect(hist_path, timeout=60), idx, n, {})
     return hunt_report(d, S, mins)
+
+
+# ------------------------------------------------------------------ the list, for Harry to read
+def backed_list(hist_path: str, base, start: str = "2025-12-01", end: str = "2025-12-31", top: int = 40) -> str:
+    """Harry 22 Dec: 'see what has been backed from 10am till the off and see if we can spot a pattern'. The biggest
+    shorteners, one by one, with what was known at 10am. Last December, so 2026 stays unseen; test tracks only, so any
+    pattern he spots can be checked on tracks nobody has looked at."""
+    import json
+    con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
+    con.row_factory = sqlite3.Row
+    con.execute("ATTACH DATABASE ? AS o", (f"file:{base / 'odds10.sqlite'}?mode=ro",))
+    rows = [r for r in con.execute(
+        "SELECT f.*, x.ex10 FROM features f JOIN o.p10 x ON x.race_id = f.race_id AND x.horse_id = f.horse_id"
+        " WHERE f.date >= ? AND f.date <= ? AND f.bsp > 1 AND x.ex10 > 1 AND x.ex10 <= 21", (start, end)).fetchall()
+        if int(hashlib.md5(str(r["course"]).encode()).hexdigest(), 16) % 2 == 1]
+    con.close()
+    if not rows:
+        return "No runners with a proper 10am price in those dates yet (oddsdl --tenam)."
+    short = sorted((r for r in rows if r["bsp"] < r["ex10"]), key=lambda r: r["bsp"] / r["ex10"])
+    db = sqlite3.connect(hist_path, timeout=60)
+    out = [f"BACKED FROM 10am TO THE OFF - {start} to {end}, test tracks only · {len(rows)} jumps runners at 20/1 or shorter, "
+           f"{len(short)} shortened · the {min(top, len(short))} biggest moves (form: latest run last, X = didn't finish)"]
+    for r in short[:top]:
+        got = db.execute("SELECT raw FROM races WHERE race_id=?", (r["race_id"],)).fetchone()
+        rc = json.loads(got[0]) if got else {}
+        rn = next((x for x in rc.get("runners") or [] if x.get("horse_id") == r["horse_id"]), {})
+        out.append("\n" + _line(r, rc, rn))
+    db.close()
+    pl = [(r["ex10"] - 1) * (1 - COMM) if r["won"] == 1 else -1.0 for r in short[:top]]
+    out.append(f"\n{sum(r['won'] == 1 for r in short[:top])} of these {len(pl)} won. (They're picked because they shortened, "
+               "so a profit here proves nothing: what counts is a pattern you could have seen at 10am.)")
+    return "\n".join(out)
+
+
+def _line(r, rc: dict, rn: dict) -> str:
+    try:
+        off = datetime.fromisoformat(str(r["off"]))
+        from .tenam import UK
+        when = f"{off.astimezone(UK) if off.tzinfo else off:%a %d %b %H:%M}"
+    except ValueError:
+        when = str(r["date"])
+    fig = "".join("X" if p == 99 else "0" if p > 9 else str(int(p)) for p in (r["pos3"], r["pos2"], r["pos1"]) if p is not None)
+    kind = ("handicap " if r["hcap"] else "") + ("hurdle" if r["code"] == "H" else "chase")
+    tags = []
+    if not r["n_jumps"]:
+        tags.append("first run over jumps")
+    elif r["code"] == "C" and not r["n_code"]:
+        tags.append("first run over fences")
+    if r["hcap"] and not r["n_hcap"] and r["n_jumps"]:
+        tags.append("first handicap")
+    for col, txt in (("shp_w", "won at a similar track"), ("go_w", "won on this ground"), ("trip_w", "won at this trip"),
+                     ("hot_w", "last race has worked out")):
+        if r[col]:
+            tags.append(txt)
+    if r["trip_chg"] is not None and abs(r["trip_chg"]) >= 3:
+        tags.append(f"{'up' if r['trip_chg'] > 0 else 'down'} {abs(r['trip_chg']):.0f}f")
+    if r["go_chg"] is not None and abs(r["go_chg"]) >= 2:
+        tags.append("much softer ground" if r["go_chg"] > 0 else "much quicker ground")
+    if r["cls_chg"]:
+        tags.append("down in class" if r["cls_chg"] > 0 else "up in class")
+    if r["rating_chg2"] is not None and abs(r["rating_chg2"]) >= 3:
+        tags.append(f"mark {r['rating_chg2']:+.0f}lb over 2 runs")
+    if rn.get("headgear"):
+        tags.append(f"headgear {rn['headgear']}")
+    res = "WON" if r["won"] == 1 else f"finished {r['pos']}" if r["pos"] else "didn't finish"
+    days = f"{r['days_off']} days off" if r["days_off"] is not None else "no last run"
+    return (f"{r['horse']} · {r['ex10']:.1f} -> {r['bsp']:.1f} · {res}\n"
+            f"  {when} {r['course']} · {kind}, {rc.get('going') or '?'}, {r['field']} ran\n"
+            f"  form {fig or '-'} · {days} · {rn.get('trainer') or '?'} / {rn.get('jockey') or '?'}\n"
+            f"  {' · '.join(tags) or 'nothing stands out'}")

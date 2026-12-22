@@ -122,3 +122,29 @@ def test_bookies_and_no_peeking_at_10am_for_early_races():
     odds = [{"bookmaker": f"B{k}", "history": [{"decimal": str(4 + k), "changed_at": (t - timedelta(hours=1)).isoformat()},
                                               {"decimal": "50", "changed_at": (t + timedelta(hours=1)).isoformat()}]} for k in range(3)]
     assert shorten.bookies_at(odds, [t, t - timedelta(hours=2)]) == [(6.0, 5.0), (0.0, 0.0)]
+
+
+def test_backed_list_shows_the_biggest_moves_on_test_tracks_only(tmp_path):
+    import hashlib
+    import json
+    side = {c: int(hashlib.md5(c.encode()).hexdigest(), 16) % 2 for c in ("Ayr", "Exeter", "Taunton", "Plumpton", "Wincanton", "Hexham")}
+    test_, held = next(c for c, s in side.items() if s == 1), next(c for c, s in side.items() if s == 0)
+    f = sqlite3.connect(tmp_path / "features.sqlite")
+    f.execute("CREATE TABLE features (" + ", ".join(f"{a} {t}" for a, t in COLS) + ")")
+    o = sqlite3.connect(tmp_path / "odds10.sqlite")
+    o.execute("CREATE TABLE p10 (race_id TEXT, horse_id TEXT, ex10 REAL)")
+    h = sqlite3.connect(tmp_path / "history.sqlite")
+    h.execute("CREATE TABLE races (race_id TEXT PRIMARY KEY, day TEXT, raw TEXT)")
+    for k, (nm, crs, day, ten, sp) in enumerate((("Big Mover", test_, "2025-12-06", 12.0, 5.0), ("Drifter", test_, "2025-12-06", 5.0, 9.0),
+                                                 ("Hidden", held, "2025-12-06", 12.0, 4.0), ("Too New", test_, "2026-12-06", 12.0, 4.0))):
+        f.execute("INSERT INTO features (race_id, horse_id, horse, date, off, course, code, hcap, field, pos1, pos2, pos3, days_off,"
+                  " n_jumps, n_hcap, n_code, trip_chg, bsp, won, pos) VALUES (?,?,?,?,?,?,'H',1,9,99,12,4,30,6,2,6,4,?,1,1)",
+                  (f"r{k}", f"h{k}", nm, day, f"{day}T13:10:00+00:00", crs, sp))
+        o.execute("INSERT INTO p10 VALUES (?,?,?)", (f"r{k}", f"h{k}", ten))
+        h.execute("INSERT INTO races VALUES (?,?,?)", (f"r{k}", day, json.dumps(
+            {"going": "Soft", "runners": [{"horse_id": f"h{k}", "trainer": "A Trainer", "jockey": "A Jockey"}]})))
+    for c in (f, o, h):
+        c.commit()
+    t = shorten.backed_list(str(tmp_path / "history.sqlite"), tmp_path)
+    assert "Big Mover · 12.0 -> 5.0 · WON" in t and "form 40X · 30 days off · A Trainer / A Jockey" in t and "up 4f" in t
+    assert not any(x in t for x in ("Drifter", "Hidden", "Too New")) and "13:10" in t

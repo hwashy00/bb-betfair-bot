@@ -1545,6 +1545,10 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--backed" in sys.argv:  # Harry 22 Dec: the actual horses backed from 10am to the off (safe during racing)
+        from . import shorten
+        print(shorten.backed_list(str(base / "history.sqlite"), base))
+        return
     if "--hunt2h" in sys.argv:  # Harry 22 Dec: which horses are worth backing 2 hours out? (safe during racing)
         from . import shorten
         print(shorten.hunt(str(base / "history.sqlite"), base))
@@ -3309,6 +3313,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
+    ap.add_argument("--backed", action="store_true", help="rules: list the horses backed most from 10am, Dec 2025")
     ap.add_argument("--hunt2h", action="store_true", help="rules: which horses are worth backing 2 hours before the off")
     ap.add_argument("--besttime", action="store_true", help="rules: the earliest time Betfair prices are fair")
     ap.add_argument("--shorten", action="store_true", help="rules: which horses shorten from the proper 10am price?")
