@@ -4724,3 +4724,125 @@ def sign_of_life_test(hist, horse_names: dict, fitness: bool = False, anysp: boo
         out.append(ln(m & held, "  HELD-BACK", price=bsp, years=True, minn=50))
     out.append(f"\n  ({time.time() - t0:.0f}s)")
     return "\n".join(x for x in out if x)
+
+
+def bred_untried_test(hist, horse_names: dict) -> str:
+    """Harry 22 Dec: BRED FOR SOMETHING IT HASN'T TRIED, at the 10am price. A hurdler / chaser with 3+ runs over jumps
+    running today on GROUND (good / soft / heavy) or over a TRIP (4 bands) it has never raced on, when its SIRE's stock
+    do clearly better there than they do overall (impact value 1.3x+, 100+ runs, only races before today). Picked on
+    the 10am price, 20/1 or shorter, settled at Betfair SP and also shown paid at 10am. If ground AND trip are both
+    new, the sire mustn't be poor (0.77x or less) at the other one. All fixed before running.
+    Sires are only on file for some older runners (mostly horses still racing later), which could flatter early years:
+    coverage is printed, every line is among sire-rated runners, and the judged line is repeated for full years."""
+    import hashlib
+    t0 = time.time()
+    db = hist.db
+    o = steam.load(db, horse_names)
+    o["p30"] = o["p10"].copy()  # this test is ALWAYS on the 10am-on-the-day price
+    races, seqs = _career(db, horse_names)
+    n = len(o["won"])
+    idx = {(int(d), nm): i for i, (d, nm) in enumerate(zip(o["day"], o["name"]))}
+    try:
+        sire = dict(db.execute("SELECT horse_id, sire FROM horsesire").fetchall())
+    except Exception:  # noqa: BLE001
+        sire = {}
+    GOOD, BAD, MIN = 1.3, 0.77, 100
+    # each jumps race -> today's runners that matter: (row in o, sire, conditions NEW to the horse, tried ones)
+    who: dict = {}
+    jump, has_sire, held = (np.zeros(n, bool) for _ in range(3))
+    for hid, sq in seqs.items():
+        seen: set = set()
+        k = 0
+        for x in sq:
+            r = races[x[1]]
+            if r[2] not in ("H", "C"):
+                continue
+            conds = ([("g", r[7])] if r[7] != "?" else []) + ([("t", _band(r[8]))] if r[8] else [])
+            if k >= 3 and x[3] >= "2016-01-01":
+                i = idx.get((int(x[3].replace("-", "")), x[4]))
+                if i is not None:
+                    jump[i] = True
+                    has_sire[i] = bool(sire.get(hid))
+                    held[i] = int(hashlib.md5(r[6].encode()).hexdigest(), 16) % 2 == 0
+                    if has_sire[i]:
+                        who.setdefault(x[1], []).append((i, sire[hid], [c for c in conds if c not in seen],
+                                                         [c for c in conds if c in seen]))
+            seen.update(conds)
+            k += 1
+    del idx
+    rated, bred_g, bred_t, poor, avg_, tried = (np.zeros(n, bool) for _ in range(6))
+    agg: dict = {}
+    order = sorted((r[0], rid) for rid, r in races.items() if r[2] in ("H", "C"))
+    a0 = 0
+    while a0 < len(order):
+        z = a0
+        while z < len(order) and order[z][0] == order[a0][0]:
+            z += 1
+        for _d, rid in order[a0:z]:  # 1) today's runners, from the sires' records BEFORE today
+            for i, s_, new, old in who.get(rid, ()):
+                a = agg.get(s_)
+                if not a or a["all"][0] < MIN or not a["all"][1]:
+                    continue
+                rated[i] = True
+                base = a["all"][1] / a["all"][2]
+
+                def rel(c):
+                    v = a.get(c)
+                    return v[1] / v[2] / base if v and v[0] >= MIN else None
+                nr = {c: rel(c) for c in new}
+                vals = [v for v in nr.values() if v is not None]
+                if new and vals:
+                    if max(vals) >= GOOD and min(vals) > BAD:
+                        for c, v in nr.items():
+                            if v is not None and v >= GOOD:
+                                (bred_g if c[0] == "g" else bred_t)[i] = True
+                    elif min(vals) <= BAD:
+                        poor[i] = max(vals) < GOOD
+                    else:
+                        avg_[i] = True
+                if not new:
+                    tried[i] = any((rel(c) or 0) >= GOOD for c in old)
+        for _d, rid in order[a0:z]:  # 2) then add today's results
+            r = races[rid]
+            fld = len(r[4])
+            if fld < 2:
+                continue
+            keys = ["all"] + ([("g", r[7])] if r[7] != "?" else []) + ([("t", _band(r[8]))] if r[8] else [])
+            for hid, p_, *_ in r[4]:
+                s_ = sire.get(hid)
+                if s_:
+                    a = agg.setdefault(s_, {"all": [0, 0, 0.0]})
+                    for c in keys:
+                        v = a.setdefault(c, [0, 0, 0.0])
+                        v[0] += 1
+                        v[1] += p_ == 1
+                        v[2] += 1 / fld
+        a0 = z
+    ln = steam.reporter(o)
+    p10, bsp = o["p30"], o["bsp"]
+    yr = o["day"] // 10000
+    vis = (yr == steam.LOCK_YEAR) if steam.FINAL else (yr < (steam.LOCK_YEAR or 9999))
+    cov = {int(y): float(has_sire[jump & (yr == y)].mean()) for y in sorted(set(yr[jump & vis]))}
+    full = np.isin(yr, [y for y, c in cov.items() if c >= 0.95])
+    b = rated & (p10 > 1) & (p10 <= 21) & (bsp > 1)
+    bred = bred_g | bred_t
+    out = ["BRED FOR SOMETHING IT HASN'T TRIED, 10am - hurdles + chases · 3+ runs over jumps · never raced over jumps on "
+           "today's ground (good / soft / heavy) or over today's trip band · sire's stock win 1.3x+ as often there as "
+           "they do overall (100+ runs, before today) · 20/1 or shorter at 10am · settled at Betfair SP · HALF the "
+           "tracks held back",
+           "  runners with a sire on file: " + " | ".join(f"{y} {c:.0%}" for y, c in cov.items())
+           + "  (low years could flatter: mostly horses that raced on for years)"]
+    for lab, m, yrs in (("reference: every runner with a rated sire", b, True),
+                        ("JUDGED: bred for it, never tried it", b & bred, True),
+                        ("  ... only years with a sire for 95%+ of runners (the fair years)", b & bred & full, True),
+                        ("  ... new GROUND", b & bred_g, False), ("  ... new TRIP", b & bred_t, False),
+                        ("compare: never tried it, sire AVERAGE at it", b & avg_, False),
+                        ("compare: never tried it, sire POOR at it", b & poor, False),
+                        ("compare: bred for it but ALREADY tried it", b & tried, False)):
+        out.append(f"\n{lab}:")
+        out.append(ln(m & ~held, "  test", price=bsp, years=yrs, minn=50))
+        out.append(ln(m & held, "  HELD-BACK", price=bsp, years=yrs, minn=50))
+        out.append(ln(m & ~held, "  test - paid at 10am", minn=50))
+        out.append(ln(m & held, "  HELD-BACK - paid at 10am", minn=50))
+    out.append(f"\n  ({time.time() - t0:.0f}s)")
+    return "\n".join(x for x in out if x)

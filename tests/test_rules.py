@@ -364,6 +364,7 @@ def test_best_pedigree_runs(tmp_path):
     assert "QUICK" in rules.bad_but_quick_test(h, {})
     assert "LATE-DEVELOPING" in rules.late_sire_test(h, {})
     assert "MIDFIELD" in rules.midfield_test(h, {})
+    assert "HASN'T TRIED" in rules.bred_untried_test(h, {})
     assert "ONLY RIDE" in rules.lone_ride_test(h, {})
     assert "THE PLOT" in rules.plot_test(h, {})
     assert "SIGN OF LIFE" in rules.sign_of_life_test(h, {})
@@ -481,3 +482,46 @@ def test_racemodel_finds_planted_edge(tmp_path):
     con.close()
     out = racemodel.run(path)
     assert "model better" in out and "exact shape: place rate +" in out
+
+
+def test_bred_untried_finds_new_ground_the_sire_likes(tmp_path, monkeypatch):
+    import numpy as np
+
+    from bbbot import steam
+    h = History(str(tmp_path / "h.sqlite"))
+    for sc in SCHEMA:
+        h.db.execute(sc)
+    h.db.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    k = 0
+
+    def race(day, going, runners, course="Exeter"):
+        nonlocal k
+        k += 1
+        h.db.execute("INSERT INTO races2 (race_id, date, off, course, type, going, dist, region) VALUES (?,?,?,?,'Hurdle',?,16.0,'GB')",
+                     (f"r{k}", day, day, course, going))
+        for hid, pos in runners:
+            h.db.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,?,?,0)", (f"r{k}", hid, hid, pos))
+            h.db.execute("INSERT OR IGNORE INTO horsesire VALUES (?,?)", (hid, "Mudlark" if hid[0] == "m" else "Other"))
+    for i in range(300):  # Mudlark's stock: win 1 in 20 on good, 1 in 2 on soft
+        race(f"2019-{i % 12 + 1:02d}-{i % 28 + 1:02d}", "Good", [(f"m{i}", 1 if i % 20 == 0 else 3), (f"o{i}", 2), (f"p{i}", 4), (f"q{i}", 5)])
+        race(f"2020-{i % 12 + 1:02d}-{i % 28 + 1:02d}", "Soft", [(f"mm{i}", 1 if i % 2 else 3), (f"oo{i}", 2), (f"pp{i}", 4), (f"qq{i}", 5)])
+    rows = []
+    for i in range(120):
+        for j in range(3):  # a: three runs on good only; b: one of its three was already on soft
+            race(f"2021-0{j + 1}-{i % 28 + 1:02d}", "Good", [(f"ma{i}", 4), (f"mb{i}", 4)] if j else [(f"ma{i}", 4)])
+        race(f"2021-01-{i % 28 + 1:02d}", "Soft", [(f"mb{i}", 5), (f"z{i}", 4)])
+        day = f"2022-0{i % 6 + 1}-{i % 28 + 1:02d}"
+        race(day, "Soft", [(f"ma{i}", 1), (f"mb{i}", 2), (f"oa{i}", 3)], course=f"T{i % 9}")
+        rows += [(day, f"ma{i}", 1), (day, f"mb{i}", 0)]
+    h.db.commit()
+    m = len(rows)
+    o = {"won": np.array([r[2] for r in rows]), "day": np.array([int(r[0].replace("-", "")) for r in rows]),
+         "name": np.array([r[1] for r in rows]), "mkt": np.repeat(np.arange(m // 2), 2), "p30": np.zeros(m),
+         "p10": np.full(m, 6.0), "bsp": np.full(m, 5.0)}
+    monkeypatch.setattr(steam, "load", lambda *a, **kw: o)
+    t = rules.bred_untried_test(h, {})
+    import re as _re
+    count = lambda lab: sum(int(x) for x in _re.findall(r" n(\d+) .*(?:test|ROI)", t.split(lab)[1].split("\n\n")[0])[:2])  # noqa: E731
+    assert "2022 100%" in t
+    assert count("JUDGED") == 120 and "ROI -" not in t.split("JUDGED")[1].split("\n\n")[0]
+    assert count("ALREADY tried it") == 120 and "ROI +" not in t.split("ALREADY tried it")[1].split("\n\n")[0]
