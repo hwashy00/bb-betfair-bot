@@ -1545,6 +1545,13 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--everything" in sys.argv:  # Harry 22 Dec: every 2025 result, every pattern - what gets backed from 1 hour out?
+        from . import everything
+        on = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--on=")), "galloping")
+        if on not in everything.GROUPS:
+            raise SystemExit("--on= must be one of: " + ", ".join(everything.GROUPS))
+        print(everything.run(str(base / "history.sqlite"), base, on))
+        return
     if "--quickback" in sys.argv:  # Harry 22 Dec: 2nd/3rd last time + back within 14 days, Class 4-5 handicaps
         from . import shorten
         print(shorten.quick_back(base, "2025-03-17", "2025-12-31", both=True) if "--whole" in sys.argv
@@ -3323,6 +3330,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
+    ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
+    ap.add_argument("--everything", action="store_true", help="rules: every 2025 result, every pattern, 1 hour out")
     ap.add_argument("--quickback", action="store_true", help="rules: 2nd/3rd last time + back within 14 days (Nov 2025; --whole)")
     ap.add_argument("--whole", action="store_true", help="rules --quickback: March-December 2025, both halves")
     ap.add_argument("--from2h", action="store_true", help="rules --raceday: backed from 2 hours / 1 hour out, not 10am")
