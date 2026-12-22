@@ -118,6 +118,7 @@ def download(hist_path: str, out_path: str, api, pause: float = PAUSE) -> str:
 
 def build(hist_path: str, out_path: str) -> str:
     """Work out the prices at 10am / 60 / 30 min from the stored histories, then check them."""
+    print("reading the race list", flush=True)
     out = _open(out_path)
     db = sqlite3.connect(hist_path, timeout=60)
     off = {(r, h): (o, str(d)[:10]) for r, h, o, d, t in db.execute(
@@ -128,7 +129,8 @@ def build(hist_path: str, out_path: str) -> str:
     def work(con, table):
         keys = [k for k in con.execute(f"SELECT race_id, horse_id FROM {table}").fetchall() if k in off and k not in done]
         rows = []
-        for rid, hid in keys:  # one short read at a time: the live bot needs to write to this database
+        print(f"working out prices from {table}: {len(keys)} runners", flush=True)
+        for i, (rid, hid) in enumerate(keys, 1):  # one short read at a time: the live bot needs to write to this database
             (raw,) = con.execute(f"SELECT raw FROM {table} WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
             o_s, day = off[(rid, hid)]
             px = _prices(json.loads(zlib.decompress(raw)), o_s)
@@ -136,6 +138,8 @@ def build(hist_path: str, out_path: str) -> str:
                 continue
             rows.append((rid, hid, day, *px))
             done.add((rid, hid))
+            if i % 2000 == 0:
+                print(f"  {i}/{len(keys)}", flush=True)
             if len(rows) >= 2000:
                 out.executemany("INSERT OR REPLACE INTO p10 VALUES (?,?,?,?,?,?,?)", rows)
                 out.commit()
@@ -146,6 +150,7 @@ def build(hist_path: str, out_path: str) -> str:
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone():
         work(db, "odds_raw")
     db.close()
+    print("adding up the races", flush=True)
     txt = check(out, off)
     out.close()
     return txt
