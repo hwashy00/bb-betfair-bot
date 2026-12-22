@@ -33,7 +33,7 @@ def test_steamer_and_rule6_logged(tmp_path):
                  "1.2": {"inplay": False, "runners": {9: (px[snap][9], 50)}}}
         lt.step(start - timedelta(minutes=mins), lambda ids, b=books: b)
     rules = {r[0] for r in h.db.execute("SELECT rule FROM livetest")}
-    assert rules == {"A", "B"} and len(note.sent) == 2
+    assert rules == {"A", "B"} and len(note.sent) == 1 and "RULE B" in note.sent[0]
     assert "paper bets yet" not in livetest.report(h)
 
 

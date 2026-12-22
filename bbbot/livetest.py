@@ -47,6 +47,7 @@ RULE_NAMES = {  # Harry 21 Dec: one clear name per live rule (shown first in eve
     "J": "🪂 DNF in last 2 + PACE SUITS",
     "K": "💪 FITNESS PATTERN - back at the track it showed form",
 }
+MUTED = {"A"}  # Harry 22 Dec: still logged and tallied, but no Telegram alert (A lost on the test tracks in 2026)
 RULE_I_ON = False  # Harry 20 Dec: rule I switched off - break-even over 2019-26 (walk-forward, 8,300 bets)
 JUMPS = re.compile(r"\b(hrd|hurdle|chs|chase)\b", re.I)
 WINDOWS = {"p60": (60, 52), "p30": (30, 24), "p10": (10, 6)}  # take the snapshot once, within (from, to) minutes
@@ -603,6 +604,9 @@ class LiveTest:
                         (self.day, rule, m["market_id"], sel, horse, m["venue"], m["name"], m["start"].isoformat(),
                          g("p60"), g("p30"), g("p10"), taken, score, tag))
         self.done.add((rule, m["market_id"], sel))
+        if rule in MUTED:
+            log.info("livetest: rule %s (muted) %s %s @ %.2f", rule, m["venue"], horse, taken)
+            return
         lab = RULE_NAMES[rule]
         when = m["start"].strftime("%H:%M")
         try:
