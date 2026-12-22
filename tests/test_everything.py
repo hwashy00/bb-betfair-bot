@@ -14,6 +14,7 @@ def test_search_keeps_the_real_pair_and_shows_flukes_fading():
     n = 12000
     held = np.arange(n) % 2 == 0
     F = {f"noise {k}": rng.random(n) < 0.3 for k in range(40)}
+    F["last run: led"] = rng.random(n) < 0.1
     w = rng.normal(-0.09, 0.35, n)
     real = F["noise 1"] & F["noise 2"]
     w[real] += 0.25  # only the two together
@@ -23,7 +24,7 @@ def test_search_keeps_the_real_pair_and_shows_flukes_fading():
     assert pairs.strip().splitlines()[0].strip() == "noise 1 + noise 2"
     good = t.split("WORTH MORE THAN IT COST ON BOTH:")[1]
     assert good.strip().splitlines()[0].strip() == "noise 1 + noise 2"
-    assert "HOW MUCH SURVIVED" in t
+    assert "HOW MUCH SURVIVED" in t and "last run: led" in t.split("ONE TO WATCH")[1].split("BEST 15 PAIRS")[0]
 
 
 def test_extras_reads_cards_and_only_earlier_runs(tmp_path):

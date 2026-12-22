@@ -25,6 +25,8 @@ from .bftest import _norm
 
 MIN_ONE, MIN_PAIR = 50, 80  # horses needed on EACH half of the tracks
 GROUPS = ("galloping", "sharp", "stiff")  # Harry 22 Dec: one at a time, galloping first
+# Named BEFORE looking at sharp and stiff tracks (22 Dec, from the galloping run): horses that led last time get backed late
+WATCH = (("last run: led",), ("last run: led", "price 6/1-12/1"))
 STOP = set("the and for has had was were with that this from but his her its who can may not are you all have been over".split())
 
 
@@ -172,6 +174,12 @@ def search(F: dict, w: np.ndarray, pl: np.ndarray, sp_ratio: np.ndarray, held: n
            "  on file: " + " · ".join(f"{k} {v:.0%}" for k, v in cover.items()),
            f"  tried: {len(ones)} single facts and {int(ok.sum())} pairs", "", line("EVERY HORSE", al),
            "\nBEST 15 SINGLE FACTS:"] + [line(k, m) for _s, k, m in ones[:15]]
+    out.append("\nTHE ONE TO WATCH, named after the galloping run - led last time:")
+    for ks in WATCH:
+        if all(k in F for k in ks):
+            m = np.logical_and.reduce([F[k] for k in ks])
+            if (m & a).sum() >= 10 and (m & b).sum() >= 10:
+                out.append(line(" + ".join(ks), m))
     out += ["\nBEST 15 PAIRS:"] + [line(k, m) for _s, k, m in pairs[:15]]
     for lab, tab, k in (("single facts", ones, 50), ("pairs", pairs, 200)):
         top = [m for _s, _k, m in tab[:k]]
