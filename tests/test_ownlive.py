@@ -59,6 +59,7 @@ def test_tomorrows_figures_are_the_ones_the_test_used(tmp_path):
     featuretable.build(sqlite3.connect(b), fp, {}, write_from=DAY, progress=None, extra=x, prices=False)
     got = ownsp.table(b, tmp_path / "b", first=DAY, last="2026-12-27", feats=fp, extra=y, extra_gb={"r12"})
     assert ownlive.filled(x, y) == "cards complete" and "mark 0%" in ownlive.filled([r[:19] + (None,) for r in x], y)
+    assert "ground 0% · no ground for" in ownlive.filled([r[:6] + ("",) + r[7:] for r in x], y)
     assert list(got["horse"]) == list(want["horse"]) and len(got["horse"]) == 6
     assert np.allclose(got["X"], want["X"], equal_nan=True) and np.isfinite(want["X"][:, len(ownsp.BASE) + 1]).all()
 
@@ -93,7 +94,12 @@ def test_bets_need_a_main_bookie_25_percent_over_and_the_first_list_stands(tmp_p
     h.db.execute("UPDATE races SET raw=?", (json.dumps(rc),))
     assert "0 of 100 bets · 2 in races that lost a runner" in ownlive.score(h)
     thin = _row(_races()[-1], [{"Bet365": 6.0}] * 6)
-    assert ownlive.choose([thin], ours, DAY) == ([], ["13:40 Taunton"])
+    rows, skipped = ownlive.choose([thin], ours, DAY)
+    assert skipped == ["13:40 Taunton (0 of 6 horses priced)"] and not any(r["bet"] for r in rows) and ownlive.log(h.db, rows) == 0
+    assert "Horse 0: we say 8.0 · best main bookie 6 Bet365" in ownlive.every_price(rows) and "0 bets from 0" in ownlive.text(rows, skipped, DAY)
+    none, _s = ownlive.choose([_card(_races()[-1])], ours, DAY)
+    assert "Horse 0: we say 8.0 · no bookie price yet" in ownlive.every_price(none)
+    assert ownlive.choose([thin], {}, DAY) == ([], ["13:40 Taunton (we have no price)"])
 
 
 class Api:

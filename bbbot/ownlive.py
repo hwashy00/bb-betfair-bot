@@ -82,7 +82,10 @@ def filled(a: list, b: list) -> str:
            "trip": sum(x[7] is not None for x in a), "ground": sum(featuretable.going5(x[6]) >= 0 for x in a), "class": sum(bool(x[8]) for x in a),
            "trainer": sum(bool(x[3]) for x in b), "jockey": sum(bool(x[4]) for x in b)}
     low = [f"{k} {v / n:.0%}" for k, v in got.items() if v < 0.9 * n]
-    return "cards complete" if not low else "⚠️ MISSING FROM THE CARDS: " + ", ".join(low)
+    if not low:
+        return "cards complete"
+    dry = sorted({f"{x[3]} ('{x[6] or 'blank'}')" for x in a if featuretable.going5(x[6]) < 0})
+    return "⚠️ MISSING FROM THE CARDS: " + ", ".join(low) + (" · no ground for " + ", ".join(dry) if dry and got["ground"] < 0.9 * n else "")
 
 
 def model(hist_path: str, base) -> dict:
@@ -133,9 +136,12 @@ def choose(rcs: list[dict], ours: dict, day: str) -> tuple[list[dict], list[str]
             when = datetime.fromisoformat(str(rc["off_dt"])).astimezone(ZoneInfo("Europe/London")).strftime("%H:%M")
         except (KeyError, ValueError):
             pass
-        if any(len(p) < MIN_BK for p in px) or any((rc["race_id"], r["horse_id"]) not in ours for r in rs):
-            skipped.append(f"{when} {rc.get('course')}")
+        if any((rc["race_id"], r["horse_id"]) not in ours for r in rs):
+            skipped.append(f"{when} {rc.get('course')} (we have no price)")
             continue
+        few = sum(len(p) < MIN_BK for p in px)
+        if few:
+            skipped.append(f"{when} {rc.get('course')} ({len(rs) - few} of {len(rs)} horses priced)")
         for r, p in zip(rs, px):
             mine = ours[(rc["race_id"], r["horse_id"])]
             main = {_KEY[b.lower().replace(" ", "")]: v for b, v in p.items() if b.lower().replace(" ", "") in _KEY}
@@ -143,7 +149,7 @@ def choose(rcs: list[dict], ours: dict, day: str) -> tuple[list[dict], list[str]
             top = max(main, key=main.get) if main else None
             out.append(dict(day=day, race=rc["race_id"], hid=r["horse_id"], horse=r.get("horse"), course=rc.get("course"), off=when, ours=mine,
                             best=max(good.values()) if good else (main[top] if top else 0.0), bookie=max(good, key=good.get) if good else top, good=good,
-                            main=main, bet=bool(good)))
+                            main=main, bet=bool(good) and not few, whole=not few))
     return out, skipped
 
 
@@ -151,6 +157,7 @@ def log(db, rows: list[dict]) -> int:
     """First list of the day stands: running it again never changes what was logged."""
     db.execute(TABLE)
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    rows = [r for r in rows if r["whole"]]   # a race not priced up yet can still be logged by a later run
     done = {r for r, in db.execute("SELECT DISTINCT race_id FROM ownlive WHERE day=?", (rows[0]["day"] if rows else "",))}
     new = [r for r in rows if r["race"] not in done]
     db.executemany("INSERT OR IGNORE INTO ownlive VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
@@ -162,13 +169,13 @@ def log(db, rows: list[dict]) -> int:
 
 def text(rows: list[dict], skipped: list[str], day: str) -> str:
     bets = [r for r in rows if r["bet"]]
-    out = [f"🧮 RULE L · OUR OWN SP - {date.fromisoformat(day):%A %d %B}", f"PAPER ONLY. {len(bets)} bets from {len({r['race'] for r in rows})} GB jumps handicaps · "
+    out = [f"🧮 RULE L · OUR OWN SP - {date.fromisoformat(day):%A %d %B}", f"PAPER ONLY. {len(bets)} bets from {len({r['race'] for r in rows if r['whole']})} GB jumps handicaps · "
            "a bookie 25%+ bigger than the price we make it"]
     for r in bets:
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
         out.append(f"\n{r['off']} {r['course']} - {r['horse']}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
     if skipped:
-        out.append(f"\nNot priced up by enough bookies yet: {', '.join(skipped)}")
+        out.append(f"\nLeft out, not every horse is priced by {MIN_BK}+ bookies yet: {', '.join(skipped)}")
     return "\n".join(out)
 
 
@@ -180,7 +187,7 @@ def every_price(rows: list[dict]) -> str:
     out = []
     for (off, crs, _r), rs in sorted(by.items(), key=lambda x: x[0][:2]):
         out.append(f"\n{off} {crs}")
-        out += [f"  {r['horse']}: we say {r['ours']:.1f} · best main bookie {r['best']:g} {r['bookie'] or ''}{'  <- BET' if r['bet'] else ''}"
+        out += [f"  {r['horse']}: we say {r['ours']:.1f}" + (f" · best main bookie {r['best']:g} {r['bookie']}" if r["best"] else " · no bookie price yet") + ("  <- BET" if r["bet"] else "")
                 for r in sorted(rs, key=lambda r: r["ours"])]
     return "\n".join(out)
 
