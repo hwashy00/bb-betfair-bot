@@ -1545,6 +1545,11 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--fivewinners" in sys.argv:  # Harry 23 Dec: the winners at Aintree-like tracks, for him to read
+        from . import winners
+        arg_ = lambda k: next((x.split("=", 1)[1] for x in sys.argv if x.startswith(k + "=")), None)  # noqa: E731
+        print(winners.run(str(base / "history.sqlite"), base, arg_("--year") or "2024", arg_("--course")))
+        return
     if "--gofront" in sys.argv:  # Harry 23 Dec: usual leaders at Aintree and the four tracks that ride like it
         from . import gofront, steam as _st2
         print(f"*** {'2026 ONLY - the locked year' if _st2.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
@@ -3350,6 +3355,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
+    ap.add_argument("--fivewinners", action="store_true", help="rules: handicap hurdle winners at the Aintree-like tracks (--year= --course=)")
+    ap.add_argument("--year", default=None, help="rules --fivewinners: 2023 or 2024")
     ap.add_argument("--gofront", action="store_true", help="rules: usual leaders at Aintree-like tracks, handicap hurdles")
     ap.add_argument("--trackprofile", action="store_true", help="rules: handicap hurdles at one track (--course=), 2016-22")
     ap.add_argument("--askprice", action="store_true", help="rules: ask for a bigger Betfair price early, SP if unmatched")
