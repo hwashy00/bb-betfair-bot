@@ -1572,6 +1572,11 @@ def cmd_rules(cfg: Config) -> None:
         crs_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--course=")), "Aintree")
         print(trackprofile.run(str(base / "history.sqlite"), base, crs_))
         return
+    if "--secondrun" in sys.argv:  # Harry 23 Dec: not fancied on its first run back, fitter today - does the money come from 2h?
+        from . import secondrun, steam as _st4
+        print(f"*** {'2026 ONLY - the locked year' if _st4.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
+        print(secondrun.run(str(base / "history.sqlite"), base))
+        return
     if "--market2h" in sys.argv:  # Harry 23 Dec: does the market alone say what shortens from 2 hours? (GB handicap hurdles)
         from . import market2h, steam as _st3
         print(f"*** {'2026 ONLY - the locked year' if _st3.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
@@ -3379,6 +3384,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--year", default=None, help="rules --fivewinners: 2023 or 2024")
     ap.add_argument("--gofront", action="store_true", help="rules: usual leaders at Aintree-like tracks, handicap hurdles")
     ap.add_argument("--trackprofile", action="store_true", help="rules: handicap hurdles at one track (--course=), 2016-22")
+    ap.add_argument("--secondrun", action="store_true", help="rules: unfancied first run back, now second run back, from 2 hours out")
     ap.add_argument("--market2h", action="store_true", help="rules: market signals only, 2 hours out, GB handicap hurdles")
     ap.add_argument("--byclass", action="store_true", help="rules --market2h: scored class by class")
     ap.add_argument("--askprice", action="store_true", help="rules: ask for a bigger Betfair price early, SP if unmatched")

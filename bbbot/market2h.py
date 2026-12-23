@@ -51,9 +51,9 @@ def snap(odds: list, off: datetime) -> dict | None:
                 ticks=sum(t > hr for t, _p in line))
 
 
-def build(races: dict) -> tuple[dict, dict]:
+def build(races: dict, cap: float = 21) -> tuple[dict, dict]:
     """{race: [runner dict: course, bsp, won, field + snap]} -> (arrays, how many races were left out and why)."""
-    out: dict = {k: [] for k in ("race", "course", "cls", "ex", "bsp", "won", "X")}
+    out: dict = {k: [] for k in ("race", "course", "cls", "horse_id", "date", "n_hcap", "ex", "bsp", "won", "X")}
     why = {"not every horse priced": 0, "late non-runner": 0}
 
     def lg(a, b):
@@ -68,23 +68,24 @@ def build(races: dict) -> tuple[dict, dict]:
             why["late non-runner"] += 1
             continue
         for r in rs:
-            if not 1 < r["ex"] <= 21 or not r["bsp"] or r["bsp"] <= 1:
+            if not 1 < r["ex"] <= cap or not r["bsp"] or r["bsp"] <= 1:
                 continue
             gap, lp = lg(r["ex"], r["bk"] * bkb), np.log(r["ex"])  # price on offer v the bookies' price with no margin
             out["X"].append([lp, np.log(book), gap, gap * lp, lg(r["ex_hr"], r["ex"]), lg(r["bk_hr"], r["bk"]),
                              lg(r["ex_am"], r["ex"]), lg(r["bk_am"], r["bk"]), np.log1p(r["age"]), np.log1p(r["ticks"]),
                              np.log(r["field"])])
-            for k, v in (("race", rid), ("course", r["course"]), ("cls", r.get("cls") or 0), ("ex", r["ex"]), ("bsp", r["bsp"]), ("won", r["won"] == 1)):
+            for k, v in (("race", rid), ("course", r["course"]), ("cls", r.get("cls") or 0),
+                         ("horse_id", r.get("horse_id")), ("date", r.get("date")), ("n_hcap", r.get("n_hcap") or 0), ("ex", r["ex"]), ("bsp", r["bsp"]), ("won", r["won"] == 1)):
                 out[k].append(v)
-    d = {k: np.array(v, object if k in ("race", "course") else bool if k == "won" else float) for k, v in out.items()}
+    d = {k: np.array(v, object if k in ("race", "course", "horse_id", "date") else bool if k == "won" else float) for k, v in out.items()}
     d["X"] = d["X"].reshape(-1, len(NAMES))
     return d, why
 
 
-def load(hist_path: str, base) -> tuple[dict, dict]:
+def load(hist_path: str, base, cap: float = 21) -> tuple[dict, dict]:
     year = steam.LOCK_YEAR if steam.FINAL else 2025
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
-    rows = con.execute("SELECT race_id, horse_id, off, course, field, bsp, won, cls FROM features WHERE code='H' AND hcap=1"
+    rows = con.execute("SELECT race_id, horse_id, off, course, field, bsp, won, cls, date, n_hcap FROM features WHERE code='H' AND hcap=1"
                        " AND date >= ? AND date < ?", (max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
     con.close()
     hist = sqlite3.connect(hist_path, timeout=60)
@@ -93,7 +94,7 @@ def load(hist_path: str, base) -> tuple[dict, dict]:
     raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
     rows = [r for r in rows if r[0] in gb]
     races: dict = {}
-    for i, (rid, hid, off, course, field, bsp, won, cls) in enumerate(rows, 1):
+    for i, (rid, hid, off, course, field, bsp, won, cls, date, n_hcap) in enumerate(rows, 1):
         if i % 2000 == 0:
             print(f"  {i}/{len(rows)}", flush=True)
         got = raw.execute("SELECT raw FROM raw10 WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
@@ -104,10 +105,11 @@ def load(hist_path: str, base) -> tuple[dict, dict]:
         except ValueError:
             t = None
         s = snap(json.loads(zlib.decompress(got[0])), t) if got and t and t.tzinfo else None
-        races.setdefault(rid, []).append(dict(course=str(course), field=field, bsp=bsp, won=won, cls=cls, **(s or {})))
+        races.setdefault(rid, []).append(dict(course=str(course), field=field, bsp=bsp, won=won, cls=cls, horse_id=hid,
+                                               date=str(date)[:10], n_hcap=n_hcap, **(s or {})))
     raw.close()
     hist.close()
-    return build(races)
+    return build(races, cap)
 
 
 def give_take(x: np.ndarray, race: np.ndarray) -> float:
