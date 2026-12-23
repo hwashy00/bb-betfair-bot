@@ -1593,6 +1593,11 @@ def cmd_rules(cfg: Config) -> None:
         from . import corecheck
         print(corecheck.run(str(base / "history.sqlite"), base))
         return
+    if "--pacesp" in sys.argv:  # Harry 23 Dec: rule L on its own v rule L with the pace set-up
+        from . import pacesp, steam as _st8
+        print(f"*** {'2026 ONLY - the locked year' if _st8.FINAL else 'DEVELOPMENT on 2025'} ***")
+        print(pacesp.run(str(base / "history.sqlite"), base))
+        return
     if "--bspguess" in sys.argv:  # Harry 23 Dec: guess Betfair SP the night before, back bookie prices well above it
         from . import bspguess, steam as _st6
         print(f"*** {'2026 ONLY - the locked year' if _st6.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
@@ -3413,6 +3418,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pricereal", action="store_true", help="rules: night-before prices saved live v the price history")
     ap.add_argument("--corecheck", action="store_true", help="rules: the scrapped core angle at 2026 night-before prices")
     ap.add_argument("--score", action="store_true", help="ownlive: just the tally")
+    ap.add_argument("--pacesp", action="store_true", help="rules: rule L on its own v rule L with the pace set-up")
     ap.add_argument("--bspguess", action="store_true", help="rules: guess Betfair SP the night before, back bookie prices 10%%+ above it")
     ap.add_argument("--market2h", action="store_true", help="rules: market signals only, 2 hours out, GB handicap hurdles")
     ap.add_argument("--byclass", action="store_true", help="rules --market2h: scored class by class")
