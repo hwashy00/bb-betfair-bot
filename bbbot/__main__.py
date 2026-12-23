@@ -1443,6 +1443,9 @@ def cmd_livetest(cfg: Config) -> None:
                              RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"),
                              ["2026-12-17", "2026-12-18", "2026-12-19"], "2026-12-20"))
         return
+    if "--rulea" in sys.argv:  # Harry 23 Dec: Rule A scored at Betfair SP, bet by bet
+        print(livetest.rule_a_sp(h, bets=True))
+        return
     if "--health" in sys.argv:  # Harry 22 Dec: are we getting prices for every race? how near Rule A's 20%?
         print(livetest.health(h.db))
         return
@@ -3390,6 +3393,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--trackprofile", action="store_true", help="rules: handicap hurdles at one track (--course=), 2016-22")
     ap.add_argument("--secondrun", action="store_true", help="rules: unfancied first run back, now second run back, from 2 hours out")
     ap.add_argument("--steam2h", action="store_true", help="rules: backed 20%%+ from 2 hours to 30 min, bet at the 30-min price")
+    ap.add_argument("--rulea", action="store_true", help="livetest: Rule A scored at Betfair SP, bet by bet")
     ap.add_argument("--market2h", action="store_true", help="rules: market signals only, 2 hours out, GB handicap hurdles")
     ap.add_argument("--byclass", action="store_true", help="rules --market2h: scored class by class")
     ap.add_argument("--askprice", action="store_true", help="rules: ask for a bigger Betfair price early, SP if unmatched")

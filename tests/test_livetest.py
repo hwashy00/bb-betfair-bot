@@ -299,3 +299,29 @@ def test_health_counts_priced_races_and_rule_a_moves():
     assert "2 races (2 jumps) · priced at 60m 1, 30m 1, 10m 0" in t
     assert "handicap hurdles: 2, with both prices 1 · 3/1-20/1 runners 3 · shortened 10%+ 2, 15%+ 1, 20%+ (Rule A) 1" in t
     assert "1 of 2 shortened 20%+ (50.0%) v live on best-back prices 33.3%" in t
+
+
+def test_rule_a_scored_at_sp_beside_the_30_minute_price(tmp_path):
+    import json
+    h = History(str(tmp_path / "h.sqlite"))
+    assert "no bets logged" in livetest.rule_a_sp(h)
+    from bbbot import pricelog
+    pricelog.ensure(h.db)
+    # horse, rule, 30-min price, SP, finishing position (None = no result on file)
+    for k, (nm, rule, taken, sp, pos) in enumerate((("Good Thing (IRE)", "A", 8.0, 10.0, "1"), ("Also Ran", "A", 5.0, 4.0, "3"),
+                                                    ("Not Yet", "A", 6.0, None, None), ("No Price", "A", 6.0, None, "1"),
+                                                    ("Other Rule", "K", 9.0, 9.0, "1"))):
+        h.db.execute("INSERT INTO livetest (day, rule, market_id, sel, horse, venue, race, start, p60, p30, taken) VALUES"
+                     " ('2026-12-20',?,?,?,?,'Ayr','2m Hcap Hrd',?,?,?,?)", (rule, f"1.{k}", k, nm, f"2026-12-20T1{k}:00:00+00:00", 11.0, taken, taken))
+        if sp:
+            h.db.execute("INSERT INTO bspall VALUES ('2026-12-20',?,?,?,'Ayr','',?)", (f"1.{k}", k, nm, sp))
+        if pos:
+            h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", (f"r{k}", "2026-12-20", json.dumps(
+                {"date": "2026-12-20", "runners": [{"horse": nm, "position": pos}]})))
+    h.db.commit()
+    t = livetest.rule_a_sp(h, bets=True)
+    head = t.splitlines()[0]
+    assert "2 of 100 bets · 1 won v 0.3 expected" in head or "2 of 100 bets · 1 won v 0.4 expected" in head
+    assert "at SP +7.8 pts" in head and "30-min price +5.9 pts" in head and "1 with no result yet" in head and "1 with no SP" in head
+    assert "Good Thing (IRE) · 60 min 11.00 -> 30 min 8.00 -> SP 10.00 · WON" in t and "Other Rule" not in t
+    assert "RULE A AT SP" in livetest.report(h)

@@ -774,6 +774,54 @@ class LiveTest:
                 self._log("B", m, sel, p10)
 
 
+RULE_A_TARGET = 100
+
+
+def rule_a_sp(hist, bets: bool = False) -> str:
+    """Harry 23 Dec: Rule A picked at 30 minutes but backed at BETFAIR SP, beside the 30-min price, on the same bets. The
+    backtests say steamers drift back a bit near the off, so SP is the price it's judged on, after 100 bets."""
+    db = hist.db
+    ensure(db)
+    rows = db.execute("SELECT day, market_id, sel, horse, venue, start, p60, taken FROM livetest WHERE rule='A' ORDER BY start").fetchall()
+    if not rows:
+        return "  RULE A AT SP: no bets logged yet"
+    has = db.execute("SELECT 1 FROM sqlite_master WHERE name='bspall'").fetchone()
+    sp = {(m, s): b for m, s, b in db.execute("SELECT b.market_id, b.sel, b.bsp FROM bspall b JOIN livetest l ON"
+                                             " l.market_id = b.market_id AND l.sel = b.sel WHERE l.rule='A' AND b.bsp > 1")} if has else {}
+    days, winners, done = {r[0] for r in rows}, set(), set()
+    for d, rc in hist.races():
+        if d in days:
+            for rn in rc.get("runners") or []:
+                done.add((d, norm(rn.get("horse"))))
+                if str(rn.get("position") or "").strip() == "1":
+                    winners.add((d, norm(rn.get("horse"))))
+    n = w = pend = nosp = 0
+    at_sp = at30 = exp = ratio = 0.0
+    lines = []
+    for d, m, sel, horse, venue, start, p60, taken in rows:
+        k, b = (d, norm(horse)), sp.get((m, sel))
+        head = f"  {str(start)[:16].replace('T', ' ')} {venue} {horse} · 60 min {p60 or 0:.2f} -> 30 min {taken:.2f} -> SP {f'{b:.2f}' if b else '?'}"
+        if k not in done:  # no result yet (or it was taken out after 30 minutes)
+            pend += 1
+            lines.append(head + " · no result yet (or came out)")
+            continue
+        if not b:
+            nosp += 1
+            lines.append(head + " · no SP on file, not counted")
+            continue
+        won = k in winners
+        n, w, exp, ratio = n + 1, w + won, exp + 1 / b, ratio + b / taken
+        at_sp += (b - 1) * 0.98 if won else -1.0
+        at30 += (taken - 1) * 0.98 if won else -1.0
+        lines.append(head + (" · WON" if won else " · lost"))
+    out = f"  RULE A AT SP (judged after {RULE_A_TARGET}): {n} of {RULE_A_TARGET} bets"
+    if n:
+        out += (f" · {w} won v {exp:.1f} expected · at SP {at_sp:+.1f} pts ({at_sp / n:+.0%}) · same bets at the 30-min price "
+                f"{at30:+.1f} pts ({at30 / n:+.0%}) · SP on average {ratio / n - 1:+.0%} v the 30-min price")
+    out += (f" · {pend} with no result yet (or came out)" if pend else "") + (f" · {nosp} with no SP on file" if nosp else "")
+    return "\n".join([out] + (lines if bets else []))
+
+
 def report(hist) -> str:
     db = hist.db
     ensure(db)
@@ -817,6 +865,8 @@ def report(hist) -> str:
     for r, (n, w, pl, pend) in tally.items():
         roi = f"{pl / n:+.1%}" if n else "-"
         out.append(f"  rule {r}: {n} settled, {w} won, {pl:+.1f} pts (ROI {roi}){f' · {pend} pending' if pend else ''}")
+    if tally["A"][0] or tally["A"][3]:
+        out.append(rule_a_sp(hist))
     # Harry 17 Dec: pedigree bets split 3/1-8/1 vs 8/1-20/1 (is "over 8/1 = connections don't fancy it" right?)
     band = {}
     for d, rule, horse, venue, start, p60, p30, p10, taken in rows:
