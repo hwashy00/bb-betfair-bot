@@ -23,10 +23,13 @@ def load(feat_path: str, course: str, code: str = "H") -> list[dict]:
     """Every handicap runner there (2016-2025) with its last run's track and result added."""
     con = sqlite3.connect(f"file:{feat_path}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
-    ids = [r[0] for r in con.execute("SELECT DISTINCT horse_id FROM features WHERE course=? AND code=? AND hcap=1", (course, code))]
+    # one pass over the table: looking horses up one at a time took a full scan each
+    by: dict = defaultdict(list)
+    for r in con.execute("SELECT * FROM features WHERE date < '2026-01-01' AND horse_id IN (SELECT horse_id FROM features"
+                         " WHERE course=? AND code=? AND hcap=1) ORDER BY horse_id, date, off", (course, code)):
+        by[r["horse_id"]].append(r)
     out = []
-    for hid in ids:
-        rs = con.execute("SELECT * FROM features WHERE horse_id=? AND date < '2026-01-01' ORDER BY date, off", (hid,)).fetchall()
+    for rs in by.values():
         won_here = ran_here = 0
         for k, r in enumerate(rs):
             if r["course"] == course and r["code"] == code and r["hcap"]:
