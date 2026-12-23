@@ -305,18 +305,6 @@ def _run_alerts(cfg: Config) -> None:
                                          str(base / "tissue.json"), cfg.race_countries, only_next=3))
                 except Exception as e:  # noqa: BLE001
                     note.send(f"card failed: {e}")
-            elif cmd == "/picks":
-                try:
-                    from . import corepicks
-                    from .history import History
-                    from .pace import RacingApi
-
-                    base = Path(cfg.db_path).resolve().parent
-                    note.send(corepicks.live_text(History(str(base / "history.sqlite")),
-                                                  RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"),
-                                                  rs.bf if rs else None))
-                except Exception as e:  # noqa: BLE001
-                    note.send(f"picks failed: {e}")
             elif cmd in ("/miner", "/minerc3"):
                 c3 = cmd == "/minerc3"
                 f = Path(cfg.db_path).resolve().parent / ("miner_c3_report.txt" if c3 else "miner_report.txt")
@@ -334,7 +322,7 @@ def _run_alerts(cfg: Config) -> None:
             elif cmd == "/help":
                 note.send("/on – start scanning\n/off – pause (saves credits)\n/status – what it's doing\n"
                           "/report – P&L and CLV so far\n/leagues – which leagues earn their credits (7 days)\n"
-                          "/picks – today's core-angle horses with live prices\n/card – our odds vs Betfair, next 3 NH races\n/miner – latest angle-miner results\n/minerc3 – Class 3 handicap miner\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
+                          "/card – our odds vs Betfair, next 3 NH races\n/miner – latest angle-miner results\n/minerc3 – Class 3 handicap miner\n/sports – sports only: CLV, by sport, last alerts\n/alerts – sports alerts with CLV\n/races – racing alerts with CLV")
         active = not paused_file.exists() and not cfg.kill_switch_on() and cfg.in_active_hours()
         if was_active is not None and active != was_active and not paused_file.exists():
             note.send("▶️ Active hours – scanning." if active else "💤 Outside active hours – paused till later.")
@@ -871,9 +859,9 @@ def cmd_cardsdl(cfg: Config) -> None:
 
 
 def cmd_nightly(cfg: Config) -> None:
-    """Run once a day (cron, ~06:00): fresh results -> new careers -> rebuild index -> today's core-angle horses
-    to Telegram + forward-test report. One heavy job at a time, all in sequence."""
-    from . import careers, corepicks
+    """Run once a day (cron, ~06:00): fresh results -> new careers -> rebuild index -> the logged
+    lists + their tallies. One heavy job at a time, all in sequence."""
+    from . import careers
     from .factors import build_index
     from .notify import Notifier
     from .history import History
@@ -897,13 +885,8 @@ def cmd_nightly(cfg: Config) -> None:
         from datetime import date as _d, timedelta as _td
         tomorrow = "--tomorrow" in sys.argv
         day = (_d.today() + _td(days=1)).isoformat() if tomorrow else _d.today().isoformat()
-        picks = corepicks.todays(h, api, day)
-        corepicks.log(h, picks, day)
         when = f"tomorrow ({day})" if tomorrow else "today"
-        msg = corepicks.text(picks, when) + "\n\n" + corepicks.report(h)
-        print(msg)
         print(info, f"{time.time() - t:.0f}s")
-        onote.send(msg)
         try:  # miner angles on probation: log tomorrow's matches, report the settled ones
             from . import probation
             angles, why = probation.load_angles(base)
@@ -926,7 +909,7 @@ def cmd_nightly(cfg: Config) -> None:
             except Exception:  # noqa: BLE001
                 log.exception("valuetokens")
             from .bspbot import report as bsp_report
-            vmsg = (values.text(vp, when, model) + "\n\n" + values.slip(vp, picks) + "\n\n"
+            vmsg = (values.text(vp, when, model) + "\n\n" + values.slip(vp) + "\n\n"
                     + values.report(h) + "\n" + bsp_report(h))
             print(vmsg)
             chunk = ""
@@ -961,11 +944,11 @@ def cmd_nightly(cfg: Config) -> None:
 
 
 def cmd_picks(cfg: Config) -> None:
-    """Light version of the nightly job (no downloads, no index rebuild): today's or tomorrow's core picks
-    and miner-angle matches, printed and logged. Safe to run while a download is going."""
+    """Light version of the nightly job (no downloads, no index rebuild): today's or tomorrow's miner-angle
+    matches and value list, printed and logged. Safe to run while a download is going."""
     from datetime import date as _d, timedelta as _td
 
-    from . import corepicks, probation
+    from . import probation
     from .history import History
     from .pace import RacingApi
 
@@ -1015,9 +998,6 @@ def cmd_picks(cfg: Config) -> None:
         out.append("(Prices have moved since last night, so some changes are the price, not the model.)")
         print("\n".join(out))
         return
-    picks = corepicks.todays(h, api, day)
-    corepicks.log(h, picks, day)
-    print(corepicks.text(picks, when))
     angles, why = probation.load_angles(base)
     mp = probation.todays(h, api, angles, day)
     probation.log(h, mp, day)
@@ -1035,23 +1015,7 @@ def cmd_picks(cfg: Config) -> None:
     values.relog(h, vp, day)
     warn = "" if tomorrow else ("\n⚠️ RACE-DAY PRICES: the 10am test found almost no edge once the bookies have "
                                 "tightened - WATCH ONLY. The bettable list is the evening one (first-show prices).")
-    print(warn + "\n" + values.text(vp, when, model) + "\n\n" + values.slip(vp, picks))
-
-
-def cmd_morning(cfg: Config) -> None:
-    """~10am: record best bookie + Betfair price for today's core picks (to compare with BSP later)."""
-    from . import corepicks
-    from .history import History
-    from .pace import RacingApi
-
-    base = Path(cfg.db_path).resolve().parent
-    try:
-        bf = _bf(cfg)
-    except Exception:  # noqa: BLE001
-        bf = None
-    n = corepicks.snapshot(History(str(base / "history.sqlite")),
-                           RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), bf)
-    print(f"morning prices recorded for {n} core picks")
+    print(warn + "\n" + values.text(vp, when, model) + "\n\n" + values.slip(vp))
 
 
 def cmd_bfhistdl(cfg: Config) -> None:
@@ -3540,7 +3504,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--preview", action="store_true", help="picks: price the day with the current model, log nothing")
     ap.add_argument("--plan", action="store_true", help="bspbot: print + send today's plan only (no Betfair, no bets)")
     ap.add_argument("--day", default=None, help="results/picks: YYYY-MM-DD (picks: a past day, or several comma-separated)")
-    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "morning", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "usshotsdl", "styleclash", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "bbtest", "bbcheck", "apifprobe", "apifdl", "apifplayers", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco", "darts180", "dartsw180", "dartsspread", "dartshco", "dartshcap", "dartspress", "dartsmom", "dartsodd", "dartsleg", "dartsop", "dartsworlds", "dartsmine", "bfsp", "novicechase", "bftest", "c45", "flr", "steam", "rules", "course", "cardnotes", "livetest", "atrprobe"])
+    ap.add_argument("command", choices=["sports", "scan", "dump", "inspect", "run", "settle", "report", "opscan", "racescan", "pacecheck", "histdl", "histreport", "bumpers", "careerdl", "factorindex", "card", "cardprobe", "cardsdl", "nightly", "bfhistdl", "oddsprobe", "oddsdl", "oldprobe", "olddl", "unders", "fbdl", "fbedge", "dcmodel", "ownmodel", "cornerprobe", "gapmodel", "motivation", "xgdl", "usshotsdl", "styleclash", "statsprobe", "formscan", "bffbdl", "anglelab", "venuesdl", "inplayscan", "tennisdl", "tennisscan", "bftennisdl", "hotunders", "tennisstyle", "tennismodel", "bbtest", "bbcheck", "apifprobe", "apifdl", "apifplayers", "mine", "picks", "valuetest", "valuefit", "moves", "steamers", "results", "replay", "bspbot", "weatherdl", "cricketdl", "bfcricketdl", "cricket", "dartsprobe", "dartsbfdl", "dartsmkt", "dartself", "dartsluck", "dartsmcdl", "dartsavg", "dartsform", "dartslive", "dartsover", "dartsstat", "dartsco", "darts180", "dartsw180", "dartsspread", "dartshco", "dartshcap", "dartspress", "dartsmom", "dartsodd", "dartsleg", "dartsop", "dartsworlds", "dartsmine", "bfsp", "novicechase", "bftest", "c45", "flr", "steam", "rules", "course", "cardnotes", "livetest", "atrprobe"])
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(
@@ -3549,7 +3513,7 @@ def main(argv: list[str] | None = None) -> None:
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("bbbot.log")],
     )
     cfg = Config()
-    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "morning": cmd_morning, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "usshotsdl": cmd_usshotsdl, "styleclash": cmd_styleclash, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "bbtest": cmd_bbtest, "bbcheck": cmd_bbcheck, "apifprobe": cmd_apifprobe, "apifdl": cmd_apifdl, "apifplayers": cmd_apifplayers, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "replay": cmd_replay, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "cricket": cmd_cricket, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself, "dartsluck": cmd_dartsluck, "dartsmcdl": cmd_dartsmcdl, "dartsavg": cmd_dartsavg, "dartsform": cmd_dartsform, "dartslive": cmd_dartslive, "dartsover": cmd_dartsover, "dartsstat": cmd_dartsstat, "dartsco": cmd_dartsco, "darts180": cmd_darts180, "dartsw180": cmd_dartsw180, "dartsspread": cmd_dartsspread, "dartshco": cmd_dartshco, "dartshcap": cmd_dartshcap, "dartspress": cmd_dartspress, "dartsmom": cmd_dartsmom, "dartsodd": cmd_dartsodd, "dartsleg": cmd_dartsleg, "dartsop": cmd_dartsop, "dartsworlds": cmd_dartsworlds, "dartsmine": cmd_dartsmine, "bfsp": cmd_bfsp, "novicechase": cmd_novicechase, "bftest": cmd_bftest, "c45": cmd_c45, "flr": cmd_flr, "steam": cmd_steam, "rules": cmd_rules, "course": cmd_course, "cardnotes": cmd_cardnotes, "livetest": cmd_livetest, "atrprobe": cmd_atrprobe}[
+    {"sports": cmd_sports, "scan": cmd_scan, "dump": cmd_dump, "inspect": cmd_inspect, "run": cmd_run, "settle": cmd_settle, "report": cmd_report, "opscan": cmd_opscan, "racescan": cmd_racescan, "pacecheck": cmd_pacecheck, "histdl": cmd_histdl, "histreport": cmd_histreport, "bumpers": cmd_bumpers, "careerdl": cmd_careerdl, "factorindex": cmd_factorindex, "card": cmd_card, "cardprobe": cmd_cardprobe, "cardsdl": cmd_cardsdl, "nightly": cmd_nightly, "bfhistdl": cmd_bfhistdl, "oddsprobe": cmd_oddsprobe, "oddsdl": cmd_oddsdl, "oldprobe": cmd_oldprobe, "olddl": cmd_olddl, "unders": cmd_unders, "fbdl": cmd_fbdl, "fbedge": cmd_fbedge, "dcmodel": cmd_dcmodel, "ownmodel": cmd_ownmodel, "cornerprobe": cmd_cornerprobe, "gapmodel": cmd_gapmodel, "motivation": cmd_motivation, "xgdl": cmd_xgdl, "usshotsdl": cmd_usshotsdl, "styleclash": cmd_styleclash, "statsprobe": cmd_statsprobe, "formscan": cmd_formscan, "bffbdl": cmd_bffbdl, "anglelab": cmd_anglelab, "venuesdl": cmd_venuesdl, "inplayscan": cmd_inplayscan, "tennisdl": cmd_tennisdl, "tennisscan": cmd_tennisscan, "bftennisdl": cmd_bftennisdl, "hotunders": cmd_hotunders, "tennisstyle": cmd_tennisstyle, "tennismodel": cmd_tennismodel, "bbtest": cmd_bbtest, "bbcheck": cmd_bbcheck, "apifprobe": cmd_apifprobe, "apifdl": cmd_apifdl, "apifplayers": cmd_apifplayers, "mine": cmd_mine, "picks": cmd_picks, "valuetest": cmd_valuetest, "valuefit": cmd_valuefit, "moves": cmd_moves, "steamers": cmd_steamers, "results": cmd_results, "replay": cmd_replay, "bspbot": cmd_bspbot, "weatherdl": cmd_weatherdl, "cricketdl": cmd_cricketdl, "bfcricketdl": cmd_bfcricketdl, "cricket": cmd_cricket, "dartsprobe": cmd_dartsprobe, "dartsbfdl": cmd_dartsbfdl, "dartsmkt": cmd_dartsmkt, "dartself": cmd_dartself, "dartsluck": cmd_dartsluck, "dartsmcdl": cmd_dartsmcdl, "dartsavg": cmd_dartsavg, "dartsform": cmd_dartsform, "dartslive": cmd_dartslive, "dartsover": cmd_dartsover, "dartsstat": cmd_dartsstat, "dartsco": cmd_dartsco, "darts180": cmd_darts180, "dartsw180": cmd_dartsw180, "dartsspread": cmd_dartsspread, "dartshco": cmd_dartshco, "dartshcap": cmd_dartshcap, "dartspress": cmd_dartspress, "dartsmom": cmd_dartsmom, "dartsodd": cmd_dartsodd, "dartsleg": cmd_dartsleg, "dartsop": cmd_dartsop, "dartsworlds": cmd_dartsworlds, "dartsmine": cmd_dartsmine, "bfsp": cmd_bfsp, "novicechase": cmd_novicechase, "bftest": cmd_bftest, "c45": cmd_c45, "flr": cmd_flr, "steam": cmd_steam, "rules": cmd_rules, "course": cmd_course, "cardnotes": cmd_cardnotes, "livetest": cmd_livetest, "atrprobe": cmd_atrprobe}[
         args.command
     ](cfg)
 

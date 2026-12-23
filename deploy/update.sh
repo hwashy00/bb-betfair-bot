@@ -11,9 +11,8 @@ rsync -a --delete \
   "$SRC"/ /opt/bbbot/
 /opt/bbbot/.venv/bin/pip install -q -r /opt/bbbot/requirements.txt
 chown -R bbbot:bbbot /opt/bbbot
-# evening racing job 17:30 UTC: fresh results, rebuild index, TOMORROW's core-angle horses + first-show prices
+# evening racing job 17:30 UTC: fresh results, rebuild index, tomorrow's logged lists
 echo '30 17 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot nightly --tomorrow >> /tmp/nightly.log 2>&1' > /etc/cron.d/bbbot-nightly
-echo '5 10 * * * bbbot cd /opt/bbbot && .venv/bin/python -m bbbot morning >> /tmp/morning.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # Sunday 03:00 UTC: angle miner (reads only; well away from the 17:30 index rebuild)
 echo '0 3 * * 0 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot mine >> /tmp/mine.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # Sunday 04:30 UTC: refit our own odds for the daily value list (after the miner)

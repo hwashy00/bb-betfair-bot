@@ -11,7 +11,7 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 - Secrets only in `/opt/bbbot/.env` (never in chat). Never print `client-2048.key`. Server is 1GB RAM:
   avoid holding big lists in memory.
 - Cron (`/etc/cron.d/bbbot-nightly`): 17:30 UTC `nightly --tomorrow` (results → careers → rebuild index →
-  tomorrow's racing picks to Telegram), 10:05 UTC `morning` (10am price snapshot of picks).
+  tomorrow's lists logged, no Telegram).
 
 ## Sports (football etc.)
 - Pinnacle (OddsPapi `pinnacle+30` + The Odds API) vs Betfair Exchange → Telegram alerts.
@@ -136,9 +136,9 @@ Everything is TEST MODE – no automated betting. Judge by CLV / A/E vs BSP, not
 Data in `/opt/bbbot/history.sqlite`: results 12m, careers, Pro racecards since 2023-01, bookie odds history
 (core horses + sample, since 2025-03), old races 2016-2023 (trainer results; SP only – no BSP before 2024).
 Key commands: `factorindex` (rebuild ~13 min), `histreport --factors [--older|--old|--flat|--class=3]`,
-`histreport --tissue`, `oddsdl --test`, `card`, Telegram `/picks` `/card`.
+`histreport --tissue`, `oddsdl --test`, `card`, Telegram `/card`.
 
-Proven (both test periods): Harry's CORE angle – NH handicap, back near last winning mark, poor lately,
+SCRAPPED 23 Dec 2026 at Harry's request (removed from the bot, don't suggest it again; past picks stay in the database): Harry's CORE angle – NH handicap, back near last winning mark, poor lately,
 mark has dropped (A/E ~1.06-1.09; best Class 4 and Ireland ~1.11-1.22; not Class 3; not 3m+ hurdles;
 not on the Flat). Early price (first show, best bookie) ≈ +17% (⭐ +22%) vs ~+1-12% at BSP.
 Negatives (fade/filter): won or ran close LTO in a weak ("cold") race, top weight in big field, won this
