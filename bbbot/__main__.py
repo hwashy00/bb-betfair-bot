@@ -1589,6 +1589,11 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st9.FINAL else 'DEVELOPMENT on 2025 - 2026 is locked away'} ***")
         print(novsp.run(str(base / "history.sqlite"), base))
         return
+    if "--breeding" in sys.argv:  # Harry 23 Dec: speedy / flat-bred horses want a sharp 2m, stamina-bred ones want further
+        from . import bredfor, steam as _st10
+        print(f"*** {'2026 ONLY - the locked year' if _st10.FINAL else 'DEVELOPMENT on 2025 - 2026 is locked away'} ***")
+        print(bredfor.run(str(base / "history.sqlite"), base))
+        return
     if "--pricereal" in sys.argv:  # Harry 23 Dec: were the night-before prices in the history really there? (live saves v history)
         from . import pricereal
         from .pace import RacingApi
@@ -3421,6 +3426,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--novsp", action="store_true", help="rules: our own SP for GB jumps NON-handicaps, against night-before bookie prices")
+    ap.add_argument("--breeding", action="store_true", help="rules: --novsp with and without breeding (does it suit the trip and track?)")
     ap.add_argument("--pricereal", action="store_true", help="rules: night-before prices saved live v the price history")
     ap.add_argument("--corecheck", action="store_true", help="rules: the scrapped core angle at 2026 night-before prices")
     ap.add_argument("--score", action="store_true", help="ownlive: just the tally")

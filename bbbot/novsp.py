@@ -99,28 +99,29 @@ def extras(hist_path: str, d: dict, last: str) -> np.ndarray:
     return out
 
 
-def fit(d: dict, rounds: int = 500) -> dict:
+def fit(d: dict, rounds: int = 500, names: list | None = None, cols: list | None = None, seed: int = 7) -> dict:
     """As ownsp.fit, but 100/1 shots (there are lots here) count for less, and the levelling is done price band by price band."""
     import lightgbm as lgb
-    X, ids, ok, bsp = against_race(d["X"], d["ids"], COLS), d["ids"], whole(d), np.maximum(d["bsp"], 1.01)
+    names, cols = names or NAMES, cols or COLS
+    X, ids, ok, bsp = against_race(d["X"], d["ids"], cols), d["ids"], whole(d), np.clip(d["bsp"], 1.01, 1000)
     lq = -np.log(bsp)
     y = np.clip(lq - (np.bincount(ids, lq) / np.bincount(ids))[ids], -5, 5)
     tr, lv = ok & (d["year"] <= 2023), ok & (d["year"] == 2024)
     ds = lgb.Dataset(X[tr], label=y[tr], weight=np.sqrt(np.clip(1 / bsp[tr], 0.01, 1)), params={"max_bin": 127, "verbose": -1})
     m = lgb.train({"objective": "l2", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 100, "feature_fraction": 0.6,
-                   "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 5, "num_threads": 1, "verbose": -1, "seed": 7}, ds, rounds)
+                   "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 5, "num_threads": 1, "verbose": -1, "seed": seed}, ds, rounds)
     p = share(m.predict(X), ids)[lv]
     knots, shift = [], []
     for part in np.array_split(np.argsort(p), 12):
         knots.append(float(np.log(p[part].mean())))
         shift.append(float((1 / bsp[lv][part]).sum() / p[part].sum()))
-    names, gain = NAMES + [f"{NAMES[k]} v the race" for k in COLS], m.feature_importance("gain")
-    return dict(trees=m.model_to_string(), knots=knots, shift=shift, top=[names[k] for k in np.argsort(-gain)[:10]])
+    names, gain = names + [f"{names[k]} v the race" for k in cols], m.feature_importance("gain")
+    return dict(trees=m.model_to_string(), knots=knots, shift=shift, cols=[int(k) for k in cols], top=[names[k] for k in np.argsort(-gain)[:10]])
 
 
 def apply(model: dict, d: dict) -> np.ndarray:
     import lightgbm as lgb
-    p = share(lgb.Booster(model_str=model["trees"]).predict(against_race(d["X"], d["ids"], COLS)), d["ids"])
+    p = share(lgb.Booster(model_str=model["trees"]).predict(against_race(d["X"], d["ids"], model.get("cols", COLS))), d["ids"])
     return 1 / np.clip(p * np.interp(np.log(p), model["knots"], model["shift"]), 0.001, 0.95)
 
 
