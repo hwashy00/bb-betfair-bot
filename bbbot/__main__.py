@@ -1545,6 +1545,11 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--trackprofile" in sys.argv:  # Harry 23 Dec: one track, one race type - what has mattered there?
+        from . import trackprofile
+        crs_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--course=")), "Aintree")
+        print(trackprofile.run(str(base / "history.sqlite"), base, crs_))
+        return
     if "--askprice" in sys.argv:  # Harry 22 Dec: ask for a bigger price on Betfair instead of taking the early one
         from . import askprice
         print(askprice.report(askprice.load(str(base / "history.sqlite"), base)))
@@ -3340,6 +3345,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
+    ap.add_argument("--trackprofile", action="store_true", help="rules: handicap hurdles at one track (--course=), 2016-22")
     ap.add_argument("--askprice", action="store_true", help="rules: ask for a bigger Betfair price early, SP if unmatched")
     ap.add_argument("--rightcond", action="store_true", help="rules: back at the right trip / ground, 1 hour out")
     ap.add_argument("--everything", action="store_true", help="rules: every 2025 result, every pattern, 1 hour out")
