@@ -57,6 +57,18 @@ def test_full_picture_without_peeking(tmp_path):
     assert "In the race: &lt;a note 0&gt;" in t
 
 
+def test_comments_come_from_the_career_record(tmp_path):
+    hp = _build(tmp_path)
+    h = sqlite3.connect(hp)
+    h.execute("UPDATE races SET raw='{\"runners\": []}'")
+    h.execute("CREATE TABLE careers (horse_id TEXT PRIMARY KEY, fetched TEXT, n INTEGER, raw TEXT)")
+    car = [{"race_id": r, "runners": [{"horse_id": "h1", "comment": "not mine"}, {"horse_id": "h0", "comment": f"career {r}", "jockey": "JJ"}]} for r in "pqa"]
+    h.execute("INSERT INTO careers VALUES ('h0','',3,?)", (zlib.compress(json.dumps(car).encode()),))
+    h.commit()
+    w = dd.gather(hp, tmp_path, "Newton Abbot")[1]["runners"][0]
+    assert [x["comment"] for x in w["past"]] == ["career q", "career p"] and w["today"] == "career a" and w["past"][0]["jockey"] == "JJ"
+
+
 def test_run_writes_the_file_and_token_never_shows(tmp_path, monkeypatch, capsys):
     import requests
     hp = _build(tmp_path)

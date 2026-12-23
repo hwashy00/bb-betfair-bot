@@ -15,6 +15,7 @@ import zlib
 from collections import defaultdict
 from datetime import date, datetime
 
+from .careers import unpack
 from .courses import _clean
 from .factors import code
 from .gofront import GROUPS, TRACKS, habit
@@ -82,6 +83,23 @@ def gather(hist_path: str, base, course: str) -> list[dict]:
                          for x in rc.get("runners") or []} if rc else {}
         return raws[rid]
 
+    def career(hid):
+        """race_id -> (comment, jockey) from the horse's own career record: that's where most race comments are."""
+        got = db.execute("SELECT raw FROM careers WHERE horse_id=?", (hid,)).fetchone() if "careers" in has else None
+        out = {}
+        try:
+            for rc in unpack(got[0]) if got else []:
+                x = next((x for x in rc.get("runners") or [] if x.get("horse_id") == hid), None)
+                if x:
+                    out[rc.get("race_id")] = (str(x.get("comment") or "").strip(), x.get("jockey") or "")
+        except (ValueError, zlib.error, AttributeError):  # one damaged record shouldn't stop the page
+            pass
+        return out
+
+    def said(mine, rid, hid):
+        a, b = mine.get(rid, ("", "")), raw(rid).get(hid, ("", "", None))
+        return a[0] or b[0], a[1] or b[1]
+
     by = defaultdict(list)
     for r in rows:
         by[r["race_id"]].append(r)
@@ -98,8 +116,9 @@ def gather(hist_path: str, base, course: str) -> list[dict]:
             now = next((x for x in al if x["race_id"] == rid), {})
             past = [x for x in al if str(x["date"])[:10] < day]
             later = [x for x in al if str(x["date"])[:10] > day]
+            mine = career(hid)
             for x in past[:8]:
-                x["comment"], x["jockey"], _b = raw(x["race_id"]).get(hid, ("", "", None))
+                x["comment"], x["jockey"] = said(mine, x["race_id"], hid)
             got = odds.execute("SELECT raw FROM raw10 WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
             if not got and "odds_raw" in has:
                 got = db.execute("SELECT raw FROM odds_raw WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
@@ -123,7 +142,7 @@ def gather(hist_path: str, base, course: str) -> list[dict]:
                 t14=_num((c.get("trainer_14_days") or {}).get("percent")) if isinstance(c.get("trainer_14_days"), dict) else None,
                 T=(len(T), sum(T)), J=(len(J), sum(J)), lastwin=wins[0]["rating"] if wins else None,
                 samejock=bool(past) and bool(now.get("jockey_id")) and past[0]["jockey_id"] == now.get("jockey_id"),
-                today=raw(rid).get(hid, ("", "", None))[0], later=[(str(x["date"])[:10], x["course"], x["pos"]) for x in reversed(later)][:3],
+                today=said(mine, rid, hid)[0], later=[(str(x["date"])[:10], x["course"], x["pos"]) for x in reversed(later)][:3],
                 tags=_tags(r, c), things=sorted(_things(r, c))))
         lead = sum(x["habit"] == GROUPS[0] for x in rs)
         for x in rs:
