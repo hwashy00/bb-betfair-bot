@@ -73,3 +73,18 @@ def test_load_gb_handicap_hurdles_2025_only(tmp_path):
         c.commit()
     d, _why = mk.load(str(tmp_path / "history.sqlite"), tmp_path)
     assert set(d["race"]) == {"gb"} and len(d["bsp"]) == 4
+
+
+def test_by_class_only_says_yes_when_class_5_really_is_better():
+    from bbbot.formlines import level
+    assert [level(c, "", "GB") for c in ("Class 3", "Class 4", "Class 5")] == [7, 8, 9]
+
+    def data(seed, extra):
+        d = _made_up(True, seed, 9000)
+        d["cls"] = np.random.default_rng(seed).integers(7, 10, 9000).astype(float)
+        five = (d["cls"] == 9) & (d["X"][:, 2] > 0.5)
+        d["bsp"] = np.where(five, np.maximum(1.05, d["bsp"] * (1 - extra)), d["bsp"])
+        return d
+    t = mk.by_class(data(1, 0.3), {"late non-runner": 0})
+    assert "YES - Class 5 is easier to beat" in t and "CLASS 1-3" in t and "Class 5 against Class 4: test +" in t
+    assert not any("YES" in mk.by_class(data(s, 0.0), {}) for s in range(5))

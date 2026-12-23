@@ -53,7 +53,7 @@ def snap(odds: list, off: datetime) -> dict | None:
 
 def build(races: dict) -> tuple[dict, dict]:
     """{race: [runner dict: course, bsp, won, field + snap]} -> (arrays, how many races were left out and why)."""
-    out: dict = {k: [] for k in ("race", "course", "ex", "bsp", "won", "X")}
+    out: dict = {k: [] for k in ("race", "course", "cls", "ex", "bsp", "won", "X")}
     why = {"not every horse priced": 0, "late non-runner": 0}
 
     def lg(a, b):
@@ -74,7 +74,7 @@ def build(races: dict) -> tuple[dict, dict]:
             out["X"].append([lp, np.log(book), gap, gap * lp, lg(r["ex_hr"], r["ex"]), lg(r["bk_hr"], r["bk"]),
                              lg(r["ex_am"], r["ex"]), lg(r["bk_am"], r["bk"]), np.log1p(r["age"]), np.log1p(r["ticks"]),
                              np.log(r["field"])])
-            for k, v in (("race", rid), ("course", r["course"]), ("ex", r["ex"]), ("bsp", r["bsp"]), ("won", r["won"] == 1)):
+            for k, v in (("race", rid), ("course", r["course"]), ("cls", r.get("cls") or 0), ("ex", r["ex"]), ("bsp", r["bsp"]), ("won", r["won"] == 1)):
                 out[k].append(v)
     d = {k: np.array(v, object if k in ("race", "course") else bool if k == "won" else float) for k, v in out.items()}
     d["X"] = d["X"].reshape(-1, len(NAMES))
@@ -84,7 +84,7 @@ def build(races: dict) -> tuple[dict, dict]:
 def load(hist_path: str, base) -> tuple[dict, dict]:
     year = steam.LOCK_YEAR if steam.FINAL else 2025
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
-    rows = con.execute("SELECT race_id, horse_id, off, course, field, bsp, won FROM features WHERE code='H' AND hcap=1"
+    rows = con.execute("SELECT race_id, horse_id, off, course, field, bsp, won, cls FROM features WHERE code='H' AND hcap=1"
                        " AND date >= ? AND date < ?", (max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
     con.close()
     hist = sqlite3.connect(hist_path, timeout=60)
@@ -93,7 +93,7 @@ def load(hist_path: str, base) -> tuple[dict, dict]:
     raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
     rows = [r for r in rows if r[0] in gb]
     races: dict = {}
-    for i, (rid, hid, off, course, field, bsp, won) in enumerate(rows, 1):
+    for i, (rid, hid, off, course, field, bsp, won, cls) in enumerate(rows, 1):
         if i % 2000 == 0:
             print(f"  {i}/{len(rows)}", flush=True)
         got = raw.execute("SELECT raw FROM raw10 WHERE race_id=? AND horse_id=?", (rid, hid)).fetchone()
@@ -104,7 +104,7 @@ def load(hist_path: str, base) -> tuple[dict, dict]:
         except ValueError:
             t = None
         s = snap(json.loads(zlib.decompress(got[0])), t) if got and t and t.tzinfo else None
-        races.setdefault(rid, []).append(dict(course=str(course), field=field, bsp=bsp, won=won, **(s or {})))
+        races.setdefault(rid, []).append(dict(course=str(course), field=field, bsp=bsp, won=won, cls=cls, **(s or {})))
     raw.close()
     hist.close()
     return build(races)
@@ -117,6 +117,23 @@ def give_take(x: np.ndarray, race: np.ndarray) -> float:
     return 2 * float(np.sqrt((s ** 2).sum())) / len(x)
 
 
+def rate(X: np.ndarray, w: np.ndarray, held: np.ndarray) -> tuple:
+    """Each half's rating, learnt only on the other half."""
+    pred, coef = np.zeros(len(w)), []
+    for fit, use in ((~held, held), (held, ~held)):
+        c, y0, mu, sd = ridge(X[fit], w[fit])
+        pred[use] = y0 + ((X[use] - mu) / sd) @ c
+        coef.append(c)
+    return pred, coef
+
+
+def fifths(pred: np.ndarray, held: np.ndarray) -> np.ndarray:
+    q = np.zeros(len(pred), int)
+    for h in (held, ~held):
+        q[h] = np.searchsorted(np.quantile(pred[h], [0.2, 0.4, 0.6, 0.8]), pred[h], side="right")
+    return q
+
+
 def report(d: dict, why: dict) -> str:
     n = len(d["bsp"])
     if n < 200:
@@ -126,11 +143,7 @@ def report(d: dict, why: dict) -> str:
         return "Not enough horses on one half of the tracks."
     w = worth(d["ex"], d["bsp"])
     pl = np.where(d["won"], (d["ex"] - 1) * (1 - COMM), -1.0)
-    pred, coef = np.zeros(n), []
-    for fit, use in ((~held, held), (held, ~held)):
-        c, y0, mu, sd = ridge(d["X"][fit], w[fit])
-        pred[use] = y0 + ((d["X"][use] - mu) / sd) @ c
-        coef.append(c)
+    pred, coef = rate(d["X"], w, held)
 
     def row(lab, m):
         def half(q):
@@ -142,9 +155,7 @@ def report(d: dict, why: dict) -> str:
            f"  {n} horses in {len(set(d['race']))} races · left out: " + ", ".join(f"{v} races {k}" for k, v in why.items()),
            "", row("EVERY HORSE", np.ones(n, bool)), "",
            "RATED BY THE MARKET SIGNALS (each half scored only by what the other half taught it), worst fifth to best:"]
-    q = np.zeros(n, int)
-    for h in (held, ~held):
-        q[h] = np.searchsorted(np.quantile(pred[h], [0.2, 0.4, 0.6, 0.8]), pred[h], side="right")
+    q = fifths(pred, held)
     out += [row(lab, q == k) for k, lab in enumerate(("worst fifth", "2nd", "middle", "4th", "best fifth"))]
     m = pred >= 0
     out.append("\nJUDGED - everything rated 0 or better:")
@@ -160,4 +171,69 @@ def report(d: dict, why: dict) -> str:
     size = np.minimum(np.abs(coef[0]), np.abs(coef[1])) * same
     out.append("\nWHAT IT LEANS ON (both halves agree): " + (" · ".join(
         f"{NAMES[k]} ({'good' if coef[0][k] > 0 else 'bad'})" for k in np.argsort(-size)[:6] if same[k]) or "nothing"))
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ by class
+# features.cls is a level: 7 = Class 3, 8 = Class 4, 9 = Class 5 (bigger = lower grade)
+GRADES = (("CLASS 1-3", 1, 7), ("CLASS 4", 8, 8), ("CLASS 5 AND BELOW", 9, 99))
+
+
+def by_class(d: dict, why: dict) -> str:
+    """Harry 23 Dec: 'more fiddling goes on in lower grades, so test the grades separately'. Same races, signals and rating
+    as report() (one model taught by every class), scored class by class. Written down before running: he's backed up if
+    Class 5's best fifth beats the best fifth of every other class on BOTH halves by more than the give or take.
+
+    The best fifth is picked INSIDE each class, so every class is asked the same question."""
+    n = len(d["bsp"])
+    held = np.array([int(hashlib.md5(c.encode()).hexdigest(), 16) % 2 == 0 for c in d["course"]], bool)
+    if n < 200 or min(held.sum(), (~held).sum()) < 100:
+        return f"Only {n} horses with full prices - not enough."
+    w = worth(d["ex"], d["bsp"])
+    move = np.abs(np.log(d["bsp"] / d["ex"]))
+    pred, _c = rate(d["X"], w, held)
+    out = ["DO THE LOWER GRADES BEAT THE MARKET MORE? - GB handicap hurdles, 20/1 or shorter, 2 hours before the off · one set of "
+           "market signals, scored class by class · 'worth' = the 2-hour Betfair price against SP, after commission (just "
+           f"taking SP is worth {worth(d['bsp'], d['bsp']).mean():+.1%})",
+           f"  {n} horses in {len(set(d['race']))} races · left out: " + ", ".join(f"{v} races {k}" for k, v in why.items())]
+    best: dict = {}
+
+    def half(x, q):
+        return f"{x[q].mean():+.1%} (give or take {give_take(x[q], d['race'][q]):.1%}, n{int(q.sum())})" if q.sum() >= 30 else f"too few (n{int(q.sum())})"
+    for lab, lo, hi in GRADES:
+        g = (d["cls"] >= lo) & (d["cls"] <= hi)
+        out.append(f"\n{lab} - {int(g.sum())} horses, {len(set(d['race'][g]))} races")
+        if min((g & held).sum(), (g & ~held).sum()) < 150:
+            out.append("  too few horses to split")
+            continue
+        top = np.zeros(n, bool)
+        low = np.zeros(n, bool)
+        for h in (held, ~held):
+            k = g & h
+            top[k] = pred[k] >= np.quantile(pred[k], 0.8)
+            low[k] = pred[k] <= np.quantile(pred[k], 0.2)
+        out.append(f"  how much prices move from 2 hours to SP: typically {np.exp(np.median(move[g])) - 1:.0%} · moved 25%+ either way "
+                   f"{(move[g] >= np.log(1.25)).mean():.0%} · prices add up to {np.exp(np.median(d['X'][g, 1])):.1%} at 2 hours")
+        for nm, m in (("every horse", g), ("worst fifth", low), ("BEST FIFTH (judged)", top)):
+            out.append(f"  {nm}\n     worth: test {half(w, m & ~held)} · held-back {half(w, m & held)}")
+        best[lab] = [(w[top & h].mean(), give_take(w[top & h], d["race"][top & h])) for h in (~held, held)]
+    known = (d["cls"] >= 1).sum()
+    if known < n:
+        out.append(f"\n  ({n - known} horses with no class on file)")
+    last = GRADES[-1][0]
+    out.append("\nJUDGED - does Class 5's best fifth beat the other classes on both halves by more than the give or take?")
+    if last not in best or len(best) < 2:
+        out.append("  can't be judged: too few horses")
+        return "\n".join(out)
+    ok = True
+    for lab, b in best.items():
+        if lab == last:
+            continue
+        txt = []
+        for side, (x, y) in zip(("test", "held-back"), zip(best[last], b)):
+            diff, gt = x[0] - y[0], float(np.hypot(x[1], y[1]))
+            ok &= diff > gt
+            txt.append(f"{side} {diff:+.1%} (give or take {gt:.1%})")
+        out.append(f"  Class 5 against {lab.capitalize()}: " + " · ".join(txt))
+    out.append("  " + ("YES - Class 5 is easier to beat" if ok else "NO - not proven, keep the classes together"))
     return "\n".join(out)
