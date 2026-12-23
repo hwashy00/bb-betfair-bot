@@ -295,11 +295,71 @@ def send(token: str, chat: str, path, caption: str) -> bool:
         return False
 
 
+FOUR = ("Newton Abbot", "Bangor", "Stratford", "Taunton")
+SPOTTED = ("won last time", "mark up 3lb+", "won in the last year", "aged 8+", "no win in the last year", "mark down 3lb+")  # seen at Newton Abbot
+
+
+def _sum(rs: list) -> str:
+    """rs = slim runners: (things, won, bsp, 2-hour price or None, horse)."""
+    if not rs:
+        return "none"
+    w, e = sum(r[1] for r in rs), sum(1 / r[2] for r in rs)
+    g = sorted(((r[3] - 1) * (1 - COMM) if r[1] else -1.0 for r in rs if r[3]), reverse=True)
+    sp = sum((r[2] - 1) * (1 - COMM) if r[1] else -1.0 for r in rs) / len(rs)
+    out = f"{len(rs)} ran · {w} won v {e:.1f} expected · SP {sp:+.0%}"
+    if g:
+        out += f" · 2-hour {sum(g) / len(g):+.0%} ({sum(g):+.1f} pts" + (f", {sum(g[1:]):+.1f} without its best winner)" if g[0] > 0 else ")")
+    return out
+
+
+def compare(by: dict) -> str:
+    """Harry 23 Dec: 'run the same with all the similar tracks'. The six things were spotted at Newton Abbot, so the other three
+    tracks are the check; the longer list underneath is only for looking."""
+    new = [r for t, v in by.items() if t != "Newton Abbot" for r in v]
+    al = [r for v in by.values() for r in v]
+    out = ["THE FOUR TRACKS, handicap hurdles 17 March - December 2025 · expected = winners Betfair SP says it should have had · "
+           "2-hour = profit per bet at the Betfair price 2 hours out (races with a likely late non-runner left out)",
+           f"\nEVERY HORSE\n  other three: {_sum(new)}\n  all four: {_sum(al)}", "\nTHE SIX THINGS SPOTTED AT NEWTON ABBOT:"]
+    for f in SPOTTED:
+        out.append(f"\n{f.upper()}\n  OTHER THREE (the check): {_sum([r for r in new if f in r[0]])}")
+        out += [f"  {t}: {_sum([r for r in v if f in r[0]])}" for t, v in by.items()]
+    tab = []
+    for f in {f for r in al for f in r[0]} - set(SPOTTED):
+        a, b = ([r for r in v if f in r[0]] for v in (by.get("Newton Abbot", []), new))
+        if len(a) >= 15 and len(b) >= 25:
+            x, y = (sum(r[1] for r in v) / sum(1 / r[2] for r in v) for v in (a, b))
+            tab.append((min(x, y), max(x, y), f, a + b))
+    for lab, rows in (("EVERYTHING ELSE that won MORE than expected at Newton Abbot AND the other three", sorted((t for t in tab if t[0] > 1), reverse=True)),
+                      ("EVERYTHING ELSE that won LESS than expected at both", sorted((t for t in tab if t[1] < 1), key=lambda t: t[1]))):
+        out.append(f"\n{lab} (of {len(tab)} things):")
+        out += [f"  {t[2]}: {_sum(t[3])}" for t in rows[:8]] or ["  none"]
+    return "\n".join(out)
+
+
+def slim(races: list[dict]) -> list:
+    return [(set(x["things"]), x["won"] == 1, x["bsp"], None if rc["late_nr"] else x["px"][H2], x["horse"])
+            for rc in races for x in rc["runners"] if x["bsp"] and x["bsp"] > 1]
+
+
+def run_four(hist_path: str, base, token: str = "", chat: str = "") -> str:
+    by, out = {}, []
+    for t in FOUR:  # one track in memory at a time: the server only has 1GB
+        print(f"  {t}...", flush=True)
+        races = gather(hist_path, base, t)
+        if races:
+            by[t] = slim(races)
+        out.append(_save(races, base, t, token, chat))
+    return "\n".join(out) + "\n\n" + compare(by)
+
+
 def run(hist_path: str, base, course: str | None, token: str = "", chat: str = "") -> str:
     c = next((t for t in TRACKS if _clean(t).lower() == _clean(course or "Newton Abbot").lower()), None)
     if not c:
         return "Track must be one of: " + ", ".join(TRACKS)
-    races = gather(hist_path, base, c)
+    return _save(gather(hist_path, base, c), base, c, token, chat)
+
+
+def _save(races: list[dict], base, c: str, token: str, chat: str) -> str:
     if not races:
         return f"No handicap hurdles found at {c} from 17 March to December 2025."
     path = base / f"{c.replace(' ', '-')}-2025.html"

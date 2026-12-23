@@ -80,3 +80,19 @@ def test_run_writes_the_file_and_token_never_shows(tmp_path, monkeypatch, capsys
     assert "2 races, 6 runners" in t and "2-hour price on file for 100%" in t and "NOT SENT" in t
     assert "SECRET" not in t + capsys.readouterr().out and (tmp_path / "Newton-Abbot-2025.html").exists()
     assert dd.run(hp, tmp_path, "Kelso").startswith("Track must be")
+
+
+def test_four_tracks_keep_newton_abbot_apart(tmp_path, monkeypatch):
+    hp = _build(tmp_path)
+    for db in ("features", "history"):
+        c = sqlite3.connect(tmp_path / f"{db}.sqlite")
+        c.execute(f"UPDATE {'features' if db == 'features' else 'races2'} SET course='Bangor-on-Dee' WHERE race_id='a'")
+        c.commit()
+    t = dd.run_four(hp, tmp_path)
+    assert "NEWTON ABBOT 2025: 1 races, 3 runners" in t and "BANGOR 2025: 1 races, 3 runners" in t and "at Taunton from" in t
+    assert "all four: 6 ran · 2 won" in t and "OTHER THREE (the check): 1 ran · 1 won v 0.2 expected · SP +294%" in t
+
+
+def test_sum_shows_profit_without_the_best_winner():
+    rs = [(set(), True, 5.0, 11.0, "a"), (set(), True, 3.0, 3.0, "b"), (set(), False, 3.0, 3.0, "c"), (set(), False, 3.0, None, "d")]
+    assert "2-hour +359% (+10.8 pts, +1.0 without its best winner)" in dd._sum(rs)

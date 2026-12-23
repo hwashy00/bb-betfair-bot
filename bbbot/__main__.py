@@ -1548,6 +1548,9 @@ def cmd_rules(cfg: Config) -> None:
     if "--deepdive" in sys.argv:  # Harry 23 Dec: everything about one track's 2025 winners and the horses they beat
         from . import deepdive
         crs_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--course=")), None)
+        if (crs_ or "").lower() == "four":
+            print(deepdive.run_four(str(base / "history.sqlite"), base, cfg.telegram_token, cfg.telegram_chat_id))
+            return
         print(deepdive.run(str(base / "history.sqlite"), base, crs_, cfg.telegram_token, cfg.telegram_chat_id))
         return
     if "--fivewinners" in sys.argv:  # Harry 23 Dec: the winners at Aintree-like tracks, for him to read
@@ -3360,7 +3363,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
-    ap.add_argument("--deepdive", action="store_true", help="rules: one track's 2025 handicap hurdles in full, sent to Telegram (--course=)")
+    ap.add_argument("--deepdive", action="store_true", help="rules: one track's 2025 handicap hurdles in full, sent to Telegram (--course= a track, or four)")
     ap.add_argument("--fivewinners", action="store_true", help="rules: handicap hurdle winners at the Aintree-like tracks (--year= --course=)")
     ap.add_argument("--year", default=None, help="rules --fivewinners: 2023 or 2024")
     ap.add_argument("--gofront", action="store_true", help="rules: usual leaders at Aintree-like tracks, handicap hurdles")
