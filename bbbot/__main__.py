@@ -1553,6 +1553,11 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st5.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(harryread.report(harryread.load(str(base / "history.sqlite"), base)))
         return
+    if "--ownsp" in sys.argv:  # Harry 23 Dec: price every horse ourselves BEFORE looking at a bookie, then back anything way bigger
+        from . import ownsp, steam as _st7
+        print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
+        print(ownsp.run(str(base / "history.sqlite"), base))
+        return
     if "--bspguess" in sys.argv:  # Harry 23 Dec: guess Betfair SP the night before, back bookie prices well above it
         from . import bspguess, steam as _st6
         print(f"*** {'2026 ONLY - the locked year' if _st6.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
@@ -3369,6 +3374,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--steam2h", action="store_true", help="rules: backed 20%%+ from 2 hours to 30 min, bet at the 30-min price")
     ap.add_argument("--rulea", action="store_true", help="livetest: Rule A scored at Betfair SP, bet by bet")
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
+    ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--bspguess", action="store_true", help="rules: guess Betfair SP the night before, back bookie prices 10%%+ above it")
     ap.add_argument("--market2h", action="store_true", help="rules: market signals only, 2 hours out, GB handicap hurdles")
     ap.add_argument("--byclass", action="store_true", help="rules --market2h: scored class by class")

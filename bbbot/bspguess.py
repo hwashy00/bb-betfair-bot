@@ -77,7 +77,7 @@ def facts(r) -> list:
 def build(races: dict) -> tuple[dict, dict]:
     """{race: [dict(course, field, bsp, won, now, first, late, facts)]} -> arrays + races left out."""
     why: Counter = Counter()
-    out: dict = {k: [] for k in ("race", "course", "bsp", "won", "best", "avg", "fair", "X", "F", "now")}
+    out: dict = {k: [] for k in ("race", "horse", "course", "bsp", "won", "best", "avg", "fair", "X", "F", "now")}
     for rid, rs in races.items():
         if len(rs) < 2 or len(rs) != rs[0]["field"] or any(len(r["now"]) < MIN_BK or not r["late"] for r in rs):
             why["not every horse priced by 3+ bookies"] += 1
@@ -94,10 +94,10 @@ def build(races: dict) -> tuple[dict, dict]:
             lf = np.log(fair)
             mv = np.mean([np.log(r["first"][b] / p) for b, p in r["now"].items()])
             out["X"].append([lf, lf * lf, b0, float(np.std(np.log(ps))), float(np.log(ps.max() * v)), float(np.clip(mv, -0.6, 0.6)), len(ps)])
-            for k, x in (("race", rid), ("course", r["course"]), ("bsp", r["bsp"]), ("won", r["won"] == 1), ("best", ps.max()), ("avg", 1 / v),
+            for k, x in (("race", rid), ("horse", r.get("horse")), ("course", r["course"]), ("bsp", r["bsp"]), ("won", r["won"] == 1), ("best", ps.max()), ("avg", 1 / v),
                          ("fair", fair), ("F", r["facts"]), ("now", r["now"])):
                 out[k].append(x)
-    d = {k: np.array(v, object if k in ("race", "course") else bool if k == "won" else float) for k, v in out.items() if k != "now"}
+    d = {k: np.array(v, object if k in ("race", "horse", "course") else bool if k == "won" else float) for k, v in out.items() if k != "now"}
     d["X"], d["F"] = d["X"].reshape(-1, len(PRICES)), d["F"].reshape(-1, len(FACTS))
     d["now"] = out["now"]
     return d, dict(why)
@@ -135,7 +135,7 @@ def load(hist_path: str, base) -> tuple[dict, dict]:
             end, _f = book(odds, t - timedelta(minutes=10))
             same = [p for b, p in end.items() if b in now]  # the same bookies near the off: only used to spot non-runners
             late = 1 / np.mean([1 / p for p in same]) if same else 0.0
-        races.setdefault(r["race_id"], []).append(dict(course=str(r["course"]), field=r["field"], bsp=r["bsp"], won=r["won"], now=now,
+        races.setdefault(r["race_id"], []).append(dict(course=str(r["course"]), horse=r["horse_id"], field=r["field"], bsp=r["bsp"], won=r["won"], now=now,
                                                        first=first, late=late, facts=[float(x) for x in facts(r)]))
     raw.close()
     hist.close()
