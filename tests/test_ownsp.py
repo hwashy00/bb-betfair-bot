@@ -69,3 +69,17 @@ def test_price_is_level_and_passes_only_when_we_know_more_than_the_bookies():
     sp2, top2 = o.price_all(d2, 60)
     b2, m2 = _night(d2, r2, 0.05)
     assert "PASSED ·" not in o.report(b2, sp2[m2], {}, top2)
+
+
+def test_2026_opens_once(tmp_path, monkeypatch):
+    hp = str(tmp_path / "history.sqlite")
+    seen = []
+    monkeypatch.setattr(o, "table", lambda h, b, last: seen.append(last) or dict(race=[], horse=[]))
+    monkeypatch.setattr(o, "price_all", lambda d: ([], []))
+    monkeypatch.setattr(o.bspguess, "load", lambda h, b: (dict(race=[], horse=[]), {}))
+    monkeypatch.setattr(o, "report", lambda *a: "learnt 2016-23, tried on 2025 against x")
+    assert "2026" not in o.run(hp, tmp_path) and seen == ["2026-01-01"]   # locked: nothing recorded
+    monkeypatch.setattr(o.steam, "FINAL", True)
+    t = o.run(hp, tmp_path)
+    assert "opened for the first time" in t and "FINAL CHECK on 2026 against" in t and seen[-1] == "2027-01-01"
+    assert "DOES NOT COUNT" in o.run(hp, tmp_path)

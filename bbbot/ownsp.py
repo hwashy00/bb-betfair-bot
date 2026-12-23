@@ -235,6 +235,18 @@ def report(b: dict, sp: np.ndarray, why: dict, top: list) -> str:
     return "\n".join(out)
 
 
+def opened(hist_path: str, key: str = "--ownsp") -> str:
+    """Note that the locked year has been opened for this idea (once the answer is ready to print, so a crash doesn't use it up)."""
+    db = sqlite3.connect(hist_path, timeout=120)
+    db.execute("CREATE TABLE IF NOT EXISTS lock_opens (ts TEXT, test TEXT)")
+    seen = db.execute("SELECT ts FROM lock_opens WHERE test=? ORDER BY ts LIMIT 1", (key,)).fetchone()
+    db.execute("INSERT INTO lock_opens VALUES (datetime('now'), ?)", (key,))
+    db.commit()
+    db.close()
+    return (f"*** FINAL CHECK ON 2026 - ALREADY OPENED on {seen[0][:16]}. This re-run DOES NOT COUNT. ***" if seen else
+            "*** FINAL CHECK - 2026 ONLY, opened for the first time. Whatever it says stands. ***")
+
+
 def run(hist_path: str, base) -> str:
     d = table(hist_path, base, last="2027-01-01" if steam.FINAL else "2026-01-01")
     print("  learning", flush=True)
@@ -243,4 +255,7 @@ def run(hist_path: str, base) -> str:
     del d
     print("  our prices are made - now reading the bookies'", flush=True)
     b, why = bspguess.load(hist_path, base)
-    return report(b, np.array([ours.get((r, h), np.nan) for r, h in zip(b["race"], b["horse"])]), why, top)
+    txt = report(b, np.array([ours.get((r, h), np.nan) for r, h in zip(b["race"], b["horse"])]), why, top)
+    if steam.FINAL:
+        txt = opened(hist_path) + "\n" + txt.replace("tried on 2025 against", "FINAL CHECK on 2026 against")
+    return txt
