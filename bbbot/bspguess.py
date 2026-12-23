@@ -30,6 +30,7 @@ from .tenam import START, UK
 
 EDGE, MAXP, MIN_BK, MIN_N = 1.10, 21.0, 3, 100
 MIN_BOOK, GREW = 1.05, 0.05   # average bookie's book over those who ran: below this at 6pm, or this much bigger by the off = a horse came out
+NO_HUNTERS = " AND COALESCE(rtype,'') != 'hunters'''"   # form in points isn't in the database
 FACTS = ("hurdle", "class", "field size", "won last time", "didn't finish last time", "4th or worse last two", "days off", "first handicap",
          "4 or fewer jumps runs", "20+ jumps runs", "won at the trip", "placed on the ground", "ran well at a similar track", "up in class",
          "down in class", "mark up over 2 runs", "last race worked out")
@@ -103,16 +104,16 @@ def build(races: dict) -> tuple[dict, dict]:
     return d, dict(why)
 
 
-def load(hist_path: str, base, year: int = 0) -> tuple[dict, dict]:
+def load(hist_path: str, base, year: int = 0, hcap: int = 1) -> tuple[dict, dict]:
     year = year or (steam.LOCK_YEAR if steam.FINAL else 2025)
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
     rows = con.execute("SELECT race_id, horse_id, off, course, code, cls, field, bsp, won, pos1, pos2, days_off, n_hcap, n_jumps, trip_w,"
-                       " go_pl, shp_rw, cls_chg, rating_chg2, hot_w FROM features WHERE hcap=1 AND code IN ('H','C') AND date >= ? AND date < ?",
-                       (max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
+                       " go_pl, shp_rw, cls_chg, rating_chg2, hot_w FROM features WHERE hcap=? AND code IN ('H','C') AND date >= ? AND date < ?",
+                       (int(hcap), max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
     con.close()
     hist = sqlite3.connect(hist_path, timeout=60)
-    gb = {r for r, in hist.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ?", (START,))}
+    gb = {r for r, in hist.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ?" + ("" if hcap else NO_HUNTERS), (START,))}
     old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
     raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
     rows = [r for r in rows if r["race_id"] in gb]

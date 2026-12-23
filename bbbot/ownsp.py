@@ -58,13 +58,15 @@ def _f(x):
         return math.nan
 
 
-def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-01", feats=None, extra=(), extra_gb=()) -> dict:
-    """One row per GB handicap runner over jumps. Everything is read BEFORE the race updates it. For races still to come: feats =
+def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-01", feats=None, extra=(), extra_gb=(),
+          hcap: int = 1) -> dict:
+    """One row per GB handicap runner over jumps (hcap=0: non-handicaps, hunter chases left out). Everything is read BEFORE the race updates it. For races still to come: feats =
     their own factor table, extra = their runners (columns as in the last query), extra_gb = their race_ids."""
     con = sqlite3.connect(f"file:{feats or base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     db = sqlite3.connect(hist_path, timeout=60)
-    gb = {r for r, in db.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ? AND date < ?", (first, last))} | set(extra_gb)
-    q = "FROM features WHERE hcap=1 AND code IN ('H','C') AND date >= ? AND date < ?"
+    gb = {r for r, in db.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ? AND date < ?"
+                                   + ("" if hcap else bspguess.NO_HUNTERS), (first, last))} | set(extra_gb)
+    q = f"FROM features WHERE hcap={int(hcap)} AND code IN ('H','C') AND date >= ? AND date < ?"
     n = con.execute(f"SELECT COUNT(*) {q}", (first, last)).fetchone()[0]
     X = np.full((n, len(BASE) + 1 + len(MORE)), np.nan, np.float32)
     race, horse, year, bsp, course, at, k = [], [], np.zeros(n, np.int16), np.zeros(n), [], {}, 0
@@ -121,9 +123,9 @@ def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-
     return dict(X=X[:k], race=np.array(race, object), horse=np.array(horse, object), year=year[:k], bsp=bsp[:k], course=np.array(course, object), ids=ids)
 
 
-def against_race(X: np.ndarray, ids: np.ndarray) -> np.ndarray:
-    """Add each horse's figures against the average of its race."""
-    cols = [k for k, c in enumerate(BASE + ["hurdle"] + MORE) if c in OWN]
+def against_race(X: np.ndarray, ids: np.ndarray, cols: list | None = None) -> np.ndarray:
+    """Add each horse's figures (cols: which ones) against the average of its race."""
+    cols = cols if cols is not None else [k for k, c in enumerate(BASE + ["hurdle"] + MORE) if c in OWN]
     out = np.empty((len(X), len(cols)), np.float32)
     for a, k in enumerate(cols):
         x = X[:, k].astype(float)
@@ -180,7 +182,8 @@ def price_all(d: dict, rounds: int = 500) -> tuple[np.ndarray, list]:
     return apply(m, d), m["top"]
 
 
-def report(b: dict, sp: np.ndarray, why: dict, top: list) -> str:
+def report(b: dict, sp: np.ndarray, why: dict, top: list, what: str = "GB handicap hurdles and chases",
+           bands: tuple = ((1, 5), (5, 8), (8, 12), (12, 18), (18, 30))) -> str:
     """b = night-before prices (bspguess.build), sp = our own price for the same horses (nan = not priced)."""
     keep = ~np.isnan(sp)
     now = [x for x, k in zip(b["now"], keep) if k]
@@ -210,15 +213,15 @@ def report(b: dict, sp: np.ndarray, why: dict, top: list) -> str:
 
     def pull(q):
         return float(np.cov(x[q], y[q])[0, 1] / np.var(x[q], ddof=1))
-    out = ["OUR OWN PRICE FOR EVERY HORSE, MADE BEFORE LOOKING AT A BOOKIE - GB handicap hurdles and chases · learnt from form and Betfair SP "
+    out = ["OUR OWN PRICE FOR EVERY HORSE, MADE BEFORE LOOKING AT A BOOKIE - " + what + " · learnt from form and Betfair SP "
            "2016-23, levelled on 2024, tried on 2025 against 6pm night-before bookie prices · 'worth' = the bookie price against Betfair SP (over 0 = a good bet)",
            f"  {n} horses in {len(set(race))} races · left out: " + (", ".join(f"{k} {v} races" for k, v in why.items()) or "none"),
            "\n1. HOW CLOSE TO THE REAL SP? (20/1 or shorter)", f"  OUR PRICE, from form alone: {off(sp)}",
            f"  the bookies the night before, margin taken out: {off(fair)}", "  is ours level? when we say ... the real SP averages:"]
-    for lo, hi in ((1, 5), (5, 8), (8, 12), (12, 18), (18, 30)):
+    for lo, hi in bands:
         m = (sp >= lo) & (sp < hi)
         if m.sum() >= 30:
-            out.append(f"     {lo}.0 to {hi}.0: we say {1 / np.mean(1 / sp[m]):.1f}, it was {1 / np.mean(1 / bsp[m]):.1f} (n{int(m.sum())})")
+            out.append(f"     {lo:.1f} to {hi:.1f}: we say {1 / np.mean(1 / sp[m]):.1f}, it was {1 / np.mean(1 / bsp[m]):.1f} (n{int(m.sum())})")
     out.append("  WHEN WE DISAGREE WITH THE BOOKIES, how far does SP move from their price towards ours? (0% = ignore us, 100% = we were right) "
                f"test {pull(~held):.0%} · held-back {pull(held):.0%}")
     ok, gap = best <= MAXP, best / sp
