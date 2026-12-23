@@ -1545,6 +1545,10 @@ def cmd_rules(cfg: Config) -> None:
     from .bftest import _norm
     from .history import History
     base = Path(cfg.db_path).resolve().parent
+    if "--nightbefore" in sys.argv:  # Harry 23 Dec: can we get night-before prices, and are they any good?
+        from . import nightbefore
+        print(nightbefore.run(str(base / "history.sqlite"), base))
+        return
     if "--deepdive" in sys.argv:  # Harry 23 Dec: everything about one track's 2025 winners and the horses they beat
         from . import deepdive
         crs_ = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--course=")), None)
@@ -3363,6 +3367,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
     ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
     ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
+    ap.add_argument("--nightbefore", action="store_true", help="rules: how early Betfair prices go back, and what they were worth")
     ap.add_argument("--deepdive", action="store_true", help="rules: one track's 2025 handicap hurdles in full, sent to Telegram (--course= a track, or four)")
     ap.add_argument("--fivewinners", action="store_true", help="rules: handicap hurdle winners at the Aintree-like tracks (--year= --course=)")
     ap.add_argument("--year", default=None, help="rules --fivewinners: 2023 or 2024")
