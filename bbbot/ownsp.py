@@ -16,6 +16,7 @@ import hashlib
 import math
 import sqlite3
 from collections import Counter, deque
+from itertools import chain
 
 import numpy as np
 
@@ -57,11 +58,12 @@ def _f(x):
         return math.nan
 
 
-def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-01") -> dict:
-    """One row per GB handicap runner over jumps. Everything is read BEFORE the race updates it."""
-    con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
+def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-01", feats=None, extra=(), extra_gb=()) -> dict:
+    """One row per GB handicap runner over jumps. Everything is read BEFORE the race updates it. For races still to come: feats =
+    their own factor table, extra = their runners (columns as in the last query), extra_gb = their race_ids."""
+    con = sqlite3.connect(f"file:{feats or base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     db = sqlite3.connect(hist_path, timeout=60)
-    gb = {r for r, in db.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ? AND date < ?", (first, last))}
+    gb = {r for r, in db.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ? AND date < ?", (first, last))} | set(extra_gb)
     q = "FROM features WHERE hcap=1 AND code IN ('H','C') AND date >= ? AND date < ?"
     n = con.execute(f"SELECT COUNT(*) {q}", (first, last)).fetchone()[0]
     X = np.full((n, len(BASE) + 1 + len(MORE)), np.nan, np.float32)
@@ -106,9 +108,9 @@ def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-
                 b = 60.0 if x[6] or x[5] is None else 0.0 if won else min(_f(x[8]) if x[8] is not None else 30.0, 60.0)
                 s, r = _f(x[7]), _f(x[11])
                 seen.setdefault(x[1], deque(maxlen=6)).appendleft((s if s > 1 else math.nan, r if r > 0 else math.nan, b, x[4]))
-    for x in db.execute("SELECT ra.race_id, ru.horse_id, ra.type, ru.trainer_id, ru.jockey_id, ru.pos, ru.nf, ru.sp, ru.ovr, ru.rating, ru.claim,"
+    for x in chain(db.execute("SELECT ra.race_id, ru.horse_id, ra.type, ru.trainer_id, ru.jockey_id, ru.pos, ru.nf, ru.sp, ru.ovr, ru.rating, ru.claim,"
                         " ru.rpr FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date < ? AND ru.horse_id IS NOT NULL"
-                        " ORDER BY ra.date, ra.off, ra.race_id", (last,)):
+                        " ORDER BY ra.date, ra.off, ra.race_id", (last,)), extra):
         if x[0] != cur:
             flush(batch)
             cur, batch = x[0], []
@@ -143,8 +145,8 @@ def share(s: np.ndarray, ids: np.ndarray) -> np.ndarray:
     return e / np.bincount(ids, e)[ids]
 
 
-def price_all(d: dict, rounds: int = 500) -> tuple[np.ndarray, list]:
-    """Our SP for every runner: learnt on 2016-23, levelled on 2024."""
+def fit(d: dict, rounds: int = 500) -> dict:
+    """Learn on 2016-23, level on 2024. The result is plain text and numbers, so it can be saved."""
     import lightgbm as lgb
     X, ids, ok = against_race(d["X"], d["ids"]), d["ids"], whole(d)
     q = np.where(d["bsp"] > 1, 1 / np.maximum(d["bsp"], 1.01), np.nan)
@@ -158,12 +160,24 @@ def price_all(d: dict, rounds: int = 500) -> tuple[np.ndarray, list]:
     p = share(m.predict(X), ids)
     lv = ok & (d["year"] == 2024)
     lo, hi = np.quantile(np.log(p[lv]), [0.01, 0.99])
-    lp = np.clip(np.log(p), lo, hi)
-    A = np.column_stack([np.ones(lv.sum()), lp[lv], lp[lv] ** 2])
+    lp = np.clip(np.log(p[lv]), lo, hi)
+    A = np.column_stack([np.ones(lv.sum()), lp, lp ** 2])
     c = np.linalg.lstsq(A, 1 / d["bsp"][lv] / p[lv], rcond=None)[0]   # how far real SP chances sit from ours, by price
-    lev = np.clip(c[0] + c[1] * lp + c[2] * lp ** 2, 0.4, 2.5)
     gain = m.feature_importance("gain")
-    return 1 / np.clip(p * lev, 0.001, 0.95), [names[k] for k in np.argsort(-gain)[:10]]
+    return dict(trees=m.model_to_string(), c=[float(v) for v in c], lo=float(lo), hi=float(hi), top=[names[k] for k in np.argsort(-gain)[:10]])
+
+
+def apply(model: dict, d: dict) -> np.ndarray:
+    """Our SP for every runner in d. Whole races only: each horse is priced against the others."""
+    import lightgbm as lgb
+    p = share(lgb.Booster(model_str=model["trees"]).predict(against_race(d["X"], d["ids"])), d["ids"])
+    lp, c = np.clip(np.log(p), model["lo"], model["hi"]), model["c"]
+    return 1 / np.clip(p * np.clip(c[0] + c[1] * lp + c[2] * lp ** 2, 0.4, 2.5), 0.001, 0.95)
+
+
+def price_all(d: dict, rounds: int = 500) -> tuple[np.ndarray, list]:
+    m = fit(d, rounds)
+    return apply(m, d), m["top"]
 
 
 def report(b: dict, sp: np.ndarray, why: dict, top: list) -> str:

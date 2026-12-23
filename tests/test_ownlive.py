@@ -1,0 +1,134 @@
+import json
+import sqlite3
+from datetime import date, timedelta
+
+import numpy as np
+
+from bbbot import corecheck, featuretable, ownlive, ownsp, pricelog
+from bbbot.factors import SCHEMA, _add_race, build_index
+from bbbot.history import History
+
+DAY = "2026-12-26"
+
+
+def _result(rid, day, k, rng, cls="Class 4", course="Taunton"):
+    order = rng.permutation(6)
+    return {"race_id": rid, "date": day, "off_dt": f"{day}T13:40:00+00:00", "course": course, "type": "Hurdle", "race_name": "X Handicap Hurdle",
+            "going": "Good To Soft", "dist_y": 4400 + 220 * (k % 3), "class": cls, "region": "GB",
+            "runners": [{"horse_id": f"h{h}", "horse": f"Horse {h}", "position": str(order[h] + 1), "ovr_btn": str(3.0 * order[h]), "or": str(100 + h + k % 4),
+                         "rpr": str(105 + h), "sp_dec": str(3.0 + h), "weight_lbs": str(140 + 2 * h), "age": str(6 + h % 4), "trainer_id": f"t{h % 3}",
+                         "jockey_id": f"j{(h + k) % 4}", "jockey_claim_lbs": str(3 * (h % 2)), "comment": ""} for h in range(6)]}
+
+
+def _card(rc):
+    """The same race as a racecard: no result, card spellings of the fields."""
+    ren = {"or": "ofr", "weight_lbs": "lbs"}
+    rs = [{ren.get(k, k): v for k, v in r.items() if k not in ("position", "ovr_btn", "rpr", "sp_dec", "comment")} for r in rc["runners"]]
+    return {"race_id": rc["race_id"], "off_dt": rc["off_dt"], "course": rc["course"], "type": rc["type"], "race_name": rc["race_name"], "going": rc["going"],
+            "distance_f": str(rc["dist_y"] / 220), "race_class": rc["class"], "region": rc["region"], "runners": rs}
+
+
+def _db(path, races):
+    h = History(str(path))
+    for s in SCHEMA:
+        h.db.execute(s)
+    for rc in races:
+        _add_race(h.db, rc, 1)
+    h.db.commit()
+    return h
+
+
+def _races():
+    rng = np.random.default_rng(3)
+    d0 = date.fromisoformat(DAY)
+    return [_result(f"r{k:02d}", (d0 - timedelta(days=25 * (12 - k))).isoformat(), k, rng, course=("Taunton", "Ayr", "Exeter")[k % 3]) for k in range(13)]
+
+
+def test_tomorrows_figures_are_the_ones_the_test_used(tmp_path):
+    races = _races()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    _db(tmp_path / "a" / "history.sqlite", races)            # the race has been run: the way the backtest saw it
+    a = str(tmp_path / "a" / "history.sqlite")
+    featuretable.build(sqlite3.connect(a), str(tmp_path / "a" / "features.sqlite"), {}, progress=None, prices=False)
+    want = ownsp.table(a, tmp_path / "a", first=DAY, last="2026-12-27")
+    _db(tmp_path / "b" / "history.sqlite", races[:-1])       # the night before: only the card
+    b = str(tmp_path / "b" / "history.sqlite")
+    x, y = ownlive.to_rows([_card(races[-1])], DAY)
+    fp = str(tmp_path / "b" / "t.sqlite")
+    featuretable.build(sqlite3.connect(b), fp, {}, write_from=DAY, progress=None, extra=x, prices=False)
+    got = ownsp.table(b, tmp_path / "b", first=DAY, last="2026-12-27", feats=fp, extra=y, extra_gb={"r12"})
+    assert ownlive.filled(x, y) == "cards complete" and "mark 0%" in ownlive.filled([r[:19] + (None,) for r in x], y)
+    assert list(got["horse"]) == list(want["horse"]) and len(got["horse"]) == 6
+    assert np.allclose(got["X"], want["X"], equal_nan=True) and np.isfinite(want["X"][:, len(ownsp.BASE) + 1]).all()
+
+
+def _row(rc, px):
+    c = _card(rc)
+    for r, p in zip(c["runners"], px):
+        r["odds"] = [{"bookmaker": b, "decimal": str(v)} for b, v in p.items()]
+    return c
+
+
+def test_bets_need_a_main_bookie_25_percent_over_and_the_first_list_stands(tmp_path):
+    h = _db(tmp_path / "history.sqlite", [])
+    rc = _races()[-1]
+    base = {"Bet365": 6.0, "William Hill": 6.0, "Tiny Bets": 6.0}
+    card = _row(rc, [base | {"William Hill": 10.0}, base | {"Tiny Bets": 30.0}, base | {"BoyleSports": 9.9}, base | {"Bet365": 26.0}, base,
+                     base | {"Betfair Exchange": 50.0}])
+    ours = {("r12", f"h{k}"): p for k, p in enumerate((8.0, 8.0, 8.0, 8.0, 4.0, 8.0))}
+    rows, skipped = ownlive.choose([card], ours, DAY)
+    assert [r["horse"] for r in rows if r["bet"]] == ["Horse 0", "Horse 4"] and not skipped     # 9.9 is under 10.0; 26.0 is over 20/1
+    t = ownlive.text(rows, skipped, DAY)
+    assert "RULE L" in t and "PAPER ONLY. 2 bets" in t and "13:40 Taunton - Horse 0\n  we say 8.0 · back at 10.0 or bigger\n  William Hill 10" in t
+    assert ownlive.log(h.db, rows) == 6 and ownlive.log(h.db, [r | {"best": 99} for r in rows]) == 0
+    assert "2 waiting for results" in ownlive.score(h)
+    pricelog.ensure(h.db)
+    h.db.execute("INSERT INTO races (race_id, day, raw) VALUES ('r12',?,?)", (DAY, json.dumps(rc)))
+    for k, sp in ((0, 8.0), (4, 6.0)):
+        h.db.execute("INSERT INTO bspall VALUES (?,?,?,?,'Taunton','',?)", (DAY, "m", k, f"Horse {k}", sp))
+    s = ownlive.score(h)
+    assert "2 of 100 bets · worth +12.5% against SP" in s and "went off shorter than taken 50%" in s
+    rc["runners"].pop()                                       # one of them didn't run after all
+    h.db.execute("UPDATE races SET raw=?", (json.dumps(rc),))
+    assert "0 of 100 bets · 2 in races that lost a runner" in ownlive.score(h)
+    thin = _row(_races()[-1], [{"Bet365": 6.0}] * 6)
+    assert ownlive.choose([thin], ours, DAY) == ([], ["13:40 Taunton"])
+
+
+class Api:
+    def __init__(self, first, later):
+        self.pages, self.calls = [first, later], 0
+
+    def _get(self, path, date, limit, skip):
+        self.calls += 1
+        return {"racecards": self.pages[min(self.calls, 2) - 1]}
+
+
+def test_run_prices_first_then_reads_the_bookies(tmp_path, monkeypatch):
+    h = _db(tmp_path / "history.sqlite", [])
+    rc = _races()[-1]
+    early, late = _row(rc, [{b: 5.0 for b in ("Bet365", "Coral", "Betfred")}] * 6), _row(rc, [{b: 12.0 for b in ("Bet365", "Coral", "Betfred")}] * 6)
+    ire = _card(rc) | {"race_id": "ire", "region": "IRE"}
+    nov = _card(rc) | {"race_id": "nov", "race_name": "Novices' Hurdle"}
+    monkeypatch.setattr(ownlive, "price", lambda hp, b, rcs, day: {(c["race_id"], r["horse_id"]): 6.0 for c in rcs for r in c["runners"]})
+    sent = []
+    t = ownlive.run(h, "", tmp_path, Api([early, ire, nov], [late, ire, nov]), DAY, sent.append, preview=True, full=True)
+    assert t.startswith("PREVIEW") and not sent and "6 bets from 1" in t and "we say 6.0 · best main bookie 12" in t
+    assert h.db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='ownlive'").fetchone()[0] == 0
+    ownlive.run(h, "", tmp_path, Api([early], [late]), DAY, sent.append)
+    assert "RULE L" in sent[0] and h.db.execute("SELECT SUM(bet), MIN(best) FROM ownlive").fetchone() == (6, 12.0)
+    assert "No GB jumps handicaps" in ownlive.run(h, "", tmp_path, Api([ire], [ire]), DAY, sent.append)
+
+
+def test_core_check_reads_the_angle(tmp_path):
+    h = History(str(tmp_path / "history.sqlite"))
+    mk = lambda rid, d, pos, btn, mark: {"race_id": rid, "date": d, "off_dt": d, "course": "Newbury", "type": "Hurdle", "race_name": "Handicap Hurdle", "going": "Soft",  # noqa: E731
+                                         "dist_f": "16f", "region": "GB", "class": "Class 4", "runners": [
+                                             {"horse_id": "x", "horse": "Xavi", "position": pos, "ovr_btn": btn, "or": mark, "bsp": "8"}]}
+    for rc in (mk("r1", "2025-06-01", "1", "0", "110"), mk("r2", "2025-11-01", "9", "30", "108"), mk("r3", "2025-12-01", "8", "25", "106"),
+               mk("r4", "2026-01-10", "4", "9", "106")):
+        h.db.execute("INSERT INTO races VALUES (?,?,?)", (rc["race_id"], rc["date"], json.dumps(rc)))
+    h.db.commit()
+    build_index(h)
+    assert corecheck.is_core(h.db, "r4", "x") == (True, True) and corecheck.is_core(h.db, "r2", "x")[0] is False

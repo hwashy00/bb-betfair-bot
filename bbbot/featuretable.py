@@ -103,9 +103,10 @@ class _H:
 
 
 def build(db, out_path: str, horse_names: dict, since: str = "2014-06-01", write_from: str = "2016-01-01",
-          progress=print) -> dict:
+          progress=print, extra=(), prices: bool = True) -> dict:
     """Stream every race (all codes for the sire table, jumps for the rest) in date order and write the factor rows
-    for jumps runners from `write_from`. Returns a summary dict."""
+    for jumps runners from `write_from`. Returns a summary dict.
+    extra: rows for races still to come (same columns as q below), later than everything stored. prices=False: no Betfair columns."""
     from . import steam
     from .bftest import _norm
     from .courses import _clean, detail, group
@@ -113,7 +114,7 @@ def build(db, out_path: str, horse_names: dict, since: str = "2014-06-01", write
     from .formlines import level
 
     t0 = time.time()
-    o = steam.load(db, horse_names)
+    o = steam.load(db, horse_names) if prices else {"kind": [], "day": [], "name": []}
     kinds = o["kind"]
     pidx = {(int(o["day"][i]), o["name"][i]): i for i in range(len(kinds))
             if str(kinds[i]).startswith(("Hurdle", "Chase", "unknown"))}  # jumps only - the server has 1GB
@@ -289,7 +290,8 @@ def build(db, out_path: str, horse_names: dict, since: str = "2014-06-01", write
         if jumps and top3:
             nextres.setdefault(rid, [0, 0])
 
-    for row in db.execute(q, (since,)):
+    from itertools import chain
+    for row in chain(db.execute(q, (since,)), extra):
         if row[0] != cur_rid:
             flush_race(rows)
             cur_rid, rows = row[0], []

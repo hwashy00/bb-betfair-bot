@@ -103,8 +103,8 @@ def build(races: dict) -> tuple[dict, dict]:
     return d, dict(why)
 
 
-def load(hist_path: str, base) -> tuple[dict, dict]:
-    year = steam.LOCK_YEAR if steam.FINAL else 2025
+def load(hist_path: str, base, year: int = 0) -> tuple[dict, dict]:
+    year = year or (steam.LOCK_YEAR if steam.FINAL else 2025)
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
     rows = con.execute("SELECT race_id, horse_id, off, course, code, cls, field, bsp, won, pos1, pos2, days_off, n_hcap, n_jumps, trip_w,"
