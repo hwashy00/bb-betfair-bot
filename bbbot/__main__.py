@@ -3232,6 +3232,10 @@ def cmd_tennisop(cfg: Config) -> None:
     if not cfg.oddspapi_key:
         print("no OddsPapi key in .env")
         return
+    if "--download" in sys.argv:
+        from . import tennisopdl
+        print(tennisopdl.run(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent))
+        return
     print(tennisop.probe(cfg.oddspapi_key))
 
 
