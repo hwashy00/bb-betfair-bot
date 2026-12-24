@@ -117,7 +117,7 @@ def test_run_prices_first_then_reads_the_bookies(tmp_path, monkeypatch):
     early, late = _row(rc, [{b: 5.0 for b in ("Bet365", "Coral", "Betfred")}] * 6), _row(rc, [{b: 12.0 for b in ("Bet365", "Coral", "Betfred")}] * 6)
     ire = _card(rc) | {"race_id": "ire", "region": "IRE"}
     nov = _card(rc) | {"race_id": "nov", "race_name": "Novices' Hurdle"}
-    monkeypatch.setattr(ownlive, "price", lambda hp, b, rcs, day: {(c["race_id"], r["horse_id"]): 6.0 for c in rcs for r in c["runners"]})
+    monkeypatch.setattr(ownlive, "price", lambda hp, b, rcs, day, region="GB": {(c["race_id"], r["horse_id"]): 6.0 for c in rcs for r in c["runners"]})
     sent = []
     t = ownlive.run(h, "", tmp_path, Api([early, ire, nov], [late, ire, nov]), DAY, sent.append, preview=True, full=True)
     assert t.startswith("PREVIEW") and not sent and "6 bets from 1" in t and "we say 6.0 · best main bookie 12" in t
@@ -138,3 +138,48 @@ def test_core_check_reads_the_angle(tmp_path):
     h.db.commit()
     build_index(h)
     assert corecheck.is_core(h.db, "r4", "x") == (True, True) and corecheck.is_core(h.db, "r2", "x")[0] is False
+
+
+def test_ireland_is_its_own_list_and_reserves_stay_off_it(tmp_path, monkeypatch):
+    h = _db(tmp_path / "history.sqlite", [])
+    rc = _races()[-1]
+    gb = _row(rc, [{b: 12.0 for b in ("Bet365", "Coral", "Betfred")}] * 6)
+    ire = json.loads(json.dumps(gb)) | {"race_id": "ire", "region": "IRE", "course": "Leopardstown", "race_class": ""}
+    for k, r in enumerate(ire["runners"]):
+        r["number"] = str(k + 1)
+    ire["runners"][5] |= {"number": "R1", "odds": []}          # a reserve no bookie has priced mustn't knock the race out
+    assert len(ownlive.runners(ire)) == 5 and ownlive.filled(*ownlive.to_rows([ire], DAY)) == "cards complete"
+    assert {r[10] for r in ownlive.to_rows([ire, gb], DAY)[0]} == {"GB", "IRE"}
+    seen = []
+
+    def price(hp, b, rcs, day, region="GB"):
+        seen.append(region)
+        return {(c["race_id"], r["horse_id"]): 6.0 for c in rcs for r in c["runners"]}
+    monkeypatch.setattr(ownlive, "price", price)
+    sent = []
+    ownlive.run(h, "", tmp_path, Api([gb, ire], [gb, ire]), DAY, sent.append)
+    ownlive.run(h, "", tmp_path, Api([gb, ire], [gb, ire]), DAY, sent.append, region="IRE")
+    assert seen == ["GB", "IRE"] and "RULE L · OUR" in sent[0] and "RULE L IRELAND" in sent[1] and "5 bets from 1 Irish jumps handicaps" in sent[1]
+    assert h.db.execute("SELECT COUNT(*), MIN(race_id), MAX(race_id) FROM ownlive").fetchone() == (6, "r12", "r12")
+    assert h.db.execute("SELECT COUNT(*), MIN(race_id), MAX(race_id) FROM ownlive_ire").fetchone() == (5, "ire", "ire")
+    assert "RULE L SO FAR" in ownlive.score(h) and "RULE L IRELAND SO FAR" in ownlive.score(h, "IRE")
+
+
+def test_irish_prices_come_from_the_irish_model_and_match_the_test(tmp_path):
+    races = [rc | {"region": "IRE", "class": ""} for rc in _races()]
+    for s in ("a", "b"):
+        (tmp_path / s).mkdir()
+        _db(tmp_path / s / "history.sqlite", races if s == "a" else races[:-1])
+    a, b = (str(tmp_path / s / "history.sqlite") for s in ("a", "b"))
+    featuretable.build(sqlite3.connect(a), str(tmp_path / "a" / "features.sqlite"), {}, progress=None, prices=False)
+    want = ownsp.table(a, tmp_path / "a", first=DAY, last="2026-12-27", region="IRE")
+    got = {}
+    real, ownsp_apply = ownsp.table, ownsp.apply
+    try:
+        ownsp.apply = lambda m, d: got.update(m=m, d=d) or np.full(len(d["race"]), 5.0)
+        (tmp_path / "b" / "value_model_ownsp.json").write_text('"gb"')
+        (tmp_path / "b" / "value_model_ownsp_ire.json").write_text('"ire"')
+        p = ownlive.price(b, tmp_path / "b", [_card(races[-1])], DAY, "IRE")
+    finally:
+        ownsp.table, ownsp.apply = real, ownsp_apply
+    assert got["m"] == "ire" and len(p) == 6 and np.allclose(got["d"]["X"], want["X"], equal_nan=True)

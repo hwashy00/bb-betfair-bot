@@ -155,3 +155,7 @@ In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair 
   selection (price = fair closing price, e.g. Pinnacle de-vigged), then `mine(d)` / `report(res)`.
   Periods come from `_period(day)` – for football, pass days mapped into the 3 periods you want.
   Football chat: plug in here rather than writing a second miner.
+- RULE L (own SP from form v night-before bookies, 25%+ bigger, 20/1 or shorter; `ownsp.py`, live `ownlive.py`): passed 2025 and locked 2026 in GB
+  jumps handicaps. RULE L IRELAND (`irish.py`, live `ownlive --ire`, own model + table `ownlive_ire`): passed both too. Paper only, 100 bets each.
+  Same idea tried and FAILED 24 Dec, don't re-open: jumps non-handicaps (`--novsp`, `--hasrun` on 2026), pace (`--pacesp`), breeding
+  (`--breeding`), sire score (`--sirescore`), tennis at 2h (`tennismodel --sp`).

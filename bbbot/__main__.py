@@ -1020,7 +1020,7 @@ def cmd_picks(cfg: Config) -> None:
 
 def cmd_ownlive(cfg: Config) -> None:
     """RULE L, live paper test: our own SP for tomorrow's GB jumps handicaps v the main bookies (cron, right after the nightly job).
-    --day=YYYY-MM-DD another day · --preview nothing logged or sent · --prices every runner · --score just the tally."""
+    --day=YYYY-MM-DD another day · --preview nothing logged or sent · --prices every runner · --score just the tally · --ire Rule L Ireland."""
     from datetime import date as _d, timedelta as _td
 
     from . import ownlive
@@ -1029,19 +1029,20 @@ def cmd_ownlive(cfg: Config) -> None:
     from .pace import RacingApi
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
+    region = "IRE" if "--ire" in sys.argv else "GB"
     if "--score" in sys.argv:
-        print(ownlive.score(h))
+        print(ownlive.score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
         print(ownlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day,
-                          note.send, preview="--preview" in sys.argv, full="--prices" in sys.argv))
+                          note.send, preview="--preview" in sys.argv, full="--prices" in sys.argv, region=region))
         print("FINISHED")
     except Exception as e:  # noqa: BLE001
         log.exception("ownlive")
         if "--preview" not in sys.argv:
-            note.send(f"⚠️ RULE L (our own SP) list failed: {e}")
+            note.send(f"⚠️ {ownlive.NAME[region]} (our own SP) list failed: {e}")
 
 
 def cmd_bfhistdl(cfg: Config) -> None:
@@ -3449,6 +3450,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pricereal", action="store_true", help="rules: night-before prices saved live v the price history")
     ap.add_argument("--corecheck", action="store_true", help="rules: the scrapped core angle at 2026 night-before prices")
     ap.add_argument("--score", action="store_true", help="ownlive: just the tally")
+    ap.add_argument("--ire", action="store_true", help="ownlive: Rule L Ireland")
     ap.add_argument("--pacesp", action="store_true", help="rules: rule L on its own v rule L with the pace set-up")
     ap.add_argument("--bspguess", action="store_true", help="rules: guess Betfair SP the night before, back bookie prices 10%%+ above it")
     ap.add_argument("--market2h", action="store_true", help="rules: market signals only, 2 hours out, GB handicap hurdles")

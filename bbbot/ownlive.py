@@ -4,7 +4,10 @@ Every evening, straight after the nightly job: price every runner in tomorrow's 
 model as the test: learnt 2016-23, levelled 2024, never refitted), and only then get the bookies' prices. A bet = one of the main
 bookies is 25%+ bigger than our price, 20/1 or shorter. Paper only: listed on Telegram, logged, and judged on ONE number, the price
 against Betfair SP, after 100 bets. As in the test, a race only counts if every runner is priced by 3+ bookies, and bets in races that
-lose a runner afterwards are kept out of the score (the bookie would cut the price)."""
+lose a runner afterwards are kept out of the score (the bookie would cut the price).
+
+RULE L IRELAND (24 Dec): the same in Irish jumps handicaps (region="IRE"), with its own model, table and tally. Passed 2025 (+20% / +22%) and the
+locked 2026 (+22% / +23%) in irish.py, and at the main bookies one at a time (+15% / +17% both years)."""
 from __future__ import annotations
 
 import json
@@ -22,8 +25,12 @@ from .factors import _num, code, grade_of
 from .livetest import norm
 from .oddshist import _dec, is_exchange
 
-MODEL = "value_model_ownsp.json"   # deploy/update.sh leaves value_model*.json alone
+MODELS = {"GB": "value_model_ownsp.json", "IRE": "value_model_ownsp_ire.json"}   # deploy/update.sh leaves value_model*.json alone
 EDGE, TARGET = ownsp.EDGE, 100
+NAME = {"GB": "RULE L", "IRE": "RULE L IRELAND"}
+RACES = {"GB": "GB jumps handicaps", "IRE": "Irish jumps handicaps"}
+SAID = {"GB": "about +20% at the best price of ALL bookies", "IRE": "about +22% at the best price of ALL bookies, +15% at one main bookie"}
+TAB = {"GB": "ownlive", "IRE": "ownlive_ire"}
 MAIN = ("Bet365", "William Hill", "Ladbrokes", "Coral", "Betfred", "Paddy Power", "Betfair Sportsbook", "Sky Bet", "Bet Victor",
         "Boyle Sports", "Betway", "Unibet")
 _KEY = {b.lower().replace(" ", ""): b for b in MAIN} | {"boylesports": "Boyle Sports", "skybet": "Sky Bet", "betvictor": "Bet Victor"}
@@ -41,16 +48,23 @@ def cards(api, day: str) -> list[dict]:
             return out
 
 
-def wanted(rcs: list[dict]) -> list[dict]:
+def wanted(rcs: list[dict], region: str = "GB") -> list[dict]:
     def ok(rc):
         name = str(rc.get("race_name") or "").lower()
-        return (str(rc.get("region") or "").upper() == "GB" and code(str(rc.get("type") or "")) in ("H", "C")
+        return (str(rc.get("region") or "").upper() == region and code(str(rc.get("type") or "")) in ("H", "C")
                 and ("handicap" in name or "h'cap" in name) and len(runners(rc)) > 1 and "abandon" not in str(rc.get("race_status") or "").lower())
     return [rc for rc in rcs if ok(rc)]
 
 
 def runners(rc: dict) -> list[dict]:
-    return [r for r in rc.get("runners") or [] if r.get("horse_id") and str(r.get("number") or "").upper() != "NR"]
+    rs = [r for r in rc.get("runners") or [] if r.get("horse_id") and str(r.get("number") or "").upper() != "NR"]
+    return [r for r in rs if not reserve(r)] if str(rc.get("region") or "").upper() == "IRE" else rs
+
+
+def reserve(r: dict) -> bool:
+    """Irish cards carry reserves (R1, R2 ...), who only run if another horse comes out."""
+    n = str(r.get("number") or "").strip()
+    return bool(n) and not n.isdigit()
 
 
 def _dist(rc: dict):
@@ -68,7 +82,7 @@ def to_rows(rcs: list[dict], day: str) -> tuple[list, list]:
         for r, w in zip(rs, lbs):
             mark = _num(r.get("ofr") or r.get("or"))
             a.append((rc["race_id"], day, str(rc.get("off_dt") or ""), rc.get("course"), rc.get("type"), 1, rc.get("going"), _dist(rc),
-                      str(rc.get("race_class") or rc.get("class") or ""), grade_of(rc), "GB", top, r["horse_id"], r.get("horse"), None, 1, None, w,
+                      str(rc.get("race_class") or rc.get("class") or ""), grade_of(rc), str(rc.get("region") or "GB").upper(), top, r["horse_id"], r.get("horse"), None, 1, None, w,
                       _num(r.get("age")), mark))
             b.append((rc["race_id"], r["horse_id"], rc.get("type"), r.get("trainer_id"), r.get("jockey_id"), None, 1, None, None, mark,
                       _num(r.get("jockey_claim_lbs") or r.get("jockey_claim") or r.get("claim")), None))
@@ -79,7 +93,9 @@ def filled(a: list, b: list) -> str:
     """How much of what the model needs is on the cards. A field the feed has renamed would otherwise go missing quietly."""
     n = max(len(a), 1)
     got = {"mark": sum(x[19] is not None for x in a), "weight": sum(x[17] is not None for x in a), "age": sum(x[18] is not None for x in a),
-           "trip": sum(x[7] is not None for x in a), "ground": sum(featuretable.going5(x[6]) >= 0 for x in a), "class": sum(bool(x[8]) for x in a),
+           "trip": sum(x[7] is not None for x in a), "ground": sum(featuretable.going5(x[6]) >= 0 for x in a),
+           "class": sum(bool(x[8]) or x[10] == "IRE" for x in a),   # no class in Ireland, in the test either
+          
            "trainer": sum(bool(x[3]) for x in b), "jockey": sum(bool(x[4]) for x in b)}
     low = [f"{k} {v / n:.0%}" for k, v in got.items() if v < 0.9 * n]
     if not low:
@@ -88,20 +104,20 @@ def filled(a: list, b: list) -> str:
     return "⚠️ MISSING FROM THE CARDS: " + ", ".join(low) + (" · no ground for " + ", ".join(dry) if dry and got["ground"] < 0.9 * n else "")
 
 
-def model(hist_path: str, base) -> dict:
+def model(hist_path: str, base, region: str = "GB") -> dict:
     """The model exactly as tested; made once from the factor table, then kept."""
-    f = Path(base) / MODEL
+    f = Path(base) / MODELS[region]
     if f.exists():
         return json.loads(f.read_text())
     print("  first run: learning the model (2016-23, levelled on 2024)", flush=True)
-    m = ownsp.fit(ownsp.table(hist_path, base, last="2025-01-01"))
+    m = ownsp.fit(ownsp.table(hist_path, base, last="2025-01-01", region=region))
     f.write_text(json.dumps(m))
     return m
 
 
-def price(hist_path: str, base, rcs: list[dict], day: str) -> dict:
+def price(hist_path: str, base, rcs: list[dict], day: str, region: str = "GB") -> dict:
     """{(race_id, horse_id): our SP}. No bookie price is looked at."""
-    m = model(hist_path, base)
+    m = model(hist_path, base, region)
     a, b = to_rows(rcs, day)
     nxt = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
     with tempfile.TemporaryDirectory() as tmp:
@@ -109,7 +125,7 @@ def price(hist_path: str, base, rcs: list[dict], day: str) -> dict:
         db = sqlite3.connect(hist_path, timeout=120)
         featuretable.build(db, fp, {}, write_from=day, progress=None, extra=a, prices=False)
         db.close()
-        d = ownsp.table(hist_path, base, first=day, last=nxt, feats=fp, extra=b, extra_gb={rc["race_id"] for rc in rcs})
+        d = ownsp.table(hist_path, base, first=day, last=nxt, feats=fp, extra=b, extra_gb={rc["race_id"] for rc in rcs}, region=region)
     if not len(d["race"]):
         return {}
     return {(r, h): float(p) for r, h, p in zip(d["race"], d["horse"], ownsp.apply(m, d))}
@@ -153,23 +169,24 @@ def choose(rcs: list[dict], ours: dict, day: str) -> tuple[list[dict], list[str]
     return out, skipped
 
 
-def log(db, rows: list[dict]) -> int:
+def log(db, rows: list[dict], region: str = "GB") -> int:
     """First list of the day stands: running it again never changes what was logged."""
-    db.execute(TABLE)
+    tab = TAB[region]
+    db.execute(TABLE.replace("ownlive", tab))
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
     rows = [r for r in rows if r["whole"]]   # a race not priced up yet can still be logged by a later run
-    done = {r for r, in db.execute("SELECT DISTINCT race_id FROM ownlive WHERE day=?", (rows[0]["day"] if rows else "",))}
+    done = {r for r, in db.execute(f"SELECT DISTINCT race_id FROM {tab} WHERE day=?", (rows[0]["day"] if rows else "",))}
     new = [r for r in rows if r["race"] not in done]
-    db.executemany("INSERT OR IGNORE INTO ownlive VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
+    db.executemany(f"INSERT OR IGNORE INTO {tab} VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
         (r["day"], r["race"], r["hid"], r["horse"], r["course"], r["off"], r["ours"], r["best"], r["bookie"], json.dumps(r["main"]), int(r["bet"]), ts)
         for r in new])
     db.commit()
     return len(new)
 
 
-def text(rows: list[dict], skipped: list[str], day: str) -> str:
+def text(rows: list[dict], skipped: list[str], day: str, region: str = "GB") -> str:
     bets = [r for r in rows if r["bet"]]
-    out = [f"🧮 RULE L · OUR OWN SP - {date.fromisoformat(day):%A %d %B}", f"PAPER ONLY. {len(bets)} bets from {len({r['race'] for r in rows if r['whole']})} GB jumps handicaps · "
+    out = [f"🧮 {NAME[region]} · OUR OWN SP - {date.fromisoformat(day):%A %d %B}", f"PAPER ONLY. {len(bets)} bets from {len({r['race'] for r in rows if r['whole']})} {RACES[region]} · "
            "a bookie 25%+ bigger than the price we make it"]
     for r in bets:
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
@@ -192,13 +209,13 @@ def every_price(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def score(hist) -> str:
+def score(hist, region: str = "GB") -> str:
     """The tally: price taken against Betfair SP."""
     db = hist.db
-    db.execute(TABLE)
-    rows = db.execute("SELECT day, race_id, horse, ours, best, bet FROM ownlive").fetchall()
+    db.execute(TABLE.replace("ownlive", TAB[region]))
+    rows = db.execute(f"SELECT day, race_id, horse, ours, best, bet FROM {TAB[region]}").fetchall()
     if not any(r[5] for r in rows):
-        return "RULE L: no bets logged yet"
+        return f"{NAME[region]}: no bets logged yet"
     sp: dict = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='bspall'").fetchone():
         sp = {(str(d)[:10], norm(h)): b for d, h, b in db.execute("SELECT day, horse, bsp FROM bspall WHERE bsp > 1")}
@@ -227,31 +244,34 @@ def score(hist) -> str:
                     got.append((r[4], b, r[3], (d, norm(r[2])) in won))
                 else:
                     nosp += 1
-    out = f"RULE L SO FAR: {len(got)} of {TARGET} bets"
+    out = f"{NAME[region]} SO FAR: {len(got)} of {TARGET} bets"
     if got:
         p, b, o, w = (np.array([g[k] for g in got], float) for k in range(4))
         v = np.minimum(p / b, CAP) - 1
         gt = 2 * v.std(ddof=1) / np.sqrt(len(v)) if len(v) > 1 else float("nan")
-        out += (f" · worth {v.mean():+.1%} against SP (give or take {gt:.1%}; the test said about +20% at the best price of ALL bookies) · went off shorter than taken {np.mean(b < p):.0%} · "
+        out += (f" · worth {v.mean():+.1%} against SP (give or take {gt:.1%}; the test said {SAID[region]}) · went off shorter than taken {np.mean(b < p):.0%} · "
                 f"{int(w.sum())} won v {np.sum(1 / b):.1f} expected")
     more = [f"{n} {t}" for n, t in ((wait, "waiting for results"), (nr, "in races that lost a runner (not counted)"), (nosp, "with no SP on file")) if n]
     return out + (" · " + ", ".join(more) if more else "")
 
 
-def run(hist, hist_path: str, base, api, day: str, send=None, preview: bool = False, full: bool = False) -> str:
-    rcs = wanted(cards(api, day))
+def run(hist, hist_path: str, base, api, day: str, send=None, preview: bool = False, full: bool = False, region: str = "GB") -> str:
+    rcs = wanted(cards(api, day), region)
     if not rcs:
-        return f"No GB jumps handicaps on {day}."
+        return f"No {RACES[region]} on {day}."
     print(f"  pricing {sum(len(runners(rc)) for rc in rcs)} runners in {len(rcs)} races for {day}", flush=True)
     check = filled(*to_rows(rcs, day))
     print("  " + check, flush=True)
-    ours = price(hist_path, base, rcs, day)
-    fresh = {rc["race_id"]: rc for rc in wanted(cards(api, day))}   # our prices are made: only now the bookies', as they stand this minute
+    out = sum(reserve(r) for rc in rcs for r in rc.get("runners") or []) if region == "IRE" else 0
+    if out:
+        print(f"  {out} reserves / non-runners left off", flush=True)
+    ours = price(hist_path, base, rcs, day, region)
+    fresh = {rc["race_id"]: rc for rc in wanted(cards(api, day), region)}   # our prices are made: only now the bookies', as they stand this minute
     rows, skipped = choose([fresh[rc["race_id"]] for rc in rcs if rc["race_id"] in fresh], ours, day)
-    txt = text(rows, skipped, day) + ("" if check == "cards complete" else f"\n\n{check}")
+    txt = text(rows, skipped, day, region) + ("" if check == "cards complete" else f"\n\n{check}")
     if not preview:
-        log(hist.db, rows)
-        txt += "\n\n" + score(hist)
+        log(hist.db, rows, region)
+        txt += "\n\n" + score(hist, region)
         if send:
             chunk = ""
             for part in txt.split("\n\n"):  # long days go out as several messages, a bet never cut in half
