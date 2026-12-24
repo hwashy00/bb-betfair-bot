@@ -104,7 +104,7 @@ def build(races: dict) -> tuple[dict, dict]:
     return d, dict(why)
 
 
-def load(hist_path: str, base, year: int = 0, hcap: int = 1) -> tuple[dict, dict]:
+def load(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB") -> tuple[dict, dict]:
     year = year or (steam.LOCK_YEAR if steam.FINAL else 2025)
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
@@ -113,7 +113,7 @@ def load(hist_path: str, base, year: int = 0, hcap: int = 1) -> tuple[dict, dict
                        (int(hcap), max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
     con.close()
     hist = sqlite3.connect(hist_path, timeout=60)
-    gb = {r for r, in hist.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ?" + ("" if hcap else NO_HUNTERS), (START,))}
+    gb = {r for r, in hist.execute("SELECT race_id FROM races2 WHERE region=? AND date >= ?" + ("" if hcap else NO_HUNTERS), (region, START))}
     old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
     raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
     rows = [r for r in rows if r["race_id"] in gb]

@@ -1589,6 +1589,11 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st9.FINAL else 'DEVELOPMENT on 2025 - 2026 is locked away'} ***")
         print(novsp.run(str(base / "history.sqlite"), base, "--hasrun" in sys.argv))
         return
+    if "--irishsp" in sys.argv:  # Harry 24 Dec: rule L in Ireland, its own model
+        from . import irish, steam as _st13
+        print(f"*** {'2026 ONLY - the locked year' if _st13.FINAL else 'DEVELOPMENT on 2025 - 2026 is locked away'} ***")
+        print(irish.run(str(base / "history.sqlite"), base))
+        return
     if "--sirescore" in sys.argv:  # Harry 24 Dec: does the sire's produce run well at this age, at the moment, at this track and distance?
         from . import sirescore, steam as _st12
         print(f"*** {'2026 ONLY - the locked year' if _st12.FINAL else 'DEVELOPMENT on 2025 - 2026 is locked away'} ***")
@@ -3438,6 +3443,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
     ap.add_argument("--novsp", action="store_true", help="rules: our own SP for GB jumps NON-handicaps, against night-before bookie prices")
+    ap.add_argument("--irishsp", action="store_true", help="rules: rule L (our own SP) in Irish jumps handicaps")
     ap.add_argument("--sirescore", action="store_true", help="rules: --novsp with and without a sire score (age, lately, track, distance)")
     ap.add_argument("--breeding", action="store_true", help="rules: --novsp with and without breeding (does it suit the trip and track?)")
     ap.add_argument("--pricereal", action="store_true", help="rules: night-before prices saved live v the price history")

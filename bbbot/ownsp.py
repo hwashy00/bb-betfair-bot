@@ -59,13 +59,13 @@ def _f(x):
 
 
 def table(hist_path: str, base, first: str = "2016-01-01", last: str = "2026-01-01", feats=None, extra=(), extra_gb=(),
-          hcap: int = 1) -> dict:
+          hcap: int = 1, region: str = "GB") -> dict:
     """One row per GB handicap runner over jumps (hcap=0: non-handicaps, hunter chases left out). Everything is read BEFORE the race updates it. For races still to come: feats =
     their own factor table, extra = their runners (columns as in the last query), extra_gb = their race_ids."""
     con = sqlite3.connect(f"file:{feats or base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     db = sqlite3.connect(hist_path, timeout=60)
-    gb = {r for r, in db.execute("SELECT race_id FROM races2 WHERE region='GB' AND date >= ? AND date < ?"
-                                   + ("" if hcap else bspguess.NO_HUNTERS), (first, last))} | set(extra_gb)
+    gb = {r for r, in db.execute("SELECT race_id FROM races2 WHERE region=? AND date >= ? AND date < ?"
+                                   + ("" if hcap else bspguess.NO_HUNTERS), (region, first, last))} | set(extra_gb)
     q = f"FROM features WHERE hcap={int(hcap)} AND code IN ('H','C') AND date >= ? AND date < ?"
     n = con.execute(f"SELECT COUNT(*) {q}", (first, last)).fetchone()[0]
     X = np.full((n, len(BASE) + 1 + len(MORE)), np.nan, np.float32)
