@@ -124,7 +124,7 @@ def build(db) -> dict:
     return r
 
 
-def price(d: dict) -> tuple[np.ndarray, dict]:
+def price(d: dict, feats: tuple = FEATS) -> tuple[np.ndarray, dict]:
     """Our chance for player 1, learnt per tour on FROM..LEARN_TO only. Each match goes in both ways round, so nobody gains by the alphabet."""
     p, top = np.full(len(d["pre"]), np.nan), {}
     lg = np.log(d["pre"] / (1 - d["pre"])) if len(d["pre"]) else d["pre"]
@@ -136,11 +136,12 @@ def price(d: dict) -> tuple[np.ndarray, dict]:
         X, y = d["X"][fit], lg[fit]
         c, y0, mu, sd = ridge(np.vstack([X, -X]), np.concatenate([y, -y]))
         p[m] = 1 / (1 + np.exp(-(y0 + ((d["X"][m] - mu) / sd) @ c)))
-        top[t] = [FEATS[k] for k in np.argsort(-np.abs(c))[:4]]
+        top[t] = [feats[k] for k in np.argsort(-np.abs(c))[:4]]
     return p, top
 
 
-def report(d: dict, p: np.ndarray, top: dict, years: tuple) -> str:
+def report(d: dict, p: np.ndarray, top: dict, years: tuple, what: str = "ATP and WTA singles", more: tuple = (), busy_too: bool = False) -> str:
+    """more: names of extra true/false columns to split the bets by. busy_too: the busier half of the markets must also come out over 0."""
     see = ~np.isnan(p) & np.isin(d["year"], years)
     yrs = " · ".join(f"{int(y)} {int((d['year'] == y).sum())}" for y in sorted(set(d["year"])))
     if see.sum() < 300:
@@ -171,7 +172,7 @@ def report(d: dict, p: np.ndarray, top: dict, years: tuple) -> str:
     def pull(m):
         return float((x[m] * w[m]).sum() / max((x[m] ** 2).sum(), 1e-9))
     J = gap >= EDGE
-    out = [f"TENNIS: OUR OWN PRICE FROM FORM v BETFAIR 2 HOURS BEFORE - ATP and WTA singles · learnt on where Betfair finished up to {LEARN_TO}, tried on "
+    out = [f"TENNIS: OUR OWN PRICE FROM FORM v BETFAIR 2 HOURS BEFORE - {what} · learnt on where Betfair finished up to {LEARN_TO}, tried on "
            f"{years[0]}{'-' + str(years[-1]) if len(years) > 1 else ''} · 'worth' = the 2-hour price against the price at the start, after 2% commission (over 0 = a good bet)",
            f"  {int(see.sum())} matches · with form and Betfair prices, by year: {yrs}",
            "\n1. HOW CLOSE TO THE PRICE AT THE START? (both players, 20/1 or shorter)",
@@ -191,7 +192,8 @@ def report(d: dict, p: np.ndarray, top: dict, years: tuple) -> str:
     out.append("\n3. WHERE THE BETS COME FROM (not judged)")
     busy = ticks >= np.median(ticks)
     for lab, m in [(t, tour == t) for t in sorted(set(tour))] + [(str(int(y)), year == y) for y in years] + [
-            ("favourites", e >= 0.5), ("outsiders", e < 0.5), ("busier markets", busy), ("quieter markets", ~busy)]:
+            ("favourites", e >= 0.5), ("outsiders", e < 0.5), ("busier markets", busy), ("quieter markets", ~busy)] + [
+            (k, dup(d[k]) > 0.5) for k in more]:
         out.append(f"  {lab}: test {half(J & ok & m & ~held)} · held-back {half(J & ok & m & held)}")
     out += ["\nWHAT OUR PRICE LEANS ON MOST: " + " | ".join(f"{t}: " + ", ".join(z) for t, z in top.items()), "\nJUDGED:"]
     qs = [J & ok & ~held, J & ok & held]
@@ -199,8 +201,11 @@ def report(d: dict, p: np.ndarray, top: dict, years: tuple) -> str:
         out.append(f"  TOO FEW TO JUDGE ({int(qs[0].sum())} test, {int(qs[1].sum())} held-back; needs {MIN_N} on each)")
     else:
         good = [v[m].mean() > give_take(v[m], ids[m]) for m in qs]
-        out.append("  " + ("PASSED" if all(good) else "FAILED") + " · worth over 0 by more than the give or take: " + " · ".join(
-            f"{s} {'yes' if g else 'NO'}" for s, g in zip(("test", "held-back"), good)))
+        live = [m & busy for m in qs]
+        real = [bool(m.sum() >= 30 and v[m].mean() > 0) for m in live] if busy_too else []
+        out.append("  " + ("PASSED" if all(good + real) else "FAILED") + " · worth over 0 by more than the give or take: " + " · ".join(
+            f"{s} {'yes' if g else 'NO'}" for s, g in zip(("test", "held-back"), good)) + (
+            " · busier markets over 0 too: " + " · ".join(f"{s} {'yes' if g else 'NO'}" for s, g in zip(("test", "held-back"), real)) if busy_too else ""))
     return "\n".join(out)
 
 
