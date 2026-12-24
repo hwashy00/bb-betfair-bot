@@ -187,16 +187,18 @@ def prices(d: dict, names: list, cols: list, rounds: int = 500) -> tuple[np.ndar
     return 1 / p, top
 
 
-def report(d: dict, old: np.ndarray, new: np.ndarray, b: dict, why: dict, top: list) -> str:
+def report(d: dict, old: np.ndarray, new: np.ndarray, b: dict, why: dict, top: list, what: str = "breeding", table=None) -> str:
     """d: the year's runners (bsp, ids, runs, stam, dist, shp, ...); old / new: our price without / with breeding; b: night-before prices."""
     half = lambda c: int(hashlib.md5(c.encode()).hexdigest(), 16) % 2 == 0  # noqa: E731
     held, ok, bsp, race = np.array([half(c) for c in d["course"]], bool), whole(d), np.clip(d["bsp"], 1.01, 1000), d["race"]
     err = lambda p: np.abs(np.log(p / bsp))  # noqa: E731
-    out = ["NON-HANDICAP HURDLES AND CHASES, OUR PRICE WITHOUT BREEDING v WITH IT - the same GB races and the same 6pm night-before bookie prices",
-           f"  breeding known for {np.mean(~np.isnan(d['stam'])):.0%} of runners · bets left out: " + (", ".join(f"{k} {v} races" for k, v in why.items()) or "none"),
-           "\nDOES THE MARKET THINK LIKE HARRY? Horses with 0-3 runs over jumps: SP compared with our price WITHOUT breeding (shorter = the market likes it more than we did)"]
+    out = ["NON-HANDICAP HURDLES AND CHASES, OUR PRICE WITHOUT " + what.upper() + " v WITH IT - the same GB races and the same 6pm night-before bookie prices",
+           f"  {what} known for {np.mean(~np.isnan(d['stam'])):.0%} of runners · bets left out: " + (", ".join(f"{k} {v} races" for k, v in why.items()) or "none"),
+           f"\nDOES THE MARKET THINK LIKE HARRY? Horses with 0-3 runs over jumps: SP compared with our price WITHOUT {what} (shorter = the market likes it more than we did)"]
     few = ok & (d["runs"] <= 3) & (old <= 21) & ~np.isnan(d["stam"])
-    if few.any():
+    if table:
+        out += table(d, old, bsp, few)
+    elif few.any():
         lo, hi = np.quantile(d["stam"][few], [1 / 3, 2 / 3])
         for lab, m in (("sharp track, 2m", (d["dist"] <= TWO) & d["shp"]), ("other track, 2m", (d["dist"] <= TWO) & ~d["shp"]),
                        ("2m1f to 2m3f", (d["dist"] > TWO) & (d["dist"] < FAR)), ("2m3f and further", d["dist"] >= FAR)):
@@ -233,44 +235,46 @@ def report(d: dict, old: np.ndarray, new: np.ndarray, b: dict, why: dict, top: l
         return f"  {lab}\n     worth: test {h(m & ~hb)} · held-back {h(m & hb)}" + (
             f"\n     went off shorter than taken {(sp[m] < best[m]).mean():.0%} · middle price {np.median(best[m]):.1f} -> SP {np.median(sp[m]):.1f} · "
             f"{int(won[m].sum())} won v {(1 / sp[m]).sum():.1f} expected" if m.any() else "")
-    out += ["\n2. THE BETS - best bookie price 25%+ above our price, 20/1 or shorter", row("WITHOUT breeding", A), row("WITH breeding (judged)", B),
-            row("  with breeding, first run over jumps", B & (runs == 0)), row("  with breeding, has run over jumps", B & (runs > 0)), "WHAT BREEDING CHANGED",
-            row("bets it ADDED", B & ~A), row("bets it TOOK OUT", A & ~B), "\nWHAT OUR PRICE WITH BREEDING LEANS ON MOST: " + " · ".join(top)]
+    out += ["\n2. THE BETS - best bookie price 25%+ above our price, 20/1 or shorter", row(f"WITHOUT {what}", A), row(f"WITH {what} (judged)", B),
+            row(f"  with {what}, first run over jumps", B & (runs == 0)), row(f"  with {what}, has run over jumps", B & (runs > 0)), f"WHAT {what.upper()} CHANGED",
+            row("bets it ADDED", B & ~A), row("bets it TOOK OUT", A & ~B), f"\nWHAT OUR PRICE WITH {what.upper()} LEANS ON MOST: " + " · ".join(top)]
     yn = lambda x: "yes" if x else "NO"  # noqa: E731
     helps = close[0] > 0 and close[1] > 0 and bool(sure)
     qs = [B & ~hb, B & hb]
     many = min(q.sum() for q in qs) >= MIN_N
     beats = [bool(many and v[q].mean() > give_take(v[q], rc[q])) for q in qs]
-    out += ["\nJUDGED:", f"  1. breeding gets us closer to SP: test {yn(close[0] > 0)} · held-back {yn(close[1] > 0)} · by more than the give or take {yn(sure)}",
+    out += ["\nJUDGED:", f"  1. {what} gets us closer to SP: test {yn(close[0] > 0)} · held-back {yn(close[1] > 0)} · by more than the give or take {yn(sure)}",
             f"  2. bets worth over 0 by more than the give or take: test {yn(beats[0])} · held-back {yn(beats[1])}" + ("" if many else " (too few bets)"),
-            "  " + ("PASSED" if helps and all(beats) else "FAILED" + (" - breeding helps, but not enough to beat SP" if helps else " - breeding doesn't help" if not all(beats) else
-                                                                     " - the bets are good but breeding isn't why"))]
+            "  " + ("PASSED" if helps and all(beats) else "FAILED" + (f" - {what} helps, but not enough to beat SP" if helps else f" - {what} doesn't help" if not all(beats) else
+                                                                     f" - the bets are good but {what} isn't why"))]
     return "\n".join(out)
 
 
-def run(hist_path: str, base) -> str:
+def run(hist_path: str, base, figs=None, names=None, what: str = "breeding", table=None, key: str = "--breeding", keep: int = STAM, tail=None) -> str:
+    """figs(hist_path, runners, pedigrees, last) -> the extra figures called names; keep = the one the first table is about."""
+    figs, names = figs or figures, names or PED
     year = 2026 if steam.FINAL else 2025
     last = f"{year + 1}-01-01"
     print("  reading every horse's breeding (slow the first time)", flush=True)
     ped = pedigrees(hist_path, base)
     d = ownsp.table(hist_path, base, last=last, hcap=0)
     d["X"] = np.hstack([d["X"], novsp.extras(hist_path, d, last)])
-    print("  how far each family's runners win over", flush=True)
-    P = figures(hist_path, d, ped, last)
+    print(f"  working out the {what}", flush=True)
+    P = figs(hist_path, d, ped, last)
     del ped
-    print("  learning without breeding", flush=True)
+    print(f"  learning without {what}", flush=True)
     old, _t = prices(d, novsp.NAMES, novsp.COLS)
-    print("  learning with breeding", flush=True)
+    print(f"  learning with {what}", flush=True)
     n = d["X"].shape[1]
     e = {**d, "X": np.hstack([d["X"], P])}
-    new, top = prices(e, novsp.NAMES + PED, novsp.COLS + list(range(n, n + len(PED))))
+    new, top = prices(e, novsp.NAMES + names, novsp.COLS + list(range(n, n + len(names))))
     see = d["year"] == year
     X = d["X"][see]
     y = dict(race=d["race"][see], horse=d["horse"][see], course=d["course"][see], bsp=d["bsp"][see], ids=np.unique(d["ids"][see], return_inverse=True)[1],
-             runs=np.nan_to_num(X[:, BASE.index("n_jumps")]), dist=X[:, BASE.index("dist")], stam=P[see][:, STAM])
+             runs=np.nan_to_num(X[:, BASE.index("n_jumps")]), dist=X[:, BASE.index("dist")], stam=P[see][:, keep], P=P[see])
     y["shp"] = np.array([sharp(c, h == 1) for c, h in zip(y["course"], X[:, len(BASE)])], bool)
     del d, e
     print("  now the bookies' prices", flush=True)
     b, why = bspguess.load(hist_path, base, hcap=0)
-    txt = report(y, old[see], new[see], b, why, top)
-    return (ownsp.opened(hist_path, "--breeding") + "\n" if steam.FINAL else "") + txt
+    txt = report(y, old[see], new[see], b, why, top, what, table)
+    return (ownsp.opened(hist_path, key) + "\n" if steam.FINAL else "") + txt + (tail() if tail else "")
