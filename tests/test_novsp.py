@@ -78,7 +78,7 @@ def test_whole_run_from_files(tmp_path, monkeypatch):
             _race(f, h, rid, d, off=off.isoformat(), hcap=int(k % 10 == 0), runs=[(f"h{y}_{k}_{j}", j + 1, 5.0, 100) for j in range(5)])
             c = crs[int(r.integers(0, 6))]
             h.execute("UPDATE races2 SET course=? WHERE race_id=?", (c, rid))
-            f.execute("UPDATE features SET course=?, bsp=5 WHERE race_id=?", (c, rid))
+            f.execute("UPDATE features SET course=?, bsp=5, n_jumps=(substr(horse_id, -1) != '0') * 3 WHERE race_id=?", (c, rid))
             eve = (off - timedelta(days=1, hours=4)).isoformat()
             for j in range(5):
                 o_ = [{"bookmaker": n, "history": [{"decimal": "4.5", "changed_at": eve}]} for n in ("A", "B", "C")]
@@ -93,3 +93,7 @@ def test_whole_run_from_files(tmp_path, monkeypatch):
     t = v.run(p, tmp_path)
     assert "opened for the first time" in t and "FINAL CHECK on 2026" in t and "900 horses" in t
     assert sqlite3.connect(p).execute("SELECT test FROM lock_opens").fetchall() == [("--novsp",)]
+    t = v.run(p, tmp_path, hasrun=True)          # one horse in each race is a first-timer: gone
+    assert "opened for the first time" in t and "720 horses in 180 races" in t and "ONLY HORSES THAT HAVE ALREADY RUN" in t
+    assert "DOES NOT COUNT" in v.run(p, tmp_path, hasrun=True)
+    assert [k for k, in sqlite3.connect(p).execute("SELECT test FROM lock_opens")] == ["--novsp", "--novsp --hasrun", "--novsp --hasrun"]

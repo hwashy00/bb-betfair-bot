@@ -8,7 +8,12 @@ These horses are lightly raced and many have no mark, so on top of rule L's figu
 a mark), bumper and flat form, the trainer's record in these races and with first-timers over jumps, and the type of race.
 
 JUDGED, written down before running, the same bar as rule L: best bookie price 25%+ bigger than ours, 20/1 or shorter; 100+ bets on each
-half of the tracks; worth over 0 against SP by more than the give or take on both. If it passes, BB_FINAL=1 opens 2026 once for it."""
+half of the tracks; worth over 0 against SP by more than the give or take on both. If it passes, BB_FINAL=1 opens 2026 once for it.
+
+24 Dec: FAILED on 2025 (+5.7% / +11.9%), but horses that had already run over jumps were well over 0 on both halves. That was picked out after
+seeing the results, so it counts for nothing until it has been tried on a year nobody has seen: --hasrun with BB_FINAL=1, ONCE, the rule fixed
+beforehand - has run over jumps, best bookie price 25%+ bigger than ours, 20/1 or shorter, no breeding, same bar. If it fails, non-handicaps
+are dropped for good."""
 from __future__ import annotations
 
 import hashlib
@@ -139,7 +144,7 @@ def where(b: dict, sp: np.ndarray, runs: np.ndarray) -> str:
     return "\n".join(out)
 
 
-def run(hist_path: str, base) -> str:
+def run(hist_path: str, base, hasrun: bool = False) -> str:
     last = "2027-01-01" if steam.FINAL else "2026-01-01"
     d = ownsp.table(hist_path, base, last=last, hcap=0)
     print("  adding bumper form, flat form and ratings", flush=True)
@@ -154,9 +159,11 @@ def run(hist_path: str, base) -> str:
     b, why = bspguess.load(hist_path, base, hcap=0)
     got = [ours.get((r, h), (np.nan, np.nan)) for r, h in zip(b["race"], b["horse"])]
     sp, runs = np.array([g[0] for g in got], float), np.array([g[1] for g in got], float)
-    txt = ownsp.report(b, sp, why, m["top"], WHAT, BANDS)
+    if hasrun:
+        sp = np.where(runs > 0, sp, np.nan)      # first-timers: not priced, not shown, not bet
+    txt = ownsp.report(b, sp, why, m["top"], WHAT + (" - ONLY HORSES THAT HAVE ALREADY RUN OVER JUMPS" if hasrun else ""), BANDS)
     cut = "\nWHAT OUR PRICE LEANS ON MOST"
     txt = txt.replace(cut, where(b, sp, runs) + "\n" + cut)
     if steam.FINAL:
-        txt = ownsp.opened(hist_path, "--novsp") + "\n" + txt.replace("tried on 2025 against", "FINAL CHECK on 2026 against")
+        txt = ownsp.opened(hist_path, "--novsp --hasrun" if hasrun else "--novsp") + "\n" + txt.replace("tried on 2025 against", "FINAL CHECK on 2026 against")
     return txt
