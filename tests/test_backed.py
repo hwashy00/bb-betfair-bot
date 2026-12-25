@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from bbbot import backed as bk
-from bbbot import nhguide, novsp, ownsp, steam
+from bbbot import nhguide, novsp, ownsp, rules, steam
 from bbbot.bspguess import PRICES
 from tests.test_ownsp import _files
 
@@ -32,6 +32,15 @@ def test_reasons_read_the_right_figures():
     assert on("went off a lot shorter last time") == [1] and on("went off a lot bigger last time") == [2]
     assert on("best recent rating in the race") == [2] and on("our price 25%+ shorter than the bookies") == [0] and on("our price 25%+ bigger than the bookies") == [2]
     assert on("already shortened 10%+ by 6pm") == [0] and on("already drifted 10%+ by 6pm") == [1]
+
+
+def test_the_four_new_reasons():
+    X = _x(5)
+    col = novsp.NAMES.index
+    X[:, col("beaten last time")] = [6, 6, 30, 0, np.nan]
+    X[:, col("hot_w")], X[:, col("hot_n")], X[:, col("n_jumps")] = [1, 0, 2, 0, 0], [2, 2, 3, 1, 0], [2, 9, 1, 1, 0]
+    F = bk.four(X, np.array([1, 2, 0, 3, 0]), np.array([0.5, 0.5, -0.5, np.nan, 0.6]), (-0.1, 0.1))
+    assert [list(np.flatnonzero(F[k])) for k in bk.NEW] == [[0], [1], [0], [1, 3], [0, 4], [2]]
 
 
 def _world(tmp_path, edge, seed=1):
@@ -66,6 +75,9 @@ def _world(tmp_path, edge, seed=1):
 
 def test_learns_in_gb_and_is_judged_in_ireland(tmp_path, monkeypatch):
     monkeypatch.setattr(novsp, "apply", lambda _m, d: np.full(len(d["race"]), np.nan))
+    monkeypatch.setattr(rules, "race_time_flags", lambda *_a, **_k: [])
+    quick = {"now": None}
+    monkeypatch.setattr(bk.missed, "ranks", lambda race, horse, *_a: {"any": np.array([int(quick["now"] is not None and quick["now"][k]) for k in zip(race, horse)])})
     col = novsp.EXTRA.index("trainer win rate in these races")
     for name, edge in (("yes", 0.6), ("no", 0.0)):
         (tmp_path / name).mkdir()
@@ -81,6 +93,12 @@ def test_learns_in_gb_and_is_judged_in_ireland(tmp_path, monkeypatch):
         assert ("top yard in these races (16%+)" in part.split("GETS BACKED:")[1]) == bool(edge), t
         assert ("OVERALL: PASSED" in t) == bool(edge) and "TRIED ON IRELAND 2025: 420 races" in t, t
         assert not sqlite3.connect(tmp_path / name / "history.sqlite").execute("SELECT 1 FROM sqlite_master WHERE name='lock_opens'").fetchone()
+        assert "WITHOUT the four new reasons" in t and "NOT PROVEN" in t, t
+    (tmp_path / "times").mkdir()
+    quick["now"] = _world(tmp_path / "times", 0.6, seed=2)            # now it's the quickest horses that get backed, and only the new reasons can see it
+    monkeypatch.setattr(novsp, "extras", lambda _h, d, _l, extra=(): np.full((len(d["race"]), len(novsp.EXTRA)), np.nan, np.float32))
+    t = bk.run(str(tmp_path / "times" / "history.sqlite"), tmp_path / "times")
+    assert "YES, BETTER" in t and "OVERALL: PASSED" in t and "QUICKEST in the race on times" in t.split("DRIFTS:")[0], t
     monkeypatch.setattr(steam, "FINAL", True)
     monkeypatch.setattr(novsp, "extras", lambda _h, d, _l, extra=(): np.full((len(d["race"]), len(novsp.EXTRA)), np.nan, np.float32))
     t = bk.run(str(tmp_path / "no" / "history.sqlite"), tmp_path / "no")

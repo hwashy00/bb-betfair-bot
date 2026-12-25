@@ -10,14 +10,19 @@ races, far too few to learn from. The exam is IRELAND, which it never sees while
 
 JUDGED, written down before running, on IRELAND 2025: back when the price is 10%+ bigger than the SP we guess, 20/1 or shorter. On BOTH halves
 of the tracks: 100+ bets, worth over 0 by more than the give or take at the best price - AND the same at the main bookies one at a time.
-If it passes, BB_FINAL=1 opens Ireland 2026 once."""
+If it passes, BB_FINAL=1 opens Ireland 2026 once.
+
+First go (evening of 25 Dec): too few bets to judge (50 / 66), but our guess was closer to SP than the bookies, 46% out v 50%.
+SECOND GO ('have we not done hot form or anything'), four more reasons and then no more: hot form, cold form, race times, the sire's record.
+Written down before running: they are BETTER if the guess gets closer to SP in Ireland 2025 on BOTH halves, and overall by more than the give or
+take. Ireland 2025 has now been seen once, so that counts for less than a first look; the bar for a pass hasn't moved."""
 from __future__ import annotations
 
 import sqlite3
 
 import numpy as np
 
-from . import bspguess, irish, nhguide, novsp, ownsp, steam
+from . import bredfor, bspguess, irish, missed, nhguide, novsp, ownsp, sirescore, steam
 from .bspguess import CAP, MAXP, MIN_N, value
 from .factors import code
 from .market2h import give_take
@@ -63,6 +68,18 @@ def reasons(X: np.ndarray, ids: np.ndarray, fair: np.ndarray, P: np.ndarray, our
         "up in class": z("cls_chg") < 0, "down in class": z("cls_chg") > 0, "up in trip 3f+": z("trip_chg") >= 3, "down in trip 3f+": z("trip_chg") <= -3,
         "already shortened 10%+ by 6pm": move >= 0.095, "already drifted 10%+ by 6pm": move <= -0.095,
         "the bookies can't agree on it": P[:, bspguess.PRICES.index("how far the bookies disagree")] >= 0.18}
+
+
+NEW = ("HOT FORM: beaten 10 lengths or less last time and one of the first three has won since", "COLD FORM: ran well last time but 2+ of the first three have run since and none has won",
+       "QUICKEST in the race on times at similar tracks", "2nd or 3rd quickest on times at similar tracks", "0-3 runs, by one of the best sires", "0-3 runs, by one of the worst sires")
+
+
+def four(X: np.ndarray, rank: np.ndarray, sire: np.ndarray, cut: tuple) -> dict:
+    """The second go's reasons. rank: place on similar-track times (0 = none). sire: sirescore's score; cut: its bottom and top third in GB."""
+    c = {n: np.nan_to_num(X[:, novsp.NAMES.index(n)], nan=v) for n, v in (("hot_w", 0), ("hot_n", 0), ("beaten last time", 99), ("n_jumps", 0))}
+    near, few, s = c["beaten last time"] <= 10, c["n_jumps"] <= 3, ~np.isnan(sire)
+    return dict(zip(NEW, (near & (c["hot_w"] >= 1), near & (c["hot_n"] >= 2) & (c["hot_w"] == 0), rank == 1, (rank == 2) | (rank == 3),
+                          few & s & (np.nan_to_num(sire) >= cut[1]), few & s & (np.nan_to_num(sire) <= cut[0]))))
 
 
 def z_gt(x: np.ndarray, v: float) -> np.ndarray:
@@ -113,8 +130,8 @@ def design(R: dict, P: np.ndarray, fair: np.ndarray) -> np.ndarray:
     return np.column_stack([np.array([R[k] for k in R], float).T, P, np.minimum(lf, 1.5), np.maximum(lf - 3, 0)])
 
 
-def exam(b: dict, sp: np.ndarray, where: str) -> str:
-    """Part 2: the rule in Ireland."""
+def exam(b: dict, sp: np.ndarray, where: str, before: np.ndarray | None = None) -> str:
+    """Part 2: the rule in Ireland. before: the guess without the new reasons."""
     best, bsp, race, held = b["best"], b["bsp"], b["race"], halves(b["course"])
     v, ok, J = value(best, bsp), best <= MAXP, (best <= MAXP) & (best >= EDGE * sp)
     small = np.minimum(sp, b["fair"]) <= MAXP
@@ -127,6 +144,16 @@ def exam(b: dict, sp: np.ndarray, where: str) -> str:
     for lab, m in (("every horse", ok), ("price 0-10% bigger than our guess", ok & (best >= sp) & ~J), ("10%+ BIGGER (judged)", J)):
         out.append(f"  {lab}: test {h(m & ~held)} · held-back {h(m & held)}" + (f" · went off shorter {(bsp[m] < best[m]).mean():.0%} · {int(b['won'][m].sum())} won v "
                                                                                f"{(1 / bsp[m]).sum():.1f} expected" if m.any() else ""))
+    if before is not None:
+        e = [np.abs(np.log(p / bsp)) for p in (before, sp)]
+        m0 = np.minimum(np.minimum(before, sp), b["fair"]) <= MAXP
+        gain = e[0] - e[1]
+        g = [float(gain[m0 & h].mean()) if (m0 & h).any() else -1.0 for h in (~held, held)]
+        sure = gain[m0].mean() > give_take(gain[m0], race[m0])
+        J0 = ok & (best >= EDGE * before)
+        out += [f"  WITHOUT the four new reasons: our guess {off(before)} from SP · 10%+ bigger: test {h(J0 & ~held)} · held-back {h(J0 & held)}",
+                "  DO THE NEW REASONS HELP? average miss " + " · ".join(f"{lab} {'smaller' if x > 0 else 'BIGGER'} by {abs(x) / e[0][m0].mean():.1%}" for lab, x in zip(("test", "held-back"), g))
+                + f" · by more than the give or take {'yes' if sure else 'NO'}  ->  " + ("YES, BETTER" if min(g) > 0 and sure else "NOT PROVEN")]
     lines, main = irish.main_bookies(b, sp, EDGE)
     qs = [J & ~held, J & held]
     n = [int(q.sum()) for q in qs]
@@ -137,14 +164,18 @@ def exam(b: dict, sp: np.ndarray, where: str) -> str:
     return "\n".join(out)
 
 
-def gather(hist_path: str, base, region: str, years: tuple) -> tuple[dict, dict, np.ndarray]:
-    """(night-before prices, reasons, type per runner) for one country."""
+def gather(hist_path: str, base, region: str, years: tuple, figs: dict, ped: dict, cut: tuple | None = None) -> tuple:
+    """(night-before prices, reasons, type per runner, the sire cut-offs) for one country."""
     lo, hi = f"{years[0]}-01-01", f"{years[-1] + 1}-01-01"
     d = ownsp.table(hist_path, base, first=lo, last=hi, hcap=0, region=region)
     if not len(d["race"]):
-        return {}, {}, np.zeros(0)
+        return {}, {}, np.zeros(0), cut
     d["X"] = np.hstack([d["X"], novsp.extras(hist_path, d, hi)])
     ours = novsp.apply(nhguide.model(hist_path, base), d)
+    sire = sirescore.Book().figures(hist_path, d, ped, hi)[:, sirescore.SCORE]
+    if cut is None:
+        s = sire[~np.isnan(sire) & (np.nan_to_num(d["X"][:, novsp.NAMES.index("n_jumps")]) <= 3)]
+        cut = tuple(np.quantile(s, [1 / 3, 2 / 3])) if len(s) >= 300 else (-1e9, 1e9)
     at = {k: i for i, k in enumerate(zip(d["race"], d["horse"]))}
     parts = []
     for y in years:
@@ -158,20 +189,32 @@ def gather(hist_path: str, base, region: str, years: tuple) -> tuple[dict, dict,
     ids = np.unique(b["race"].astype(str), return_inverse=True)[1]
     db = sqlite3.connect(hist_path, timeout=60)
     what = {r: kind(code(str(t or "")), rt, g) for r, t, rt, g in db.execute("SELECT race_id, type, rtype, grade FROM races2 WHERE hcap=0 AND date >= ?", (lo,))}
+    days = dict(db.execute("SELECT race_id, date FROM races2 WHERE hcap=0 AND date >= ?", (lo,)))
     db.close()
-    return b, reasons(X, ids, b["fair"], b["X"], mine), np.array([what.get(r, TYPES[-1]) for r in b["race"]], object)
+    rank = missed.ranks(b["race"], b["horse"], b["course"], [days.get(r, lo) for r in b["race"]], figs)["any"]
+    by = np.where(ix >= 0, sire[np.maximum(ix, 0)], np.nan) if len(ix) else np.zeros(0)
+    R = reasons(X, ids, b["fair"], b["X"], mine) | four(X, rank, by, cut)
+    return b, R, np.array([what.get(r, TYPES[-1]) for r in b["race"]], object), cut
 
 
 def run(hist_path: str, base) -> str:
-    b, R, typ = gather(hist_path, base, "GB", (2025, 2026))
+    from .rules import race_time_flags
+    print("  every past run's time figure, and every horse's sire", flush=True)
+    db = sqlite3.connect(hist_path, timeout=120)
+    figs = missed.figures(race_time_flags(db, tracks=None, source="careers", walk=True), {})
+    db.close()
+    ped = bredfor.pedigrees(hist_path, base)
+    b, R, typ, cut = gather(hist_path, base, "GB", (2025, 2026), figs, ped)
     if not b or len(b["bsp"]) < 200:
         return "Not enough GB races with night-before prices."
-    c, y0, mu, sd = ridge(design(R, b["X"], b["fair"]), np.minimum(b["fair"] / b["bsp"], CAP))
     txt = table(b, R, typ)
     y = 2026 if steam.FINAL else 2025
-    e, Q, _t = gather(hist_path, base, "IRE", (y,))
+    e, Q, _t, _c = gather(hist_path, base, "IRE", (y,), figs, ped, cut)
     if not e or len(e["bsp"]) < 200:
         return txt + "\n\nNot enough Irish races with night-before prices."
-    sp = np.maximum(e["fair"] / np.clip(y0 + ((design(Q, e["X"], e["fair"]) - mu) / sd) @ c, 0.3, 3.0), 1.01)
-    txt += "\n" + exam(e, sp, f"IRELAND {y}")
+
+    def guess(names):
+        c, y0, mu, sd = ridge(design({k: R[k] for k in names}, b["X"], b["fair"]), np.minimum(b["fair"] / b["bsp"], CAP))
+        return np.maximum(e["fair"] / np.clip(y0 + ((design({k: Q[k] for k in names}, e["X"], e["fair"]) - mu) / sd) @ c, 0.3, 3.0), 1.01)
+    txt += "\n" + exam(e, guess(list(R)), f"IRELAND {y}", guess([k for k in R if k not in NEW]))
     return (ownsp.opened(hist_path, "--getsbacked (Ireland)") + "\n" if steam.FINAL else "") + txt
