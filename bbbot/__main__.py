@@ -1590,6 +1590,12 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
         return
+    if "--getsbacked" in sys.argv:  # Harry 25 Dec: compare the night-before price with SP - what gets backed, and why?
+        from . import backed, steam as _st17
+        print(f"*** learnt on GB 2025-26 · exam: IRELAND {'2026 - the locked year' if _st17.FINAL else '2025 (2026 is locked away)'} ***")
+        print(backed.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--nhtypes" in sys.argv:  # Harry 25 Dec: which types of non-handicap can we price? (picks one to try in Ireland)
         from . import nhtypes
         print(nhtypes.run(str(base / "history.sqlite"), base))
@@ -3483,6 +3489,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--getsbacked", action="store_true", help="rules: jumps non-handicaps - what gets backed between the night before and SP? learnt in GB, tried in Ireland")
     ap.add_argument("--nhtypes", action="store_true", help="rules: which types of GB non-handicap can we price? (novice chases, maidens ...)")
     ap.add_argument("--novsp", action="store_true", help="rules: our own SP for GB jumps NON-handicaps, against night-before bookie prices")
     ap.add_argument("--irishsp", action="store_true", help="rules: rule L (our own SP) in Irish jumps handicaps")

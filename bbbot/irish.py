@@ -23,7 +23,7 @@ from .ownsp import EDGE
 WHAT = "IRISH handicap hurdles and chases"
 
 
-def main_bookies(b: dict, sp: np.ndarray) -> tuple[list, list]:
+def main_bookies(b: dict, sp: np.ndarray, edge: float = EDGE) -> tuple[list, list]:
     """(lines to print, [passed on test tracks, passed on held-back]) - each main bookie's own bets, pooled."""
     v, race, held, who = [], [], [], []
     for k, (now, ours) in enumerate(zip(b["now"], sp)):
@@ -32,7 +32,7 @@ def main_bookies(b: dict, sp: np.ndarray) -> tuple[list, list]:
         h = int(hashlib.md5(b["course"][k].encode()).hexdigest(), 16) % 2 == 0
         for nm, p in now.items():
             bk = _KEY.get(nm.lower().replace(" ", ""))
-            if bk and 1 < p <= MAXP and p >= EDGE * ours:
+            if bk and 1 < p <= MAXP and p >= edge * ours:
                 v.append(float(value(np.array([p]), np.array([b["bsp"][k]]))[0]))
                 race.append(b["race"][k])
                 held.append(h)
