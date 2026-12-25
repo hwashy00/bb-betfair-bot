@@ -2878,6 +2878,11 @@ def cmd_tennismodel(cfg: Config) -> None:
     from .notify import Notifier
 
     base = Path(cfg.db_path).resolve().parent
+    if "--opening" in sys.argv:  # Harry 25 Dec: our price v Pinnacle's early Challenger prices - first up, 9pm before, 8am on the day
+        from . import steam as _st15, tennisopen
+        print(f"*** {'SEPTEMBER-DECEMBER 2026 - the locked part' if _st15.FINAL else 'JANUARY-AUGUST 2026 - September to December is locked away'} ***")
+        print(tennisopen.run(base))
+        return
     if "--challenger" in sys.argv:  # Harry 24 Dec: 'do challenger only' - the same test where fewer people are looking
         from . import steam as _st14, tennischall
         print(f"*** {'2026 ONLY - the locked year' if _st14.FINAL else 'DEVELOPMENT on 2023-25 - 2026 is locked away'} ***")
@@ -3390,6 +3395,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--type", default=None, help="bftennisdl: other market types, e.g. COMBINED_TOTAL,HANDICAP")
     ap.add_argument("--show", default=None, help="bftennisdl: print a few stored markets of a type")
     ap.add_argument("--probe", action="store_true", help="bftennisdl: compare file counts with/without the country filter")
+    ap.add_argument("--opening", action="store_true", help="tennismodel: our price from form v Pinnacle's early Challenger prices")
     ap.add_argument("--challenger", action="store_true", help="tennismodel: men's Challengers only, our price from form v Betfair 2 hours before")
     ap.add_argument("--sp", action="store_true", help="tennismodel: our price from form alone v Betfair 2 hours before the start")
     ap.add_argument("--copy", action="store_true", help="tennisscan: run on a snapshot of tennis.sqlite")

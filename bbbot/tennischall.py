@@ -110,12 +110,39 @@ def _who(name: str) -> str:
     return re.sub(r"[^a-z ]", "", str(name).lower().replace("-", " ")).strip()
 
 
-def build(ms: list[dict]) -> dict:
-    """Form figures for every Challenger match with Betfair prices. A day's matches are all read before any is learnt from."""
+def build(ms: list[dict], ask: dict | None = None) -> dict:
+    """Form figures for every Challenger match with Betfair prices. A day's matches are all read before any is learnt from.
+    ask: {day: [(id, player 1, player 2, surface), ...]} - matches to work out figures for as well (r["asked"] = {id: figures})."""
     elo, mkt, n, nm = defaultdict(float), defaultdict(float), defaultdict(int), defaultdict(int)
     form, pts, days, h2h = defaultdict(lambda: deque(maxlen=8)), defaultdict(deque), defaultdict(lambda: deque(maxlen=30)), defaultdict(int)
     out: dict = {k: [] for k in ("X", "early", "pre", "won", "year", "tour", "event", "ticks", "id", "qualifying", "main draw")}
+    seen_rank: dict = {}
+    asked: dict = {}
+    waiting = sorted(ask or {}, reverse=True)
+
+    def figures(a, b, s, rank, d):
+        def gap(book, key):
+            return book[(a, key)] - book[(b, key)]
+
+        def own(f):
+            return f(a) - f(b)
+
+        def share(p):
+            while pts[p] and (d - pts[p][0][0]).days > 365:
+                pts[p].popleft()
+            return sum(x[1] - 0.5 for x in pts[p]) / (len(pts[p]) + 5)
+        return [gap(elo, "") / 174, gap(elo, s) / 174, gap(mkt, ""), gap(mkt, s), own(lambda p: sum(form[p]) / (len(form[p]) + 3)), own(share) * 10,
+                own(lambda p: sum(0 < (d - z).days <= 14 for z in days[p])), own(lambda p: min((d - days[p][-1]).days, 60) if days[p] else 60) / 10,
+                (h2h[(a, b)] - h2h[(b, a)]) / (h2h[(a, b)] + h2h[(b, a)] + 2), -own(lambda p: math.log(min(rank.get(p) or 1500, 1500)))]
+
+    def answer(upto):
+        while waiting and (upto is None or waiting[-1] <= upto):
+            q = waiting.pop()
+            for i, a, b, s in ask[q]:
+                if a != b and min(n[(a, "")], n[(b, "")]) >= 10:
+                    asked[i] = figures(a, b, s, seen_rank, date.fromisoformat(q))
     for day, g in groupby(ms, key=lambda m: m["day"]):
+        answer(day)
         g, d = list(g), date.fromisoformat(day)
         for m in g:
             m["pre"] = _pair(m["mk"][4], m["mk"][5]) if m["mk"] else None
@@ -123,28 +150,14 @@ def build(ms: list[dict]) -> dict:
             a, b = sorted((m["w"], m["l"]))
             if not m["chall"] or early is None or m["pre"] is None or a == b or min(n[(a, "")], n[(b, "")]) < 10:
                 continue
-            y, s = a == m["w"], m["surface"]
-
-            def gap(book, key):
-                return book[(a, key)] - book[(b, key)]
-
-            def own(f):
-                return f(a) - f(b)
-
-            def share(p):
-                while pts[p] and (d - pts[p][0][0]).days > 365:
-                    pts[p].popleft()
-                return sum(x[1] - 0.5 for x in pts[p]) / (len(pts[p]) + 5)
-            rank = {m["w"]: m["wr"], m["l"]: m["lr"]}
-            x = [gap(elo, "") / 174, gap(elo, s) / 174, gap(mkt, ""), gap(mkt, s), own(lambda p: sum(form[p]) / (len(form[p]) + 3)), own(share) * 10,
-                 own(lambda p: sum(0 < (d - z).days <= 14 for z in days[p])), own(lambda p: min((d - days[p][-1]).days, 60) if days[p] else 60) / 10,
-                 (h2h[(a, b)] - h2h[(b, a)]) / (h2h[(a, b)] + h2h[(b, a)] + 2), -own(lambda p: math.log(min(rank[p] or 1500, 1500)))]
+            y = a == m["w"]
+            x = figures(a, b, m["surface"], {m["w"]: m["wr"], m["l"]: m["lr"]}, d)
             for k, v in zip(out, (x, early if y else 1 - early, m["pre"] if y else 1 - m["pre"], y, int(day[:4]), "Challenger", re.sub(r"[^a-z]", "", str(m["tourney"]).lower()),
                                   m["mk"][6] or 0, m["mk"][1], m["qual"], not m["qual"])):
                 out[k].append(v)
         for m in g:
             w, lo, s = m["w"], m["l"], m["surface"]
-            for key in ("", s):
+            for key in ("", s) if s else ("",):
                 e = 1 / (1 + 10 ** ((elo[(lo, key)] - elo[(w, key)]) / 400))
                 for p, sg in ((w, 1), (lo, -1)):
                     n[(p, key)] += 1
@@ -163,8 +176,14 @@ def build(ms: list[dict]) -> dict:
                 if v is not None:
                     pts[p].append((d, v))
             h2h[(w, lo)] += 1
+            for p, v in ((w, m["wr"]), (lo, m["lr"])):
+                if v:
+                    seen_rank[p] = v
+    answer(None)
     r = {k: np.array(v, object if k in ("tour", "event", "id") else float) for k, v in out.items()}
     r["X"] = r["X"].reshape(-1, len(FEATS))
+    if ask is not None:
+        r["asked"] = asked
     return r
 
 
