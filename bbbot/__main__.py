@@ -1043,7 +1043,7 @@ def cmd_ownlive(cfg: Config) -> None:
     if "--nhlog" in sys.argv:  # Harry 25 Dec: GB + Irish non-handicaps, a quiet paper log - never sent anywhere
         from . import nhlive
         try:
-            print(nhlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day, preview="--preview" in sys.argv))
+            print(nhlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day, preview="--preview" in sys.argv, full="--prices" in sys.argv))
             print("FINISHED")
         except Exception:  # noqa: BLE001
             log.exception("nhlive")

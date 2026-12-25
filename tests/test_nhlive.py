@@ -109,7 +109,8 @@ def test_logs_quietly_and_keeps_score(tmp_path, monkeypatch):
     monkeypatch.setattr(nhguide, "figures", lambda *_a: {"race": [], "horse": []})
     monkeypatch.setattr(backed, "guess_sp", lambda m, R, b: np.full(len(b["race"]), 8.0))
     api = Api([card, ire, hcap, thin], {f"h{k}": _odds(k) for k in range(3)})
-    t = nhlive.run(h, "", tmp_path, api, DAY, preview=True)
+    t = nhlive.run(h, "", tmp_path, api, DAY, preview=True, full=True)
+    assert t.count("Horse 1: 8.0") == 2 and "Horse 0: 8.0 · 12 Tiny Bets  <- PAPER BET" in t and "13:40 Naas - Novices' Hurdle" in t
     assert t.startswith("PREVIEW") and "4 bets from 2 races" in t and "not every horse priced by 3+ bookies 1" in t and "Tiny Bets 12" in t and "⚠️" not in t
     assert "first prices found for 50%" in t and len(api.asked) == 12                       # the fully priced races only
     assert not h.db.execute("SELECT COUNT(*) FROM nhlive").fetchone()[0]

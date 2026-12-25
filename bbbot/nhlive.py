@@ -130,7 +130,19 @@ def score(hist) -> str:
     return out + (f"\n  last racing day logged: {last[0]} ({last[1]} days so far)" if last[0] else "")
 
 
-def run(hist, hist_path: str, base, api, day: str, preview: bool = False) -> str:
+def every_price(rows: list[dict]) -> str:
+    """Our guess at SP for every runner, race by race, shortest first."""
+    by: dict = {}
+    for r in rows:
+        by.setdefault((r["off"], str(r["course"]), r["race"]), []).append(r)
+    out = ["\n\nEVERY HORSE: our guess at SP · best bookie price now"]
+    for (off, crs, _r), rs in sorted(by.items(), key=lambda x: x[0]):
+        out.append(f"\n{off} {crs} - {rs[0]['name']}")
+        out += [f"  {r['horse']}: {r['ours']:.1f} · {r['best']:g} {r['bookie']}" + ("  <- PAPER BET" if r["bet"] else "") for r in sorted(rs, key=lambda r: r["ours"])]
+    return "\n".join(out)
+
+
+def run(hist, hist_path: str, base, api, day: str, preview: bool = False, full: bool = False) -> str:
     every = ownlive.cards(api, day)
     rcs = {g: ownlive.wanted(every, g, hcap=False) for g in REGIONS}
     if not any(rcs.values()):
@@ -146,4 +158,4 @@ def run(hist, hist_path: str, base, api, day: str, preview: bool = False) -> str
         out += [f"\n{r['off']} {r['course']} - {r['horse']}", f"  we guess SP {r['ours']:.1f} · {r['bookie']} {r['best']:g}"]
     if not preview:
         ownlive.log(hist.db, rows, "NH")
-    return "\n".join(out) + "\n\n" + score(hist)
+    return "\n".join(out) + (every_price(rows) if full else "") + "\n\n" + score(hist)
