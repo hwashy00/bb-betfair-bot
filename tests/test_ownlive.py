@@ -183,3 +183,24 @@ def test_irish_prices_come_from_the_irish_model_and_match_the_test(tmp_path):
     finally:
         ownsp.table, ownsp.apply = real, ownsp_apply
     assert got["m"] == "ire" and len(p) == 6 and np.allclose(got["d"]["X"], want["X"], equal_nan=True)
+
+
+def test_the_clock_is_only_a_mark(tmp_path, monkeypatch):
+    h = _db(tmp_path / "history.sqlite", [])
+    rc = _races()[-1]
+    card = _row(rc, [{b: 12.0 for b in ("Bet365", "Coral", "Betfred")}] * 6)
+    monkeypatch.setattr(ownlive, "price", lambda hp, b, rcs, day, region="GB": {(c["race_id"], r["horse_id"]): 6.0 for c in rcs for r in c["runners"]})
+    monkeypatch.setattr(ownlive, "quick", lambda _p: 1 / 0)
+    sent = []
+    ownlive.run(h, "", tmp_path, Api([card], [card]), DAY, sent.append)                 # times broken: the same six bets still go out
+    assert "PAPER ONLY. 6 bets" in sent[0] and "⏱" not in sent[0] and not ownlive.clock_score(h, "GB")
+    from bbbot.courses import group
+    kind = group("Taunton", "Hurdle")
+    figs = {f"h{k}": [("2026-11-01", k / 10, kind, False)] for k in range(4)} | {"h5": [(DAY, -9.0, kind, False)]}      # h5's quick time is this very race
+    monkeypatch.setattr(ownlive, "quick", lambda _p: figs)
+    ownlive.run(h, "", tmp_path, Api([card], [card]), DAY, sent.append)
+    assert "PAPER ONLY. 6 bets" in sent[1] and "Horse 0 ⏱\n" in sent[1] and "Horse 1 ⏱\n" in sent[1] and sent[1].count("⏱\n") == 2
+    assert h.db.execute("SELECT COUNT(*), SUM(place IN (1,2)) FROM ownclock").fetchone() == (6, 2)      # the list logged before the clock came in gets its marks too
+    assert "6 waiting for results" in ownlive.score(h)
+    a, b = ownlive.clock_score(h, "GB").strip("\n").split("\n")
+    assert "quickest two" in a and "2 waiting" in a and "the rest" in b and "4 waiting" in b

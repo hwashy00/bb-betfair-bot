@@ -1032,7 +1032,7 @@ def cmd_ownlive(cfg: Config) -> None:
     region = "IRE" if "--ire" in sys.argv else "GB"
     if "--score" in sys.argv:
         from . import nhlive
-        print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region))
+        print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + ownlive.clock_score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())
     if "--nonhcap" in sys.argv:  # Harry 25 Dec: our prices for the novices, conditions and graded races - a guide on screen, never logged or sent

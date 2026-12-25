@@ -186,13 +186,57 @@ def log(db, rows: list[dict], region: str = "GB") -> int:
     return len(new)
 
 
+def quick(hist_path: str) -> dict:
+    """Every past run's time figure, as in rules --missed. The clock below is only a mark on the list: it never decides a bet."""
+    from . import missed
+    from .rules import race_time_flags
+    db = sqlite3.connect(hist_path, timeout=120)
+    try:
+        return missed.figures(race_time_flags(db, tracks=None, source="careers", walk=True), {})
+    finally:
+        db.close()
+
+
+def clocks(runs: list[tuple], figs: dict) -> dict:
+    """{(day, race, horse_id): place on times at similar tracks, 0 = none}. runs: (day, race, horse_id, course), whole races, times from before the day only."""
+    from . import missed
+    if not runs:
+        return {}
+    day, race, hid, crs = zip(*runs)
+    return {k: int(r) for k, r in zip(zip(day, race, hid), missed.ranks(race, hid, crs, day, figs)["any"])}
+
+
+def mark(db, region: str, figs: dict) -> int:
+    """Save the clocks of every logged race that hasn't got them yet."""
+    db.execute("CREATE TABLE IF NOT EXISTS ownclock (tab TEXT, day TEXT, race_id TEXT, horse_id TEXT, place INTEGER, PRIMARY KEY (tab, day, race_id, horse_id))")
+    tab = TAB[region]
+    todo = db.execute(f"SELECT day, race_id, horse_id, course FROM {tab} t WHERE NOT EXISTS (SELECT 1 FROM ownclock c WHERE c.tab=? AND c.day=t.day AND c.race_id=t.race_id)", (tab,)).fetchall()
+    got = clocks(todo, figs)
+    db.executemany("INSERT OR IGNORE INTO ownclock VALUES (?,?,?,?,?)", [(tab, *k, p) for k, p in got.items()])
+    db.commit()
+    return len(got)
+
+
+def clock_score(hist, region: str) -> str:
+    """The tally again: bets with a clock (quickest or 2nd quickest) against the rest."""
+    if not hist.db.execute("SELECT 1 FROM sqlite_master WHERE name='ownclock'").fetchone():
+        return ""
+    got = {(d, r, h): p for d, r, h, p in hist.db.execute("SELECT day, race_id, horse_id, place FROM ownclock WHERE tab=?", (TAB[region],))}
+    if not got:
+        return ""
+    fast = {k for k, p in got.items() if p in (1, 2)}
+    return "\n" + "\n".join(score(hist, region, only=ks, label=lab) for lab, ks in (("  ⏱ quickest two on times", fast), ("  the rest", set(got) - fast)))
+
+
 def text(rows: list[dict], skipped: list[str], day: str, region: str = "GB") -> str:
     bets = [r for r in rows if r["bet"]]
     out = [f"🧮 {NAME[region]} · OUR OWN SP - {date.fromisoformat(day):%A %d %B}", f"PAPER ONLY. {len(bets)} bets from {len({r['race'] for r in rows if r['whole']})} {RACES[region]} · "
            "a bookie 25%+ bigger than the price we make it"]
     for r in bets:
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
-        out.append(f"\n{r['off']} {r['course']} - {r['horse']}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' ⏱' if r.get('clock') in (1, 2) else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+    if any(r.get("clock") in (1, 2) for r in bets):
+        out.append("\n⏱ = quickest or 2nd quickest on times at similar tracks. Just a mark: every bet above counts the same")
     if skipped:
         out.append(f"\nLeft out, not every horse is priced by {MIN_BK}+ bookies yet: {', '.join(skipped)}")
     return "\n".join(out)
@@ -211,11 +255,13 @@ def every_price(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def score(hist, region: str = "GB", pick=None, label: str = "") -> str:
-    """The tally: price taken against Betfair SP. pick(prices, ours): the price to score instead of the one logged (None = no bet)."""
+def score(hist, region: str = "GB", pick=None, label: str = "", only=None) -> str:
+    """The tally: price taken against Betfair SP. pick(prices, ours): the price to score instead of the one logged (None = no bet). only: just these (day, race_id, horse_id)."""
     db = hist.db
     db.execute(TABLE.replace("ownlive", TAB[region]))
-    rows = db.execute(f"SELECT day, race_id, horse, ours, best, bet, prices FROM {TAB[region]}").fetchall()
+    rows = db.execute(f"SELECT day, race_id, horse, ours, best, bet, prices, horse_id FROM {TAB[region]}").fetchall()
+    if only is not None:
+        rows = [r[:5] + (int(bool(r[5]) and (r[0], r[1], r[7]) in only),) + r[6:] for r in rows]
     if pick:
         got = [pick(json.loads(r[6]), r[3]) if r[5] else None for r in rows]
         rows = [r[:4] + (p, int(p is not None)) for r, p in zip(rows, got)]
@@ -271,12 +317,23 @@ def run(hist, hist_path: str, base, api, day: str, send=None, preview: bool = Fa
     if out:
         print(f"  {out} reserves / non-runners left off", flush=True)
     ours = price(hist_path, base, rcs, day, region)
+    figs = None
+    try:
+        figs = quick(hist_path)
+    except Exception as e:  # noqa: BLE001 - the clock is an extra: the list goes out without it
+        print(f"  no times tonight: {e}", flush=True)
     fresh = {rc["race_id"]: rc for rc in wanted(cards(api, day), region)}   # our prices are made: only now the bookies', as they stand this minute
     rows, skipped = choose([fresh[rc["race_id"]] for rc in rcs if rc["race_id"] in fresh], ours, day)
+    if figs is not None:
+        place = clocks([(day, r["race"], r["hid"], r["course"]) for r in rows], figs)
+        for r in rows:
+            r["clock"] = place[(day, r["race"], r["hid"])]
     txt = text(rows, skipped, day, region) + ("" if check == "cards complete" else f"\n\n{check}")
     if not preview:
         log(hist.db, rows, region)
-        txt += "\n\n" + score(hist, region)
+        if figs is not None:
+            mark(hist.db, region, figs)
+        txt += "\n\n" + score(hist, region) + clock_score(hist, region)
         if send:
             chunk = ""
             for part in txt.split("\n\n"):  # long days go out as several messages, a bet never cut in half
