@@ -39,6 +39,15 @@ def _world(edge, seed=1, races=1500):
     return b, rk, pc, st, ids % 6 < 3, sp * 1.02
 
 
+def test_high_grade_on_its_own():
+    b, rk, pc, st, shp, ours = _world(0.5)
+    hi = np.array([int(r) % 10 == 0 for r in b["race"]])
+    t = ms.report(b, rk, pc, st, shp, ours * np.nan, high=hi)
+    assert "NON-HANDICAPS" in t and "3. HIGH GRADE ONLY" in t and ": 150 races" in t and "RULE L" not in t and _verdicts(t)[0] == "WORTH BACKING"
+    part = t.split("3. HIGH GRADE ONLY")[1].split("JUDGED")[0]
+    assert "A. quickest on strong-pace times at similar tracks: worth +" in part and "HIGH GRADE" not in ms.report(b, rk, pc, st, shp, ours)
+
+
 def _verdicts(t):
     j = t.split("JUDGED:")[1]
     return [next(x for x in j.splitlines() if x.startswith(f"  {k}. ")).split(": ")[1] for k in "AB"]
@@ -91,3 +100,9 @@ def test_whole_run_from_files(tmp_path, monkeypatch):
     t = ms.run(types.SimpleNamespace(db=h), tmp_path)
     assert "220 races" in t and "lone leader, sharp track" in t and "JUDGED:" in t and t.count("TOO FEW TO JUDGE") == 2, t
     assert "all of them\n     worth: test -10" in t, t
+    f.execute("UPDATE features SET hcap=0, cls=CASE WHEN CAST(substr(race_id, 2) AS INT) % 3 = 0 THEN 1 END")
+    h.execute("UPDATE races2 SET hcap=0, region=CASE WHEN CAST(substr(race_id, 2) AS INT) % 2 = 0 THEN 'IRE' ELSE 'GB' END")
+    f.commit()
+    h.commit()
+    t = ms.run(types.SimpleNamespace(db=h), tmp_path, nonhcap=True)
+    assert "220 races" in t and "Class 1: 74 races" in t and "RULE L" not in t and "every horse: worth -10" in t, t

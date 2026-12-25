@@ -2044,7 +2044,7 @@ def cmd_rules(cfg: Config) -> None:
     if "--missed" in sys.argv:  # Harry 25 Dec: do the bookies miss pace set-ups or strong-pace times the night before?
         from . import missed, steam as _st16
         print(f"*** {'2026 ONLY - the locked year' if _st16.FINAL else 'DEVELOPMENT on 2025 - 2026 is locked away'} ***")
-        print(missed.run(h, base))
+        print(missed.run(h, base, "--nonhcap" in sys.argv))
         return
     if "--timebest" in sys.argv:  # Harry 19 Dec: does the best time figure in the race beat the market?
         print(rules.time_best_test(h, horses, combo="--combo" in sys.argv, pace="--bypace" in sys.argv,
@@ -3553,6 +3553,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--flattimes", action="store_true", help="rules: rule I time test on the Flat")
     ap.add_argument("--quality", action="store_true", help="rules --timebest: rule I split by the quality of the fast run")
     ap.add_argument("--bypace", action="store_true", help="rules --timebest: split time picks by today's predicted pace")
+    ap.add_argument("--nonhcap", action="store_true", help="rules --missed: GB + Irish jumps non-handicaps, high grade shown on its own")
     ap.add_argument("--missed", action="store_true", help="rules: do the bookies miss pace or times the night before? (GB jumps handicaps)")
     ap.add_argument("--timebest", action="store_true", help="rules: best time figure in the race v the market")
     ap.add_argument("--baseline", action="store_true", help="rules --pacetest: sharp-track 8/1-20/1 baseline for rule H")
