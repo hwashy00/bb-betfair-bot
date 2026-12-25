@@ -50,14 +50,14 @@ class _Past:
         self.day = None
 
 
-def extras(hist_path: str, d: dict, last: str) -> np.ndarray:
-    """The EXTRA figures for every runner in d, each race read BEFORE it is learnt from."""
+def extras(hist_path: str, d: dict, last: str, extra=()) -> np.ndarray:
+    """The EXTRA figures for every runner in d, each race read BEFORE it is learnt from. extra: runners in races still to come (same columns)."""
     db = sqlite3.connect(hist_path, timeout=60)
     at = {k: i for i, k in enumerate(zip(d["race"], d["horse"]))}
     out = np.full((len(at), len(EXTRA)), np.nan, np.float32)
     past, tr, first = {}, {}, {}
 
-    def flush(rs):
+    def flush(rs, learn=True):
         if not rs:
             return
         day, c, hcap, kind = date.fromisoformat(str(rs[0][2])[:10]).toordinal(), code(str(rs[0][3] or "")), rs[0][4], rs[0][5]
@@ -70,7 +70,7 @@ def extras(hist_path: str, d: dict, last: str) -> np.ndarray:
             out[i] = [rp[0] if rp else np.nan, max(rp[:3]) if rp else np.nan, max(rp) if rp else np.nan, h.best.get(c, np.nan), h.wins, h.b_runs, h.b_best,
                       h.b_sp, h.f_runs, max(h.f_rpr) if h.f_rpr else np.nan, h.sp, day - h.day if h.day else np.nan,
                       tr[t].get() if t in tr else 0.1, first[t].get() if t in first else 0.1] + [kind == k for k in KINDS]
-        for x in rs:
+        for x in rs if learn else ():
             won, sp, r = x[7] == 1 and not x[8], _f(x[9]), _f(x[10])
             h = past.setdefault(x[1], _Past())
             if c in ("H", "C"):
@@ -101,6 +101,11 @@ def extras(hist_path: str, d: dict, last: str) -> np.ndarray:
         batch.append(x)
     flush(batch)
     db.close()
+    todo: dict = {}
+    for x in extra:
+        todo.setdefault(x[0], []).append(x)
+    for rs in todo.values():      # figures only: with no result in it, an unrun race must not be learnt from
+        flush(rs, learn=False)
     return out
 
 

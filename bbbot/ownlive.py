@@ -48,11 +48,12 @@ def cards(api, day: str) -> list[dict]:
             return out
 
 
-def wanted(rcs: list[dict], region: str = "GB") -> list[dict]:
+def wanted(rcs: list[dict], region: str = "GB", hcap: bool = True) -> list[dict]:
+    """Jumps handicaps - or with hcap=False every other race over jumps, hunter chases left out."""
     def ok(rc):
         name = str(rc.get("race_name") or "").lower()
         return (str(rc.get("region") or "").upper() == region and code(str(rc.get("type") or "")) in ("H", "C")
-                and ("handicap" in name or "h'cap" in name) and len(runners(rc)) > 1 and "abandon" not in str(rc.get("race_status") or "").lower())
+                and ("handicap" in name or "h'cap" in name) == hcap and (hcap or "hunter" not in name) and len(runners(rc)) > 1 and "abandon" not in str(rc.get("race_status") or "").lower())
     return [rc for rc in rcs if ok(rc)]
 
 
@@ -72,7 +73,7 @@ def _dist(rc: dict):
     return round(y / 220, 1) if y else _num(str(rc.get("distance_f") or rc.get("dist_f") or "").rstrip("f"))
 
 
-def to_rows(rcs: list[dict], day: str) -> tuple[list, list]:
+def to_rows(rcs: list[dict], day: str, hcap: int = 1) -> tuple[list, list]:
     """The races to come in the two shapes the tables read: (featuretable rows, ownsp rows). No result columns, of course."""
     a, b = [], []
     for rc in sorted(rcs, key=lambda x: (str(x.get("off_dt") or ""), str(x.get("race_id")))):
@@ -81,7 +82,7 @@ def to_rows(rcs: list[dict], day: str) -> tuple[list, list]:
         top = max((w for w in lbs if w), default=None)
         for r, w in zip(rs, lbs):
             mark = _num(r.get("ofr") or r.get("or"))
-            a.append((rc["race_id"], day, str(rc.get("off_dt") or ""), rc.get("course"), rc.get("type"), 1, rc.get("going"), _dist(rc),
+            a.append((rc["race_id"], day, str(rc.get("off_dt") or ""), rc.get("course"), rc.get("type"), hcap, rc.get("going"), _dist(rc),
                       str(rc.get("race_class") or rc.get("class") or ""), grade_of(rc), str(rc.get("region") or "GB").upper(), top, r["horse_id"], r.get("horse"), None, 1, None, w,
                       _num(r.get("age")), mark))
             b.append((rc["race_id"], r["horse_id"], rc.get("type"), r.get("trainer_id"), r.get("jockey_id"), None, 1, None, None, mark,

@@ -1034,6 +1034,11 @@ def cmd_ownlive(cfg: Config) -> None:
         print(ownlive.score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())
+    if "--nonhcap" in sys.argv:  # Harry 25 Dec: our prices for the novices, conditions and graded races - a guide on screen, never logged or sent
+        from . import nhguide
+        print(nhguide.run(str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day))
+        print("FINISHED")
+        return
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
         print(ownlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day,
