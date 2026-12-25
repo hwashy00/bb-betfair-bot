@@ -27,10 +27,11 @@ from .oddshist import _dec, is_exchange
 
 MODELS = {"GB": "value_model_ownsp.json", "IRE": "value_model_ownsp_ire.json"}   # deploy/update.sh leaves value_model*.json alone
 EDGE, TARGET = ownsp.EDGE, 100
-NAME = {"GB": "RULE L", "IRE": "RULE L IRELAND"}
+NAME = {"GB": "RULE L", "IRE": "RULE L IRELAND", "NH": "NON-HANDICAPS (nhlive.py)"}
 RACES = {"GB": "GB jumps handicaps", "IRE": "Irish jumps handicaps"}
-SAID = {"GB": "about +20% at the best price of ALL bookies", "IRE": "about +22% at the best price of ALL bookies, +15% at one main bookie"}
-TAB = {"GB": "ownlive", "IRE": "ownlive_ire"}
+SAID = {"GB": "about +20% at the best price of ALL bookies", "IRE": "about +22% at the best price of ALL bookies, +15% at one main bookie",
+        "NH": "+4% and +21% on the two halves of Ireland 2025, too few to trust"}
+TAB = {"GB": "ownlive", "IRE": "ownlive_ire", "NH": "nhlive"}
 MAIN = ("Bet365", "William Hill", "Ladbrokes", "Coral", "Betfred", "Paddy Power", "Betfair Sportsbook", "Sky Bet", "Bet Victor",
         "Boyle Sports", "Betway", "Unibet")
 _KEY = {b.lower().replace(" ", ""): b for b in MAIN} | {"boylesports": "Boyle Sports", "skybet": "Sky Bet", "betvictor": "Bet Victor"}
@@ -210,13 +211,16 @@ def every_price(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def score(hist, region: str = "GB") -> str:
-    """The tally: price taken against Betfair SP."""
+def score(hist, region: str = "GB", pick=None, label: str = "") -> str:
+    """The tally: price taken against Betfair SP. pick(prices, ours): the price to score instead of the one logged (None = no bet)."""
     db = hist.db
     db.execute(TABLE.replace("ownlive", TAB[region]))
-    rows = db.execute(f"SELECT day, race_id, horse, ours, best, bet FROM {TAB[region]}").fetchall()
+    rows = db.execute(f"SELECT day, race_id, horse, ours, best, bet, prices FROM {TAB[region]}").fetchall()
+    if pick:
+        got = [pick(json.loads(r[6]), r[3]) if r[5] else None for r in rows]
+        rows = [r[:4] + (p, int(p is not None)) for r, p in zip(rows, got)]
     if not any(r[5] for r in rows):
-        return f"{NAME[region]}: no bets logged yet"
+        return f"{label or NAME[region]}: no bets logged yet"
     sp: dict = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='bspall'").fetchone():
         sp = {(str(d)[:10], norm(h)): b for d, h, b in db.execute("SELECT day, horse, bsp FROM bspall WHERE bsp > 1")}
@@ -245,7 +249,7 @@ def score(hist, region: str = "GB") -> str:
                     got.append((r[4], b, r[3], (d, norm(r[2])) in won))
                 else:
                     nosp += 1
-    out = f"{NAME[region]} SO FAR: {len(got)} of {TARGET} bets"
+    out = f"{label or NAME[region]} SO FAR: {len(got)} of {TARGET} bets"
     if got:
         p, b, o, w = (np.array([g[k] for g in got], float) for k in range(4))
         v = np.minimum(p / b, CAP) - 1

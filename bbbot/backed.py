@@ -197,13 +197,30 @@ def gather(hist_path: str, base, region: str, years: tuple, figs: dict, ped: dic
     return b, R, np.array([what.get(r, TYPES[-1]) for r in b["race"]], object), cut
 
 
-def run(hist_path: str, base) -> str:
+def learn(R: dict, b: dict, names: list) -> dict:
+    """What each reason is worth, from past races. Plain numbers, so it can be saved."""
+    c, y0, mu, sd = ridge(design({k: R[k] for k in names}, b["X"], b["fair"]), np.minimum(b["fair"] / b["bsp"], CAP))
+    return dict(names=list(names), c=[float(x) for x in c], y0=float(y0), mu=[float(x) for x in mu], sd=[float(x) for x in sd])
+
+
+def guess_sp(m: dict, R: dict, b: dict) -> np.ndarray:
+    """Our guess at SP: the bookies' fair price, moved by the reasons."""
+    x = (design({k: R[k] for k in m["names"]}, b["X"], b["fair"]) - np.array(m["mu"])) / np.array(m["sd"])
+    return np.maximum(b["fair"] / np.clip(m["y0"] + x @ np.array(m["c"]), 0.3, 3.0), 1.01)
+
+
+def background(hist_path: str, base) -> tuple[dict, dict]:
+    """(every past run's time figure, every horse's sire)"""
     from .rules import race_time_flags
     print("  every past run's time figure, and every horse's sire", flush=True)
     db = sqlite3.connect(hist_path, timeout=120)
     figs = missed.figures(race_time_flags(db, tracks=None, source="careers", walk=True), {})
     db.close()
-    ped = bredfor.pedigrees(hist_path, base)
+    return figs, bredfor.pedigrees(hist_path, base)
+
+
+def run(hist_path: str, base) -> str:
+    figs, ped = background(hist_path, base)
     b, R, typ, cut = gather(hist_path, base, "GB", (2025, 2026), figs, ped)
     if not b or len(b["bsp"]) < 200:
         return "Not enough GB races with night-before prices."
@@ -214,7 +231,6 @@ def run(hist_path: str, base) -> str:
         return txt + "\n\nNot enough Irish races with night-before prices."
 
     def guess(names):
-        c, y0, mu, sd = ridge(design({k: R[k] for k in names}, b["X"], b["fair"]), np.minimum(b["fair"] / b["bsp"], CAP))
-        return np.maximum(e["fair"] / np.clip(y0 + ((design({k: Q[k] for k in names}, e["X"], e["fair"]) - mu) / sd) @ c, 0.3, 3.0), 1.01)
+        return guess_sp(learn(R, b, names), Q, e)
     txt += "\n" + exam(e, guess(list(R)), f"IRELAND {y}", guess([k for k in R if k not in NEW]))
     return (ownsp.opened(hist_path, "--getsbacked (Ireland)") + "\n" if steam.FINAL else "") + txt

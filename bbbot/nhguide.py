@@ -32,9 +32,8 @@ def model(hist_path: str, base) -> dict:
     return m
 
 
-def price(hist_path: str, base, rcs: list[dict], day: str) -> dict:
-    """{(race_id, horse_id): (our SP, runs over jumps)}. No bookie price is looked at."""
-    m = model(hist_path, base)
+def figures(hist_path: str, base, rcs: list[dict], day: str, region: str = "GB") -> dict:
+    """The same figures for the races to come as the tests used. No bookie price is looked at."""
     a, b = ownlive.to_rows(rcs, day, hcap=0)
     kind = {rc["race_id"]: race_type(str(rc.get("race_name") or ""), False) for rc in rcs}
     typ = {rc["race_id"]: rc.get("type") for rc in rcs}
@@ -44,11 +43,20 @@ def price(hist_path: str, base, rcs: list[dict], day: str) -> dict:
         db = sqlite3.connect(hist_path, timeout=120)
         featuretable.build(db, fp, {}, write_from=day, progress=None, extra=a, prices=False)
         db.close()
-        d = ownsp.table(hist_path, base, first=day, last=nxt, feats=fp, extra=b, extra_gb=set(typ), hcap=0)
+        d = ownsp.table(hist_path, base, first=day, last=nxt, feats=fp, extra=b, extra_gb=set(typ), hcap=0, region=region)
     if not len(d["race"]):
-        return {}
+        return d
     todo = [(x[0], x[1], day, typ[x[0]], 0, kind[x[0]], x[3], None, 1, None, None) for x in b]
     d["X"] = np.hstack([d["X"], novsp.extras(hist_path, d, day, todo)])
+    return d
+
+
+def price(hist_path: str, base, rcs: list[dict], day: str) -> dict:
+    """{(race_id, horse_id): (our SP, runs over jumps)}. No bookie price is looked at."""
+    m = model(hist_path, base)
+    d = figures(hist_path, base, rcs, day)
+    if not len(d["race"]):
+        return {}
     runs = np.nan_to_num(d["X"][:, ownsp.BASE.index("n_jumps")])
     return {(r, h): (float(p), int(n)) for r, h, p, n in zip(d["race"], d["horse"], novsp.apply(m, d), runs)}
 

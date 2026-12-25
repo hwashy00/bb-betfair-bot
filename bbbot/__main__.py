@@ -1031,13 +1031,23 @@ def cmd_ownlive(cfg: Config) -> None:
     h = History(str(base / "history.sqlite"))
     region = "IRE" if "--ire" in sys.argv else "GB"
     if "--score" in sys.argv:
-        print(ownlive.score(h, region))
+        from . import nhlive
+        print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())
     if "--nonhcap" in sys.argv:  # Harry 25 Dec: our prices for the novices, conditions and graded races - a guide on screen, never logged or sent
         from . import nhguide
         print(nhguide.run(str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day))
         print("FINISHED")
+        return
+    if "--nhlog" in sys.argv:  # Harry 25 Dec: GB + Irish non-handicaps, a quiet paper log - never sent anywhere
+        from . import nhlive
+        try:
+            print(nhlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day, preview="--preview" in sys.argv))
+            print("FINISHED")
+        except Exception:  # noqa: BLE001
+            log.exception("nhlive")
+            print("FAILED - see above")
         return
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
@@ -3499,6 +3509,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--corecheck", action="store_true", help="rules: the scrapped core angle at 2026 night-before prices")
     ap.add_argument("--score", action="store_true", help="ownlive: just the tally")
     ap.add_argument("--ire", action="store_true", help="ownlive: Rule L Ireland")
+    ap.add_argument("--nhlog", action="store_true", help="ownlive: quiet paper log of the non-handicaps, GB and Ireland")
     ap.add_argument("--pacesp", action="store_true", help="rules: rule L on its own v rule L with the pace set-up")
     ap.add_argument("--bspguess", action="store_true", help="rules: guess Betfair SP the night before, back bookie prices 10%%+ above it")
     ap.add_argument("--market2h", action="store_true", help="rules: market signals only, 2 hours out, GB handicap hurdles")

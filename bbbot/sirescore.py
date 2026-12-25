@@ -72,13 +72,14 @@ class Book:
     def __init__(self):
         self.sires: dict = {}
 
-    def figures(self, hist_path: str, d: dict, ped: dict, last: str) -> np.ndarray:
+    def figures(self, hist_path: str, d: dict, ped: dict, last: str, extra=()) -> np.ndarray:
+        """extra: runners in races still to come (same columns as the query): figures only, never learnt from."""
         db = sqlite3.connect(hist_path, timeout=60)
         at = {k: i for i, k in enumerate(zip(d["race"], d["horse"]))}
         out = np.full((len(at), len(NAMES)), np.nan, np.float32)
         runs: dict = {}
 
-        def flush(rs):
+        def flush(rs, learn=True):
             if not rs:
                 return
             c = code(str(rs[0][3] or ""))
@@ -95,7 +96,7 @@ class Book:
                 early = s.at(("early",)) if runs.get(x[1], 0) < 3 else 0.0
                 v = [s.usual(), s.at(("age", age_band(x[8]))), early, s.lately(day)] + [s.at(k) for k in spot]
                 out[i] = v + [sum(v), math.log(s.n)]
-            for x in rs:
+            for x in rs if learn else ():
                 who = (ped.get(x[1]) or ("",))[0]
                 n = runs[x[1]] = runs.get(x[1], 0) + 1
                 if who and len(rs) > 1:
@@ -112,6 +113,11 @@ class Book:
             batch.append(x)
         flush(batch)
         db.close()
+        todo: dict = {}
+        for x in extra:
+            todo.setdefault(x[0], []).append(x)
+        for rs in todo.values():
+            flush(rs, learn=False)
         return out
 
     def young(self, least: int = 60) -> str:
