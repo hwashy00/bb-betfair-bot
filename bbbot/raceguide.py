@@ -11,10 +11,13 @@ How a time becomes comparable (rules.race_time_flags): seconds a furlong, less t
 A reading aid only: no price, no bet, nothing logged or sent."""
 from __future__ import annotations
 
+import os
+import pickle
 import re
 import sqlite3
 from collections import defaultdict
 from datetime import date, timedelta
+from pathlib import Path
 from statistics import median
 
 from . import ownlive
@@ -171,8 +174,8 @@ def pace_lines(rs: list[dict], st: dict, course: str) -> list[str]:
     return out + [f"  Has led before: {', '.join(led) or 'none of them'}"]
 
 
-def short(rs: list[dict], runs: dict, st: dict, pars: dict, course: str, cod: str, dist: float) -> list[str]:
-    """One line a horse, quickest first: how it races, does the set-up suit, best and last weight-adjusted time."""
+def short(rs: list[dict], runs: dict, st: dict, pars: dict, course: str, cod: str, dist: float, every: bool = False) -> list[str]:
+    """One line a horse, quickest first: how it races, does the set-up suit, best and last weight-adjusted time AT THIS SORT OF TRACK (every: anywhere)."""
     use = {r["horse_id"]: usual([dict(style=s) for s in st.get(r["horse_id"], [])]) for r in rs}
     pc = pace(list(use.values()))
     shp = 0 if kind(course) == "sharp" else 1
@@ -181,14 +184,17 @@ def short(rs: list[dict], runs: dict, st: dict, pars: dict, course: str, cod: st
     for r in rs:
         k, seen = use[r["horse_id"]], st.get(r["horse_id"], [])
         fit = GRID[pc][shp][k] if pc and k else 0
-        s, other = timed(r, runs, pars, cod, dist)
+        mine = runs if every else {r["horse_id"]: [x for x in runs.get(r["horse_id"], []) if kind(x["course"]) == kind(course)]}
+        s, other = timed(r, mine, pars, cod, dist)
         how = SAYS[k] if k else f"{SAYS[seen[0]]}?" if seen else "not known"
-        t = f"best {sec(min(z[0] for z in s))}, last {sec(s[0][0])}" + (f" ({other})" if other else "") if s else "no time near this trip"
+        top = min(s, key=lambda z: z[0]) if s else None
+        t = (f"best {sec(top[0])} ({top[1]['course']} {date.fromisoformat(top[1]['day']):%b %y})" + (f", last {sec(s[0][0])} ({s[0][1]['course']})" if s[0] is not top else "")
+             + (f" [{other}]" if other else "")) if s else "no time near this trip" + ("" if every else f" at a {kind(course)} track")
         lines.append((not s, bool(other), min((z[0] for z in s), default=0.0), f"  {r.get('horse')}: {how}{' ✔' if fit > 0 else ' ✘' if fit < 0 else ''} · {t}"))
     return [f"  PACE: {WHAT[pc]}" if pc else "  PACE: too many haven't run enough to call it", *[x[-1] for x in sorted(lines, key=lambda x: x[:3])]]
 
 
-def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief: bool = False) -> str:
+def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief: bool = False, every: bool = False) -> str:
     course, cod, dist = _clean(str(rc.get("course") or "")), _code(str(rc.get("type") or "")), ownlive._dist(rc)
     name, rs = str(rc.get("race_name") or ""), ownlive.runners(rc)
     m = re.search(r"(\d)", str(rc.get("race_class") or rc.get("class") or ""))
@@ -199,25 +205,46 @@ def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief:
     pars = {c: par(rows, c, cls, hcap and c != "B") for c in {cod, "H" if cod == "C" else "B"}}
     if brief:
         runs = horse_runs(rows, {r["horse_id"] for r in rs}, day)
-        return "\n".join([f"{clock(rc)} {course} · {name}", out[1], *short(rs, runs, st, {c: p for c, (p, _l) in pars.items()}, course, cod, dist)])
+        return "\n".join([f"{clock(rc)} {course} · {name}", out[1], *short(rs, runs, st, {c: p for c, (p, _l) in pars.items()}, course, cod, dist, every)])
     out += ["", *track_times(rows, course, cod, dist, g), "", *similar(rows, course, cod, dist, g, cls), "",
             f"3. THE HORSES: own times against the usual winner of {pars[cod][1]}, {KIND[cod]} (ground, track, class and weight allowed for; best of last {RUNS} in two years)",
             *horses(rs, horse_runs(rows, {r["horse_id"] for r in rs}, day), {c: p for c, (p, _l) in pars.items()}, course, cod, dist), "", *pace_lines(rs, st, course)]
     return "\n".join(out)
 
 
-def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = "", brief: bool = False) -> str:
-    from .nhlive import clock
+def load(hist_path: str, db, day: str) -> list[dict]:
+    """The usable race times. Reading them takes minutes, so they're kept for the rest of the day."""
     from .rules import race_time_flags
+    f = Path(hist_path).with_name("racetimes.pkl")
+    try:
+        got = pickle.loads(f.read_bytes())
+        if got["made"] == date.today().isoformat():
+            return got["rows"]
+    except Exception:  # noqa: BLE001 - not there yet, or half written: read them again
+        pass
+    print("  reading every race time since 2016 (once a day, about 3 minutes)", flush=True)
+    rows = ready(race_time_flags(db, tracks=None, source="careers"))
+    try:
+        tmp = f.with_suffix(".tmp")
+        with open(tmp, "wb") as h:
+            pickle.dump({"made": date.today().isoformat(), "rows": rows}, h)
+        os.replace(tmp, f)
+    except OSError as e:
+        print(f"  couldn't keep them for next time: {e}", flush=True)
+    return rows
+
+
+def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = "", brief: bool = False, every: bool = False) -> str:
+    from .nhlive import clock
     rcs = [rc for rc in ownlive.cards(api, day) if any(c.strip().lower() in str(rc.get("course") or "").lower() for c in course.split(",")) and "(AW)" not in str(rc.get("course")) and _code(str(rc.get("type") or "")) in KIND]
     rcs = sorted((rc for rc in rcs if not off or clock(rc) == off or clock(rc) == f"{(int(off.split(':')[0]) + 12) % 24:02d}:{off.split(':')[1]}"), key=clock)
     if not rcs:
         return f"No jumps race found at {course} {off} on {day}."
     db = sqlite3.connect(hist_path, timeout=120)
-    print("  reading every race time since 2016", flush=True)
-    rows = ready(race_time_flags(db, tracks=None, source="careers"))
+    rows = load(hist_path, db, day)
     print(f"  {len(rows)} races with a time that can be used, {sum(r['course'] in {_clean(str(rc.get('course'))) for rc in rcs} for r in rows)} of them here", flush=True)
-    out = [page(rows, rc, styles(db, [r["horse_id"] for r in ownlive.runners(rc)]), day, going, brief) for rc in rcs]
+    out = [page(rows, rc, styles(db, [r["horse_id"] for r in ownlive.runners(rc)]), day, going, brief, every) for rc in rcs]
     db.close()
-    top = ["Times = seconds against the usual winner of a race like it, weight, ground and track allowed for. MINUS = QUICKER. ✔ pace suits, ✘ against it"] if brief else []
+    top = ["Times = seconds against the usual winner of a race like it, weight, ground and track allowed for. MINUS = QUICKER. ✔ pace suits, ✘ against it"
+           + ("" if every else ". ONLY RUNS AT THE SAME SORT OF TRACK COUNT")] if brief else []
     return "\n\n".join(top + out)

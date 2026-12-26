@@ -95,7 +95,11 @@ def test_short_sheet_for_two_tracks(tmp_path):
     assert t.count("Maiden Hurdle") == 3 and "Newbury" in t and "MINUS = QUICKER" in t and "SIMILAR" not in t
     k = t.split("12:45 Kempton")[1].split("Maiden Hurdle")[1]
     q = next(x for x in k.split("\n") if x.startswith("  Quick: led"))
-    assert "best -4" in q and "last -4" in q and k.index("Quick") < k.index("Slow") and "Newcomer: not known \u00b7 no time near this trip" in k
+    assert "best -4" in q and "(Taunton Jul 25)" in q and "Slow: held up \u00b7 no time near this trip at a sharp track" in k
+    n = t.split("12:45 Newbury")[1]
+    assert "Quick: led \u00b7 no time" in n and "Slow: held up \u00b7 best +3" in n      # Newbury gallops: only its own sort counts there
+    e = rg.run(p, Api(), DAY, "Kempton", "12:45", brief=True, every=True)
+    assert "Slow: held up \u00b7 best +3" in e and "SAME SORT" not in e
 
 
 def test_a_two_mile_time_says_nothing_about_three_miles():
@@ -105,3 +109,13 @@ def test_a_two_mile_time_says_nothing_about_three_miles():
     assert len(rg.timed(r, {"x": [run]}, {"C": 0.0, "H": 0.0}, "C", 18.0)[0]) == 0      # near enough, but 1 s/f quicker than the usual winner is a wrong time
     assert len(rg.timed(r, {"x": [run | {"speed": -0.4}]}, {"C": 0.0, "H": 0.0}, "C", 18.0)[0]) == 1
     assert "No times near this trip: X" in rg.horses([r], {"x": [run]}, {"C": 0.0, "H": 0.0}, "Kempton", "C", 24.0)[0]
+
+
+def test_times_are_read_once_a_day(tmp_path, capsys):
+    p = str(tmp_path / "history.sqlite")
+    _world(p)
+    a = rg.run(p, Api(), DAY, "Kempton", brief=True)
+    assert "reading every race time" in capsys.readouterr().out
+    assert rg.run(p, Api(), DAY, "Kempton", brief=True) == a and "reading every" not in capsys.readouterr().out
+    (tmp_path / "racetimes.pkl").write_bytes(b"half")
+    assert rg.run(p, Api(), DAY, "Kempton", brief=True) == a and "reading every" in capsys.readouterr().out
