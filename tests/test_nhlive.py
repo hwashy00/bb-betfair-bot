@@ -132,3 +132,21 @@ def test_the_command_never_builds_a_telegram_sender():
     src = open("bbbot/__main__.py").read()
     part = src[src.index('if "--nhlog" in sys.argv:  # Harry'):]
     assert part.index("return") < part.index("Notifier(") and "send" not in open("bbbot/nhlive.py").read().split('"""', 2)[2].replace("never sent", "")
+
+
+def test_one_track_with_the_ground_changed_is_never_logged(tmp_path, monkeypatch):
+    h = _db(tmp_path / "history.sqlite", [])
+    card = _row(_nov(_races())[-1], [dict(zip(NAMES3, p)) for p in ((10.0, 11.0, 12.0), (5, 5, 5), (6, 6, 9.0), (5, 5, 5), (6, 6, 30.0), (3, 3, 3))])
+    other = json.loads(json.dumps(card)) | {"race_id": "oth", "course": "Ayr"}
+    _model(tmp_path)
+    monkeypatch.setattr(backed, "background", lambda *_a: ({}, {}))
+    seen = []
+    monkeypatch.setattr(nhguide, "figures", lambda _h, _b, rcs, *_a: seen.extend((c["course"], c["going"]) for c in rcs) or {"race": [], "horse": []})
+    monkeypatch.setattr(backed, "guess_sp", lambda m, R, b: np.full(len(b["race"]), 8.0))
+
+    class Pages(Api):
+        def _get(self, path, **k):
+            return {"racecards": ([other] * 100 + [card])[k["skip"]:k["skip"] + 100]} if "racecards" in path else super()._get(path, **k)      # the race is on page two
+    t = nhlive.run(h, "", tmp_path, Pages([]), DAY, full=True, course="Taunton", going="Soft")
+    assert seen == [("Taunton", "Soft")] and "as if the ground is SOFT" in t and t.startswith("PREVIEW") and "Ayr" not in t and "Horse 1: 8.0" in t
+    assert not h.db.execute("SELECT COUNT(*) FROM nhlive").fetchone()[0]

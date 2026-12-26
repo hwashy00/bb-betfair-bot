@@ -1048,7 +1048,8 @@ def cmd_ownlive(cfg: Config) -> None:
     if "--nhlog" in sys.argv:  # Harry 25 Dec: GB + Irish non-handicaps, a quiet paper log - never sent anywhere
         from . import nhlive
         try:
-            print(nhlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day, preview="--preview" in sys.argv, full="--prices" in sys.argv))
+            print(nhlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day, preview="--preview" in sys.argv, full="--prices" in sys.argv,
+                             course=next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--course=")), ""), going=next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--going=")), "")))
             print("FINISHED")
         except Exception:  # noqa: BLE001
             log.exception("nhlive")
@@ -3528,6 +3529,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--corecheck", action="store_true", help="rules: the scrapped core angle at 2026 night-before prices")
     ap.add_argument("--score", action="store_true", help="ownlive: just the tally")
     ap.add_argument("--ire", action="store_true", help="ownlive: Rule L Ireland")
+    ap.add_argument("--going", default="", help="ownlive --nhlog: price it as if the ground was this (preview only)")
     ap.add_argument("--learntick", action="store_true", help="ownlive: learn the mixed price behind the tick (once)")
     ap.add_argument("--nhlog", action="store_true", help="ownlive: quiet paper log of the non-handicaps, GB and Ireland")
     ap.add_argument("--pacesp", action="store_true", help="rules: rule L on its own v rule L with the pace set-up")

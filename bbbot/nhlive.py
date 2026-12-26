@@ -142,7 +142,24 @@ def every_price(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def run(hist, hist_path: str, base, api, day: str, preview: bool = False, full: bool = False) -> str:
+class OneTrack:
+    """The cards for one track only, with the ground changed if you say so ('heavy rain at Kempton'). Previews only: nothing from here is ever logged."""
+
+    def __init__(self, api, course: str = "", going: str = ""):
+        self.api, self.course, self.going = api, course.lower(), going
+
+    def _get(self, path, *a, **k):
+        if not path.startswith("/v1/racecards"):
+            return self.api._get(path, *a, **k)
+        if k.get("skip"):
+            return {"racecards": []}
+        # every page first, then the filter: a busy day is more than one page, and a filtered page would look like the last one
+        return {"racecards": [rc | ({"going": self.going} if self.going else {}) for rc in ownlive.cards(self.api, k["date"]) if self.course in str(rc.get("course") or "").lower()]}
+
+
+def run(hist, hist_path: str, base, api, day: str, preview: bool = False, full: bool = False, course: str = "", going: str = "") -> str:
+    if course or going:
+        api, preview = OneTrack(api, course, going), True
     every = ownlive.cards(api, day)
     rcs = {g: ownlive.wanted(every, g, hcap=False) for g in REGIONS}
     if not any(rcs.values()):
@@ -154,6 +171,8 @@ def run(hist, hist_path: str, base, api, day: str, preview: bool = False, full: 
            f"  {len(bets)} bets from {len({r['race'] for r in rows})} races · the best price is 10%+ over our guess at SP"
            + (" · left out: " + ", ".join(f"{k} {n}" for k, n in why.items()) if why else ""),
            f"  first prices found for {had:.0%} of tonight's prices" + ("" if had >= 0.5 else "  ⚠️ the test had these for nearly all: 'already shortened' is mostly blank")]
+    if going:
+        out.append(f"  priced as if the ground is {going.upper()}")
     for r in sorted(bets, key=lambda r: (r["off"], str(r["course"]))):
         out += [f"\n{r['off']} {r['course']} - {r['horse']}", f"  we guess SP {r['ours']:.1f} · {r['bookie']} {r['best']:g}"]
     if not preview:
