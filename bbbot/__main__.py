@@ -1794,6 +1794,15 @@ def cmd_rules(cfg: Config) -> None:
         for c in hits:
             print(rules.race_times_card(h, c, last=5, similar="--similar" in sys.argv))
         return
+    if "--raceguide" in sys.argv:  # Harry 26 Dec: one page a race - our own times at the track and similar ones, every runner's speed, the pace
+        from datetime import date as _d
+        from . import raceguide
+        from .pace import RacingApi
+        a_ = lambda k, d="": next((x.split("=", 1)[1] for x in sys.argv if x.startswith(k + "=")), d)  # noqa: E731
+        print(raceguide.run(str(base / "history.sqlite"), RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), a_("--day", _d.today().isoformat()),
+                            a_("--course", "Kempton"), a_("--time"), a_("--going")))
+        print("FINISHED")
+        return
     if "--timeweight" in sys.argv:  # Harry 18 Dec: good time carrying weight -> up in class, less weight, pace
         print(rules.time_weight_rule(h, horses))
         return
@@ -3584,6 +3593,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--avgtimes", action="store_true", help="rules: average winning times at --course=")
     ap.add_argument("--longrun", action="store_true", help="rules --timebest: rule I over the years (careers)")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
+    ap.add_argument("--raceguide", action="store_true", help="rules: one page a race from our own times (--course= --time= --going= --day=)")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")
     ap.add_argument("--timeweight", action="store_true", help="rules: good time carrying weight -> up in class")
