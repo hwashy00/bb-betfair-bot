@@ -157,6 +157,8 @@ In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair 
   Football chat: plug in here rather than writing a second miner.
 - RULE L (own SP from form v night-before bookies, 25%+ bigger, 20/1 or shorter; `ownsp.py`, live `ownlive.py`): passed 2025 and locked 2026 in GB
   jumps handicaps. RULE L IRELAND (`irish.py`, live `ownlive --ire`, own model + table `ownlive_ire`): passed both too. Paper only, 100 bets each.
+  MARKS on both lists, bets unchanged: ⏱ quickest two at similar tracks (`ownclock`); ✅ the mixed price agrees (`tick.py`, table `owntick`, learnt once by
+  `ownlive --learntick`, from `rules --patterns`). Judge each once, after 100 bets.
   NON-HANDICAPS (`rules --getsbacked`, live `ownlive --nhlog` = `nhlive.py`, table `nhlive`): starts from the 6pm bookie price; Ireland 2025 too few
   to judge (129 bets), so a QUIET paper log from 26 Dec, no Telegram. Judge after 100 bets; Ireland 2026 is still locked (`BB_FINAL=1`).
   Same idea tried and FAILED 24 Dec, don't re-open: jumps non-handicaps (`--novsp`, `--hasrun` on 2026), pace (`--pacesp`), breeding

@@ -117,9 +117,8 @@ def model(hist_path: str, base, region: str = "GB") -> dict:
     return m
 
 
-def price(hist_path: str, base, rcs: list[dict], day: str, region: str = "GB") -> dict:
-    """{(race_id, horse_id): our SP}. No bookie price is looked at."""
-    m = model(hist_path, base, region)
+def figures(hist_path: str, base, rcs: list[dict], day: str, region: str = "GB") -> dict:
+    """Every runner's form figures, the same as the tests used. No bookie price is looked at."""
     a, b = to_rows(rcs, day)
     nxt = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
     with tempfile.TemporaryDirectory() as tmp:
@@ -127,7 +126,13 @@ def price(hist_path: str, base, rcs: list[dict], day: str, region: str = "GB") -
         db = sqlite3.connect(hist_path, timeout=120)
         featuretable.build(db, fp, {}, write_from=day, progress=None, extra=a, prices=False)
         db.close()
-        d = ownsp.table(hist_path, base, first=day, last=nxt, feats=fp, extra=b, extra_gb={rc["race_id"] for rc in rcs}, region=region)
+        return ownsp.table(hist_path, base, first=day, last=nxt, feats=fp, extra=b, extra_gb={rc["race_id"] for rc in rcs}, region=region)
+
+
+def price(hist_path: str, base, rcs: list[dict], day: str, region: str = "GB") -> dict:
+    """{(race_id, horse_id): our SP}. No bookie price is looked at."""
+    m = model(hist_path, base, region)
+    d = figures(hist_path, base, rcs, day, region)
     if not len(d["race"]):
         return {}
     return {(r, h): float(p) for r, h, p in zip(d["race"], d["horse"], ownsp.apply(m, d))}
@@ -234,9 +239,11 @@ def text(rows: list[dict], skipped: list[str], day: str, region: str = "GB") -> 
            "a bookie 25%+ bigger than the price we make it"]
     for r in bets:
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
-        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' ⏱' if r.get('clock') in (1, 2) else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' ✅' if r.get('tick') else ''}{' ⏱' if r.get('clock') in (1, 2) else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
     if any(r.get("clock") in (1, 2) for r in bets):
         out.append("\n⏱ = quickest or 2nd quickest on times at similar tracks. Just a mark: every bet above counts the same")
+    if any(r.get("tick") for r in bets):
+        out.append("\n✅ = our price mixed with the bookies' says it's too big as well. Just a mark: every bet above counts the same")
     if skipped:
         out.append(f"\nLeft out, not every horse is priced by {MIN_BK}+ bookies yet: {', '.join(skipped)}")
     return "\n".join(out)
@@ -306,6 +313,11 @@ def score(hist, region: str = "GB", pick=None, label: str = "", only=None) -> st
     return out + (" · " + ", ".join(more) if more else "")
 
 
+def backed_edge() -> float:
+    from .backed import EDGE as over      # 10%, as in the test (rule L's own 25% is EDGE here)
+    return over
+
+
 def run(hist, hist_path: str, base, api, day: str, send=None, preview: bool = False, full: bool = False, region: str = "GB") -> str:
     rcs = wanted(cards(api, day), region)
     if not rcs:
@@ -322,18 +334,41 @@ def run(hist, hist_path: str, base, api, day: str, send=None, preview: bool = Fa
         figs = quick(hist_path)
     except Exception as e:  # noqa: BLE001 - the clock is an extra: the list goes out without it
         print(f"  no times tonight: {e}", flush=True)
+    from . import tick
+    mix = form = None
+    try:
+        mix = tick.saved(base) if figs is not None else None
+        form = figures(hist_path, base, rcs, day, region) if mix else None
+    except Exception as e:  # noqa: BLE001 - the tick is an extra too
+        print(f"  no ticks tonight: {e}", flush=True)
     fresh = {rc["race_id"]: rc for rc in wanted(cards(api, day), region)}   # our prices are made: only now the bookies', as they stand this minute
     rows, skipped = choose([fresh[rc["race_id"]] for rc in rcs if rc["race_id"] in fresh], ours, day)
     if figs is not None:
         place = clocks([(day, r["race"], r["hid"], r["course"]) for r in rows], figs)
         for r in rows:
             r["clock"] = place[(day, r["race"], r["hid"])]
+    if form is not None:
+        try:
+            has = {r["race"] for r in rows if r["bet"] and r["whole"]}
+            guess, had = tick.mixed(mix, form, ours, [rc for rid, rc in fresh.items() if rid in has], api, figs, day)
+            for r in rows:
+                r["mixed"] = guess.get((r["race"], r["hid"]))
+                r["tick"] = bool(r["mixed"] and r["best"] and r["best"] >= backed_edge() * r["mixed"])
+            print(f"  ticks: {sum(r['bet'] and r['tick'] for r in rows)} of {sum(r['bet'] for r in rows)} bets · first prices found for {had:.0%}"
+                  + ("" if had >= 0.5 else " ⚠️ the test had nearly all of them"), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"  no ticks tonight: {e}", flush=True)
+            for r in rows:
+                r["mixed"], r["tick"] = None, False
     txt = text(rows, skipped, day, region) + ("" if check == "cards complete" else f"\n\n{check}")
     if not preview:
+        hist.db.execute(TABLE.replace("ownlive", TAB[region]))
+        old = {r for r, in hist.db.execute(f"SELECT DISTINCT race_id FROM {TAB[region]} WHERE day=?", (day,))}
         log(hist.db, rows, region)
+        tick.save(hist.db, TAB[region], [r for r in rows if r["whole"] and r["race"] not in old])
         if figs is not None:
             mark(hist.db, region, figs)
-        txt += "\n\n" + score(hist, region) + clock_score(hist, region)
+        txt += "\n\n" + score(hist, region) + tick.score(hist, region) + clock_score(hist, region)
         if send:
             chunk = ""
             for part in txt.split("\n\n"):  # long days go out as several messages, a bet never cut in half

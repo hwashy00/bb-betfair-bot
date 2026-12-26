@@ -1030,9 +1030,14 @@ def cmd_ownlive(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
     region = "IRE" if "--ire" in sys.argv else "GB"
+    if "--learntick" in sys.argv:  # Harry 26 Dec: the tick on Rule L's lists - learnt once, then fixed
+        from . import tick
+        print(tick.learn(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--score" in sys.argv:
-        from . import nhlive
-        print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + ownlive.clock_score(h, region))
+        from . import nhlive, tick
+        print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + tick.score(h, region) + ownlive.clock_score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())
     if "--nonhcap" in sys.argv:  # Harry 25 Dec: our prices for the novices, conditions and graded races - a guide on screen, never logged or sent
@@ -3523,6 +3528,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--corecheck", action="store_true", help="rules: the scrapped core angle at 2026 night-before prices")
     ap.add_argument("--score", action="store_true", help="ownlive: just the tally")
     ap.add_argument("--ire", action="store_true", help="ownlive: Rule L Ireland")
+    ap.add_argument("--learntick", action="store_true", help="ownlive: learn the mixed price behind the tick (once)")
     ap.add_argument("--nhlog", action="store_true", help="ownlive: quiet paper log of the non-handicaps, GB and Ireland")
     ap.add_argument("--pacesp", action="store_true", help="rules: rule L on its own v rule L with the pace set-up")
     ap.add_argument("--bspguess", action="store_true", help="rules: guess Betfair SP the night before, back bookie prices 10%%+ above it")
