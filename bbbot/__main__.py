@@ -1800,7 +1800,7 @@ def cmd_rules(cfg: Config) -> None:
         from .pace import RacingApi
         a_ = lambda k, d="": next((x.split("=", 1)[1] for x in sys.argv if x.startswith(k + "=")), d)  # noqa: E731
         print(raceguide.run(str(base / "history.sqlite"), RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), a_("--day", _d.today().isoformat()),
-                            a_("--course", "Kempton"), a_("--time"), a_("--going")))
+                            a_("--course", "Kempton"), a_("--time"), a_("--going"), "--short" in sys.argv))
         print("FINISHED")
         return
     if "--timeweight" in sys.argv:  # Harry 18 Dec: good time carrying weight -> up in class, less weight, pace
@@ -3593,6 +3593,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--avgtimes", action="store_true", help="rules: average winning times at --course=")
     ap.add_argument("--longrun", action="store_true", help="rules --timebest: rule I over the years (careers)")
     ap.add_argument("--check", action="store_true", help="usshotsdl: coverage only")
+    ap.add_argument("--short", action="store_true", help="rules --raceguide: one line a horse")
     ap.add_argument("--raceguide", action="store_true", help="rules: one page a race from our own times (--course= --time= --going= --day=)")
     ap.add_argument("--racetimes", action="store_true", help="rules: one race today, runners' recent times (--course= --time=)")
     ap.add_argument("--time", help="rules --racetimes: off time, e.g. 12:45")

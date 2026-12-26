@@ -18,15 +18,17 @@ from datetime import date, timedelta
 from statistics import median
 
 from . import ownlive
-from .courses import _clean, detail, group
+from .courses import _clean, detail
 from .factors import code as _code
 from .featuretable import GO5, going5
-from .harryread import GRID, pace
+from .harryread import GRID, kind, pace
 from .harryread import style as usual
 from .missed import _num
 from .rules import LB_SPF
 
 RECENT, RUNS, NEAR = 730, 6, 0.6
+TRIP, WILD = 0.15, 0.6      # a run only counts if its trip was within 15% of today's (a 2m time stretched to 3m gave "18.4s quicker" on 26 Dec)...
+# ...and it wasn't 0.6 s/f+ quicker than the usual winner: nothing is that good, so the time or the day's ground is wrong
 SAYS = {"F": "led", "P": "handy", "M": "midfield", "H": "held up"}
 WHAT = {"weak": "NO CONFIRMED LEADER - likely steady", "lone leader": "LONE LEADER", "strong": "2+ LEADERS - likely strong"}
 KIND = {"H": "hurdles", "C": "chases", "B": "bumpers"}
@@ -119,27 +121,31 @@ def say(s: float) -> str:
     return "level with it" if abs(s) < 0.05 else f"{abs(s):.1f}s {'quicker' if s < 0 else 'slower'}"
 
 
+def timed(r: dict, runs: dict, pars: dict, cod: str, dist: float) -> tuple[list, str]:
+    """([(seconds against the usual winner, run), ...] newest first, what they were in if not today's sort of race)"""
+    lbs, got = _num(r.get("lbs") or r.get("weight_lbs")), [x for x in runs.get(r["horse_id"], []) if abs(x["dist"] / dist - 1) <= TRIP]
+    alt = "H" if cod == "C" else "B"      # first time over fences: its hurdles times; first time over hurdles: its bumpers
+    mine = [x for x in got if x["code"] == cod][:RUNS]
+    use = mine or [x for x in got if x["code"] == alt][:RUNS]
+    return [z for z in ((secs(x, pars[x["code"]], dist, lbs), x) for x in use) if z[0] > -WILD * dist], "" if mine else KIND[alt]
+
+
 def horses(rs: list[dict], runs: dict, pars: dict, course: str, cod: str, dist: float) -> list[str]:
-    kind, lines, blank = group(course, "Hurdle"), [], []
+    here, lines, blank = kind(course), [], []
     for r in rs:
-        lbs = _num(r.get("lbs") or r.get("weight_lbs"))
-        got = runs.get(r["horse_id"], [])
-        alt = "H" if cod == "C" else "B"      # first time over fences: its hurdles times; first time over hurdles: its bumpers
-        mine = [x for x in got if x["code"] == cod][:RUNS]
-        use = mine or [x for x in got if x["code"] == alt][:RUNS]
-        if not use:
+        s, other = timed(r, runs, pars, cod, dist)
+        if not s:
             blank.append(str(r.get("horse")))
             continue
-        s = [(secs(x, pars[x["code"]], dist, lbs), x) for x in use]
         best = min(s, key=lambda z: z[0])
-        like = [z for z in s if group(z[1]["course"], "Hurdle") == kind]
-        where = lambda x: f"{x['course']} {date.fromisoformat(x['day']):%d %b}, {x['dist'] / 8:.3g}m, {str(x['going']).split(',')[0].split('(')[0].strip().lower() or '?'}"  # noqa: E731
-        txt = f"  {r.get('horse')}{'' if mine else f' ({KIND[alt]} only)'}: best {say(best[0])} ({where(best[1])})"
+        like = [z for z in s if kind(z[1]["course"]) == here]
+        where = lambda x: f"{x['course']} {date.fromisoformat(x['day']):%d %b %y}, {x['dist'] / 8:.3g}m, {str(x['going']).split(',')[0].split('(')[0].strip().lower() or '?'}"  # noqa: E731
+        txt = f"  {r.get('horse')}{f' ({other} only)' if other else ''}: best {say(best[0])} ({where(best[1])})"
         if s[0][1] is not best[1]:
             txt += f"\n     last run {say(s[0][0])} ({where(s[0][1])})"
         txt += f"\n     similar tracks: {say(min(like)[0]) if (like := sorted(like, key=lambda z: z[0])) else 'no time'} · {len(s)} timed run{'s' * (len(s) > 1)}"
-        lines.append((not mine, best[0], txt))
-    return [t for _b, _s, t in sorted(lines, key=lambda z: z[:2])] + ([f"  No times: {', '.join(blank)}"] if blank else [])
+        lines.append((bool(other), best[0], txt))
+    return [t for _b, _s, t in sorted(lines, key=lambda z: z[:2])] + ([f"  No times near this trip: {', '.join(blank)}"] if blank else [])
 
 
 def styles(db, ids: list) -> dict:
@@ -154,7 +160,7 @@ def styles(db, ids: list) -> dict:
 def pace_lines(rs: list[dict], st: dict, course: str) -> list[str]:
     use = {r["horse_id"]: usual([dict(style=s) for s in st.get(r["horse_id"], [])]) for r in rs}
     pc = pace(list(use.values()))
-    shp = 0 if group(course, "Hurdle") == "sharp" else 1
+    shp = 0 if kind(course) == "sharp" else 1
     led = [str(r.get("horse")) for r in rs if "F" in st.get(r["horse_id"], [])]
     out = [f"4. PACE: {WHAT[pc]}" if pc else "4. PACE: too many haven't run enough to call it"]
     for r in rs:
@@ -165,7 +171,24 @@ def pace_lines(rs: list[dict], st: dict, course: str) -> list[str]:
     return out + [f"  Has led before: {', '.join(led) or 'none of them'}"]
 
 
-def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "") -> str:
+def short(rs: list[dict], runs: dict, st: dict, pars: dict, course: str, cod: str, dist: float) -> list[str]:
+    """One line a horse, quickest first: how it races, does the set-up suit, best and last weight-adjusted time."""
+    use = {r["horse_id"]: usual([dict(style=s) for s in st.get(r["horse_id"], [])]) for r in rs}
+    pc = pace(list(use.values()))
+    shp = 0 if kind(course) == "sharp" else 1
+    sec = lambda s: f"{'-' if s < 0 else '+'}{abs(s):.1f}"  # noqa: E731
+    lines = []
+    for r in rs:
+        k, seen = use[r["horse_id"]], st.get(r["horse_id"], [])
+        fit = GRID[pc][shp][k] if pc and k else 0
+        s, other = timed(r, runs, pars, cod, dist)
+        how = SAYS[k] if k else f"{SAYS[seen[0]]}?" if seen else "not known"
+        t = f"best {sec(min(z[0] for z in s))}, last {sec(s[0][0])}" + (f" ({other})" if other else "") if s else "no time near this trip"
+        lines.append((not s, bool(other), min((z[0] for z in s), default=0.0), f"  {r.get('horse')}: {how}{' ✔' if fit > 0 else ' ✘' if fit < 0 else ''} · {t}"))
+    return [f"  PACE: {WHAT[pc]}" if pc else "  PACE: too many haven't run enough to call it", *[x[-1] for x in sorted(lines, key=lambda x: x[:3])]]
+
+
+def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief: bool = False) -> str:
     course, cod, dist = _clean(str(rc.get("course") or "")), _code(str(rc.get("type") or "")), ownlive._dist(rc)
     name, rs = str(rc.get("race_name") or ""), ownlive.runners(rc)
     m = re.search(r"(\d)", str(rc.get("race_class") or rc.get("class") or ""))
@@ -174,23 +197,27 @@ def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "") -> str
     out = [f"{'=' * 34}\n{clock(rc)} {course} · {name}", f"{dist / 8:.3g}m · {len(rs)} runners · Class {cls or '?'} · ground {ground or 'not known'}" + (" (yours)" if going else "")]
     g = going5(ground)
     pars = {c: par(rows, c, cls, hcap and c != "B") for c in {cod, "H" if cod == "C" else "B"}}
+    if brief:
+        runs = horse_runs(rows, {r["horse_id"] for r in rs}, day)
+        return "\n".join([f"{clock(rc)} {course} · {name}", out[1], *short(rs, runs, st, {c: p for c, (p, _l) in pars.items()}, course, cod, dist)])
     out += ["", *track_times(rows, course, cod, dist, g), "", *similar(rows, course, cod, dist, g, cls), "",
             f"3. THE HORSES: own times against the usual winner of {pars[cod][1]}, {KIND[cod]} (ground, track, class and weight allowed for; best of last {RUNS} in two years)",
             *horses(rs, horse_runs(rows, {r["horse_id"] for r in rs}, day), {c: p for c, (p, _l) in pars.items()}, course, cod, dist), "", *pace_lines(rs, st, course)]
     return "\n".join(out)
 
 
-def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = "") -> str:
+def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = "", brief: bool = False) -> str:
     from .nhlive import clock
     from .rules import race_time_flags
-    rcs = [rc for rc in ownlive.cards(api, day) if course.lower() in str(rc.get("course") or "").lower() and "(AW)" not in str(rc.get("course")) and _code(str(rc.get("type") or "")) in KIND]
+    rcs = [rc for rc in ownlive.cards(api, day) if any(c.strip().lower() in str(rc.get("course") or "").lower() for c in course.split(",")) and "(AW)" not in str(rc.get("course")) and _code(str(rc.get("type") or "")) in KIND]
     rcs = sorted((rc for rc in rcs if not off or clock(rc) == off or clock(rc) == f"{(int(off.split(':')[0]) + 12) % 24:02d}:{off.split(':')[1]}"), key=clock)
     if not rcs:
         return f"No jumps race found at {course} {off} on {day}."
     db = sqlite3.connect(hist_path, timeout=120)
     print("  reading every race time since 2016", flush=True)
     rows = ready(race_time_flags(db, tracks=None, source="careers"))
-    print(f"  {len(rows)} races with a time that can be used, {sum(r['course'] == _clean(str(rcs[0].get('course'))) for r in rows)} of them here", flush=True)
-    out = [page(rows, rc, styles(db, [r["horse_id"] for r in ownlive.runners(rc)]), day, going) for rc in rcs]
+    print(f"  {len(rows)} races with a time that can be used, {sum(r['course'] in {_clean(str(rc.get('course'))) for rc in rcs} for r in rows)} of them here", flush=True)
+    out = [page(rows, rc, styles(db, [r["horse_id"] for r in ownlive.runners(rc)]), day, going, brief) for rc in rcs]
     db.close()
-    return "\n\n".join(out)
+    top = ["Times = seconds against the usual winner of a race like it, weight, ground and track allowed for. MINUS = QUICKER. ✔ pace suits, ✘ against it"] if brief else []
+    return "\n\n".join(top + out)

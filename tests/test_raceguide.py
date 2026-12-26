@@ -65,7 +65,7 @@ def test_one_page_from_our_own_times(tmp_path, capsys):
     tn = next(x for x in t.split("\n") if x.startswith("  Taunton"))
     assert "slower" in tn and 5.0 < float(tn.split("(")[1].split("s")[0]) < 8.0 and "Newbury" not in t.split("2. SIMILAR")[1].split("3. THE")[0]
     h = t.split("3. THE HORSES")[1].split("4. PACE")[0]
-    assert h.index("Quick") < h.index("Slow") and "No times: Newcomer" in h
+    assert h.index("Quick") < h.index("Slow") and "No times near this trip: Newcomer" in h
     q, s = (float(h.split(f"  {n}: best ")[1].split("s ")[0]) for n in ("Quick", "Slow"))
     assert abs(q - 4.8) < 1.3 and abs(s - 3.2) < 1.3 and "s quicker" in h.split("Quick: best")[1][:16] and "s slower" in h.split("Slow: best")[1][:16]
     assert "Quick: led" in t and "Slow: held up" in t and "Newcomer: not known" in t and "Has led before: Quick" in t
@@ -86,3 +86,22 @@ def test_weight_and_chase_debutants():
     assert abs(rg.secs(run, 0.0, 16.0, 158.0)) < 1e-9 and rg.secs(run, 0.0, 16.0, 148.0) < 0 < rg.secs(run, 0.0, 16.0, 168.0)      # less weight today = quicker
     t = rg.horses([{"horse_id": "x", "horse": "X", "lbs": "158"}], {"x": [run]}, {"C": 0.0, "H": 0.1}, "Kempton", "C", 16.0)
     assert "X (hurdles only): best 1.6s quicker" in t[0]
+
+
+def test_short_sheet_for_two_tracks(tmp_path):
+    p = str(tmp_path / "history.sqlite")
+    _world(p)
+    t = rg.run(p, Api(), DAY, "Kempton,Newbury", brief=True)
+    assert t.count("Maiden Hurdle") == 3 and "Newbury" in t and "MINUS = QUICKER" in t and "SIMILAR" not in t
+    k = t.split("12:45 Kempton")[1].split("Maiden Hurdle")[1]
+    q = next(x for x in k.split("\n") if x.startswith("  Quick: led"))
+    assert "best -4" in q and "last -4" in q and k.index("Quick") < k.index("Slow") and "Newcomer: not known \u00b7 no time near this trip" in k
+
+
+def test_a_two_mile_time_says_nothing_about_three_miles():
+    run = dict(speed=-1.0, lbs=158.0, code="C", course="Cork", day="2026-11-01", dist=17.0, going="Soft")
+    r = {"horse_id": "x", "horse": "X", "lbs": "158"}
+    assert rg.timed(r, {"x": [run]}, {"C": 0.0, "H": 0.0}, "C", 24.0)[0] == []
+    assert len(rg.timed(r, {"x": [run]}, {"C": 0.0, "H": 0.0}, "C", 18.0)[0]) == 0      # near enough, but 1 s/f quicker than the usual winner is a wrong time
+    assert len(rg.timed(r, {"x": [run | {"speed": -0.4}]}, {"C": 0.0, "H": 0.0}, "C", 18.0)[0]) == 1
+    assert "No times near this trip: X" in rg.horses([r], {"x": [run]}, {"C": 0.0, "H": 0.0}, "Kempton", "C", 24.0)[0]
