@@ -1625,6 +1625,12 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
         return
+    if "--placers" in sys.argv:  # Harry 27 Dec: 'a horse will rather win or be nowhere' - who gets placed more or less than its price says?
+        from . import placers, steam as _st26
+        print(f"*** {'2026 - the locked year' if _st26.FINAL else '2016-25 (2026 is locked away)'} ***")
+        print(placers.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--rank10" in sys.argv:  # Harry 27 Dec: 'I wanna make sure these 10 bets are the best they can possibly be'
         from . import rank10, steam as _st25
         print(f"*** {'2026 - the locked year' if _st25.FINAL else '2025 (2026 is locked away)'} ***")
@@ -3592,6 +3598,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--placers", action="store_true", help="rules: who gets placed more or less than its price says - good old form, win-or-nowhere, steady?")
     ap.add_argument("--rank10", action="store_true", help="rules: a better way to choose the ten Rule L bets a day than the biggest gap?")
     ap.add_argument("--seasoncheck", action="store_true", help="rules: rule L in the jumps season v the summer, and with ten bets a day at most")
     ap.add_argument("--nosend", action="store_true", help="ownlive: log the list, no Telegram message")
