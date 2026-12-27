@@ -1030,6 +1030,11 @@ def cmd_ownlive(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
     region = "IRE" if "--ire" in sys.argv else "GB"
+    if "--check" in sys.argv:  # Harry 27 Dec: is the live list doing what the test did? Nothing logged, changed or sent
+        from . import livecheck
+        print(livecheck.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")))
+        print("FINISHED")
+        return
     if "--learntick" in sys.argv:  # Harry 26 Dec: the tick on Rule L's lists - learnt once, then fixed
         from . import tick
         print(tick.learn(str(base / "history.sqlite"), base))
