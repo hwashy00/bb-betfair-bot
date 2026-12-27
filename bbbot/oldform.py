@@ -49,43 +49,43 @@ def dummy(E: np.ndarray, year: np.ndarray) -> np.ndarray:
     return out
 
 
-def report(d: dict, ours, new, fake, flag, b: dict, where: str) -> tuple[str, bool, bool, bool]:
-    """(text, price passed on GB's terms, bets passed on GB's terms, agrees on Ireland's terms). d: the year's runners; b: the 6pm prices."""
+def report(d: dict, ours, new, fake, flag, b: dict, where: str, name: str = "rule L+") -> tuple[str, bool, bool, bool]:
+    """fake / flag may be None: no dummy, no group to pick out. (text, price passed on GB's terms, bets passed on GB's terms, agrees on Ireland's terms). d: the year's runners; b: the 6pm prices."""
     held, bsp, race = halves(d["course"]), d["bsp"], d["race"]
     ok = ownsp.whole(d) & (np.minimum(ours, new) <= 21)
     err = lambda p: np.abs(np.log(p / np.maximum(bsp, 1.01)))  # noqa: E731
-    gain, luck = err(ours) - err(new), err(ours) - err(fake)
+    gain, luck = err(ours) - err(new), None if fake is None else err(ours) - err(fake)
     out = [f"{where}: {len(set(race))} races", "  1. HOW FAR FROM THE REAL SP? (20/1 or shorter)"]
     typical = lambda p, m: f"{np.exp(np.median(err(p)[m])) - 1:.1%}"  # noqa: E731
     close = []
-    for lab, m in (("test", ok & ~held), ("held-back", ok & held), ("both", ok), ("horses with the good old form", ok & flag)):
+    for lab, m in (("test", ok & ~held), ("held-back", ok & held), ("both", ok), *([] if flag is None else [("horses with the good old form", ok & flag)])):
         if m.sum() < 30:
             out.append(f"     {lab}: too few (n{int(m.sum())})")
             close.append(-1.0)
             continue
         close.append(float(gain[m].mean()))
-        out.append(f"     {lab}: rule L typically {typical(ours, m)} out, rule L+ {typical(new, m)} · average miss {'smaller' if close[-1] > 0 else 'BIGGER'} by "
-                   f"{abs(close[-1]) / err(ours)[m].mean():.2%} (give or take {give_take(gain[m], race[m]) / err(ours)[m].mean():.2%}; the dummy {luck[m].mean() / err(ours)[m].mean():+.2%}, n{int(m.sum())})")
+        out.append(f"     {lab}: rule L typically {typical(ours, m)} out, {name} {typical(new, m)} · average miss {'smaller' if close[-1] > 0 else 'BIGGER'} by "
+                   f"{abs(close[-1]) / err(ours)[m].mean():.2%} (give or take {give_take(gain[m], race[m]) / err(ours)[m].mean():.2%}{'' if luck is None else f'; the dummy {luck[m].mean() / err(ours)[m].mean():+.2%}'}, n{int(m.sum())})")
     sure = bool(ok.any() and close[2] > give_take(gain[ok], race[ok]))
-    real = bool(ok.any() and close[2] > luck[ok].mean())
+    real = luck is None or bool(ok.any() and close[2] > luck[ok].mean())
     at = {k: i for i, k in enumerate(zip(race, d["horse"]))}
     ix = np.array([at.get(k, -1) for k in zip(b["race"], b["horse"])])
     k = ix >= 0
     ix, best, sp, rc, won, hb = ix[k], b["best"][k], b["bsp"][k], b["race"][k], b["won"][k], halves(b["course"])[k]
     v, cap = value(best, sp), best <= MAXP
-    A, B, F = (cap & (best >= ownsp.EDGE * p[ix]) for p in (ours, new, fake))
+    A, B, F = (None if p is None else cap & (best >= ownsp.EDGE * p[ix]) for p in (ours, new, fake))
 
     def row(lab, m):
         half = lambda q: f"{v[q].mean():+.1%} (give or take {give_take(v[q], rc[q]):.1%}, n{int(q.sum())})" if q.sum() >= 30 else f"too few (n{int(q.sum())})"  # noqa: E731
         return f"     {lab}: {half(m)} · test {half(m & ~hb)} · held-back {half(m & hb)}" + (
             f" · went off shorter {(sp[m] < best[m]).mean():.0%} · {int(won[m].sum())} won v {(1 / sp[m]).sum():.1f} expected" if m.any() else "")
-    out += ["  2. THE BETS, worth against SP", row("RULE L as it is", A), row("RULE L+", B), row("the dummy", F), row("bets L+ ADDED", B & ~A), row("bets L+ TOOK OUT", A & ~B)]
+    out += ["  2. THE BETS, worth against SP", row("RULE L as it is", A), row(name.upper(), B), *([] if F is None else [row("the dummy", F)]), row(f"bets {name} ADDED", B & ~A), row(f"bets {name} TOOK OUT", A & ~B)]
     enough = all((B & h).sum() >= MIN_N and v[B & h].mean() > give_take(v[B & h], rc[B & h]) for h in (~hb, hb))
     better = [bool((A & h).any() and (B & h).any() and v[B & h].mean() >= v[A & h].mean()) for h in (~hb, hb)]
     price, bets = min(close[:2]) > 0 and sure and real, enough and all(better)
     agrees = close[2] > 0 and bool(A.any() and B.any() and v[B].mean() >= v[A].mean())
     yn = lambda x: "yes" if x else "NO"  # noqa: E731
-    out += [f"  closer to SP: test {yn(close[0] > 0)} · held-back {yn(close[1] > 0)} · by more than the give or take {yn(sure)} · closer than the dummy {yn(real)}",
+    out += [f"  closer to SP: test {yn(close[0] > 0)} · held-back {yn(close[1] > 0)} · by more than the give or take {yn(sure)}{'' if luck is None else f' · closer than the dummy {yn(real)}'}",
             f"  bets: hold up on their own {yn(enough)} · worth at least rule L's: test {yn(better[0])} · held-back {yn(better[1])}"]
     return "\n".join(out), price, bets, agrees
 
