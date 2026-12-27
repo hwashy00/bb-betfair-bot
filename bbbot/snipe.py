@@ -48,7 +48,7 @@ def gather(hist_path: str, base, year: int) -> dict:
     hist = sqlite3.connect(hist_path, timeout=60)
     old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()
     raw = sqlite3.connect(str(base / "odds10.sqlite"), timeout=60)
-    out: dict = {k: [] for k in ("race", "course", "day", "region", "ours", "bookie", "bsp", "won", "six", "any", "big")}
+    out: dict = {k: [] for k in ("race", "course", "day", "region", "ours", "bookie", "bsp", "won", "six", "any", "big", "main")}
     for region in ("GB", "IRE"):
         d = ownsp.table(hist_path, base, first=f"{year}-01-01", last=f"{year + 1}-01-01", region=region)
         ours = dict(zip(zip(d["race"], d["horse"]), ownsp.apply(ownlive.model(hist_path, base, region), d))) if len(d["race"]) else {}
@@ -66,7 +66,8 @@ def gather(hist_path: str, base, year: int) -> dict:
             line, at = exchange_line(json.loads(zlib.decompress(got[0]))) if got else [], night(datetime.fromisoformat(str(offs[k[0]])))
             j = bisect_right([t for t, _p in line], at) - 1
             row = (k[0], str(b["course"][i]), str(offs[k[0]])[:10], region, o, b["best"][i], b["bsp"][i], b["won"][i], line[j][1] if j >= 0 else np.nan,
-                   first_over(line, at, o) or np.nan, first_over(line, at, o * ownsp.EDGE) or np.nan)
+                   first_over(line, at, o) or np.nan, first_over(line, at, o * ownsp.EDGE) or np.nan,
+                   max((p for n, p in b["now"][i].items() if ownlive._KEY.get(n.lower().replace(" ", "")) and o * ownsp.EDGE <= p <= MAXP), default=np.nan))   # rule L's bet, if it is one
             for c, v in zip(out, row):
                 out[c].append(v)
     raw.close()
