@@ -180,3 +180,5 @@ Result: `--ltoexposed` NOT SHOWN (exposed +2.3%, unexposed -0.8%, both inside lu
 GOOD OLD FORM (`--forgotten`) passed its one go at 2026 (GB +8.2%, Ireland +5.7% more backed than same-priced horses); as a bet by itself it failed again. Now a 🔥 on
 rule L's list (`oldmark.py`, table `ownold`), set by `ownlive --tonight` and, for days already run, by `ownlive --score`. It never picks a bet. Judge once at 100 marked
 bets: worth more against SP than the rest, as they'd be paid (last two lines of `ownlive --score --today`).
+`rules --laid` (Harry's red flag, 27 Dec): rule L's bets that Betfair also has 25%+ too big at 6pm. 2025: +10.8% (264) v +23.8% (1,187), like with like -20.9% +-6.9%, worse on
+both halves, but officially TOO FEW (95 on one half, 100 needed). Harry agreed, before it was run, to open 2026 anyway as an exception: same rule, same pass mark, one go.
