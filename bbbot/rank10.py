@@ -57,11 +57,11 @@ def gather(hist_path: str, base, year: int, runs: dict, field: dict) -> dict:
     """Every handicapper 10%+ too big at a main bookie the night before, jumps season, GB and Ireland."""
     lo, hi = f"{year}-01-01", f"{year + 1}-01-01"
     f = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
-    at_ = {(r, h): x for r, h, *x in f.execute("SELECT race_id, horse_id, date, rating, days_off, cls FROM features WHERE hcap=1 AND code IN ('H','C') AND date >= ? AND date < ?", (lo, hi))}
+    at_ = {(r, h): x for r, h, *x in f.execute("SELECT race_id, horse_id, date, rating, days_off, cls, field FROM features WHERE hcap=1 AND code IN ('H','C') AND date >= ? AND date < ?", (lo, hi))}
     f.close()
     db = sqlite3.connect(hist_path, timeout=120)
     has = db.execute("SELECT 1 FROM sqlite_master WHERE name='cards'").fetchone()
-    out: dict = {k: [] for k in ("race", "course", "day", "best", "bsp", "won", "over", "X", "card")}
+    out: dict = {k: [] for k in ("race", "course", "day", "best", "bsp", "won", "over", "X", "card", "horse", "field")}
     for region in ("GB", "IRE"):
         d = ownsp.table(hist_path, base, first=lo, last=hi, region=region)
         ours = dict(zip(zip(d["race"], d["horse"]), ownsp.apply(ownlive.model(hist_path, base, region), d))) if len(d["race"]) else {}
@@ -80,10 +80,10 @@ def gather(hist_path: str, base, year: int, runs: dict, field: dict) -> dict:
             wind, yard = carded(raw[0], k[1], old[-1] if old else "") if raw else (False, False)
             row = (np.log(fx[0] / o), np.log(fx[0]), a == a and a >= CLEAR and unwon and low and off is not None and off <= FIT, region == "GB" and cls is not None and cls >= 8, region == "IRE",
                    fx[1], fx[2], wind, yard)
-            for c, v in zip(out, (k[0], str(b["course"][i]), day, fx[0], b["bsp"][i], b["won"][i], fx[0] / o, [float(v) for v in row], bool(raw))):
+            for c, v in zip(out, (k[0], str(b["course"][i]), day, fx[0], b["bsp"][i], b["won"][i], fx[0] / o, [float(v) for v in row], bool(raw), k[1], float(got[4] or 0))):
                 out[c].append(v)
     db.close()
-    kinds = dict(best=float, bsp=float, over=float, X=float, won=bool, card=bool)
+    kinds = dict(best=float, bsp=float, over=float, X=float, won=bool, card=bool, field=float)
     return {k: np.array(v, kinds.get(k, object)) for k, v in out.items()}
 
 
