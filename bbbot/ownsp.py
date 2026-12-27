@@ -147,15 +147,15 @@ def share(s: np.ndarray, ids: np.ndarray) -> np.ndarray:
     return e / np.bincount(ids, e)[ids]
 
 
-def fit(d: dict, rounds: int = 500) -> dict:
-    """Learn on 2016-23, level on 2024. The result is plain text and numbers, so it can be saved."""
+def fit(d: dict, rounds: int = 500, extra: tuple = ()) -> dict:
+    """Learn on 2016-23, level on 2024. The result is plain text and numbers, so it can be saved. extra = names of figures added on the end of X."""
     import lightgbm as lgb
     X, ids, ok = against_race(d["X"], d["ids"]), d["ids"], whole(d)
     q = np.where(d["bsp"] > 1, 1 / np.maximum(d["bsp"], 1.01), np.nan)
     lq = np.log(q)
     y = lq - (np.bincount(ids, np.nan_to_num(lq)) / np.bincount(ids))[ids]
     tr = ok & (d["year"] <= 2023)
-    names = BASE + ["hurdle"] + MORE + [f"{c} v the race" for c in OWN]
+    names = BASE + ["hurdle"] + MORE + list(extra) + [f"{c} v the race" for c in OWN]
     ds = lgb.Dataset(X[tr], label=np.clip(y[tr], -4, 4), params={"max_bin": 127, "verbose": -1})
     m = lgb.train({"objective": "l2", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 100, "feature_fraction": 0.6,
                    "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 5, "num_threads": 1, "verbose": -1, "seed": 7}, ds, rounds)
