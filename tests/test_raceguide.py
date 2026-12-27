@@ -119,3 +119,22 @@ def test_times_are_read_once_a_day(tmp_path, capsys):
     assert rg.run(p, Api(), DAY, "Kempton", brief=True) == a and "reading every" not in capsys.readouterr().out
     (tmp_path / "racetimes.pkl").write_bytes(b"half")
     assert rg.run(p, Api(), DAY, "Kempton", brief=True) == a and "reading every" in capsys.readouterr().out
+
+
+def test_last_seven_times(tmp_path):
+    p = str(tmp_path / "history.sqlite")
+    _world(p)
+    t = rg.run(p, Api(), DAY, "Kempton", "12:45", last=True)
+    q = t.split("  Quick: ")[1].split("\n")
+    assert q[0].startswith("led") and "won 1 of these: 1 in a quick race" in q[0] and q[1].startswith("    WON -4") and "Taunton* 2m, soft, Jul 25" in q[1]
+    assert "  Slow: held up \u00b7 no wins in these\n    2nd +3" in t and "Newbury 2m, good" in t and "Newcomer: not known \u00b7 no times" in t
+
+
+def test_last_seven_are_newest_first_and_never_stretched():
+    rows = [dict(code="C", cls=3, hcap=True, speed=0.0)] * 30
+    run = lambda k, **z: dict(speed=0.1, race=0.5, lbs=158.0, code="C", cls=3, hcap=True, course="Wetherby", day=f"2026-0{9 - k}-01", dist=16.0, going="Good", pos="1") | z  # noqa: E731
+    rs = [{"horse_id": "x", "horse": "X", "lbs": "158"}]
+    out = rg.lastruns(rs, {"x": [run(0), run(1, dist=24.0, race=-0.5, pos="2"), run(2, speed=-0.9, race=0.0), *[run(3)] * 6]}, {}, rows, 3, True, "Wetherby", "C")
+    assert len(out) == 9 and "won 6 of these: 5 in a slow race, 1 in a normal race" in out[1]
+    assert out[2].startswith("    WON +1.6 \u00b7 Wetherby* 2m, good, Sep 26 \u00b7 slow race") and out[3].startswith("    2nd +2.4 ") and "3m" in out[3] and "quick race" in out[3]
+    assert "too quick to trust" in out[4]

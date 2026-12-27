@@ -30,6 +30,7 @@ from .missed import _num
 from .rules import LB_SPF
 
 RECENT, RUNS, NEAR = 730, 6, 0.6
+LAST, SLOW, ODD = 7, 0.15, 0.4   # --last7: runs shown; s/f the winner was off the usual one for its class to call the race slow or quick; quicker than this is hard to believe
 TRIP, WILD = 0.15, 0.6      # a run only counts if its trip was within 15% of today's (a 2m time stretched to 3m gave "18.4s quicker" on 26 Dec)...
 # ...and it wasn't 0.6 s/f+ quicker than the usual winner: nothing is that good, so the time or the day's ground is wrong
 SAYS = {"F": "led", "P": "handy", "M": "midfield", "H": "held up"}
@@ -107,7 +108,7 @@ def horse_runs(rows: list[dict], ids: set, day: str) -> dict:
                 if x.get("horse_id") in ids:
                     t = _num(x.get("time"))
                     if t and t >= r["time"] - 0.5:
-                        out[x["horse_id"]].append(dict(day=str(r["day"])[:10], course=r["course"], code=r["code"], dist=r["dist"], cls=r["cls"], going=r["going"], pos=x.get("position"),
+                        out[x["horse_id"]].append(dict(day=str(r["day"])[:10], course=r["course"], code=r["code"], dist=r["dist"], cls=r["cls"], going=r["going"], pos=x.get("position"), hcap=r["hcap"], race=r["speed"],
                                                        speed=r["speed"] + t / r["dist"] - r["spf"], lbs=_num(x.get("weight_lbs"))))
     for v in out.values():
         v.sort(key=lambda z: z["day"], reverse=True)
@@ -194,7 +195,36 @@ def short(rs: list[dict], runs: dict, st: dict, pars: dict, course: str, cod: st
     return [f"  PACE: {WHAT[pc]}" if pc else "  PACE: too many haven't run enough to call it", *[x[-1] for x in sorted(lines, key=lambda x: x[:3])]]
 
 
-def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief: bool = False, every: bool = False) -> str:
+def lastruns(rs: list[dict], runs: dict, st: dict, rows: list[dict], cls, hcap: bool, course: str, cod: str) -> list[str]:
+    """Harry 27 Dec: 'record each runner's last 6/7 times'. Every horse's last 7 timed jumps runs, any track, newest first. Seconds against the usual winner of a race
+    like today's, over the trip it ran that day (never stretched to another trip), with today's weight. A race is slow or quick by its WINNER, for its own class."""
+    use = {r["horse_id"]: usual([dict(style=s) for s in st.get(r["horse_id"], [])]) for r in rs}
+    pc, shp, here = pace(list(use.values())), 0 if kind(course) == "sharp" else 1, kind(course)
+    now = {c: par(rows, c, cls, hcap and c != "B")[0] for c in KIND}
+    own: dict = {}
+    out = [f"  PACE: {WHAT[pc]}" if pc else "  PACE: too many haven't run enough to call it"]
+    for r in rs:
+        k, seen, lbs = use[r["horse_id"]], st.get(r["horse_id"], []), _num(r.get("lbs") or r.get("weight_lbs"))
+        fit = GRID[pc][shp][k] if pc and k else 0
+        lines, won = [], defaultdict(int)
+        for x in runs.get(r["horse_id"], [])[:LAST]:
+            key = (x["code"], x["cls"], x["hcap"])
+            if key not in own:
+                own[key] = par(rows, *key)[0]
+            v = x["race"] - own[key]
+            how = "slow race" if v > SLOW else "quick race" if v < -SLOW else "normal race"
+            s, pos = secs(x, now[x["code"]], x["dist"], lbs), str(x["pos"] or "?")
+            won[how] += pos == "1"
+            pl = pos if not pos.isdigit() else "WON" if pos == "1" else pos + {"2": "nd", "3": "rd"}.get(pos, "th")
+            lines.append(f"    {pl} {'-' if s < 0 else '+'}{abs(s):.1f}{' (too quick to trust)' if s < -ODD * x['dist'] else ''} · {x['course']}{'*' if kind(x['course']) == here else ''} {x['dist'] / 8:.3g}m"
+                         f"{'' if x['code'] == cod else ' ' + KIND[x['code']]}, {str(x['going']).split(',')[0].split('(')[0].strip().lower() or '?'}, {date.fromisoformat(x['day']):%b %y} · {how}")
+        out.append(f"  {r.get('horse')}: {SAYS[k] if k else SAYS[seen[0]] + '?' if seen else 'not known'}{' ✔' if fit > 0 else ' ✘' if fit < 0 else ''}"
+                   + (f" · won {sum(won.values())} of these: {', '.join(f'{n} in a {h}' for h, n in won.items() if n)}" if sum(won.values()) else " · no wins in these" if lines else " · no times"))
+        out += lines
+    return out
+
+
+def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief: bool = False, every: bool = False, last: bool = False) -> str:
     course, cod, dist = _clean(str(rc.get("course") or "")), _code(str(rc.get("type") or "")), ownlive._dist(rc)
     name, rs = str(rc.get("race_name") or ""), ownlive.runners(rc)
     m = re.search(r"(\d)", str(rc.get("race_class") or rc.get("class") or ""))
@@ -203,6 +233,8 @@ def page(rows: list[dict], rc: dict, st: dict, day: str, going: str = "", brief:
     out = [f"{'=' * 34}\n{clock(rc)} {course} · {name}", f"{dist / 8:.3g}m · {len(rs)} runners · Class {cls or '?'} · ground {ground or 'not known'}" + (" (yours)" if going else "")]
     g = going5(ground)
     pars = {c: par(rows, c, cls, hcap and c != "B") for c in {cod, "H" if cod == "C" else "B"}}
+    if last:
+        return "\n".join([f"{clock(rc)} {course} · {name}", out[1], *lastruns(rs, horse_runs(rows, {r["horse_id"] for r in rs}, day), st, rows, cls, hcap, course, cod)])
     if brief:
         runs = horse_runs(rows, {r["horse_id"] for r in rs}, day)
         return "\n".join([f"{clock(rc)} {course} · {name}", out[1], *short(rs, runs, st, {c: p for c, (p, _l) in pars.items()}, course, cod, dist, every)])
@@ -234,7 +266,7 @@ def load(hist_path: str, db, day: str) -> list[dict]:
     return rows
 
 
-def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = "", brief: bool = False, every: bool = False) -> str:
+def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = "", brief: bool = False, every: bool = False, last: bool = False) -> str:
     from .nhlive import clock
     rcs = [rc for rc in ownlive.cards(api, day) if any(c.strip().lower() in str(rc.get("course") or "").lower() for c in course.split(",")) and "(AW)" not in str(rc.get("course")) and _code(str(rc.get("type") or "")) in KIND]
     rcs = sorted((rc for rc in rcs if not off or clock(rc) == off or clock(rc) == f"{(int(off.split(':')[0]) + 12) % 24:02d}:{off.split(':')[1]}"), key=clock)
@@ -243,8 +275,11 @@ def run(hist_path: str, api, day: str, course: str, off: str = "", going: str = 
     db = sqlite3.connect(hist_path, timeout=120)
     rows = load(hist_path, db, day)
     print(f"  {len(rows)} races with a time that can be used, {sum(r['course'] in {_clean(str(rc.get('course'))) for rc in rcs} for r in rows)} of them here", flush=True)
-    out = [page(rows, rc, styles(db, [r["horse_id"] for r in ownlive.runners(rc)]), day, going, brief, every) for rc in rcs]
+    out = [page(rows, rc, styles(db, [r["horse_id"] for r in ownlive.runners(rc)]), day, going, brief, every, last) for rc in rcs]
     db.close()
     top = ["Times = seconds against the usual winner of a race like it, weight, ground and track allowed for. MINUS = QUICKER. ✔ pace suits, ✘ against it"
            + ("" if every else ". ONLY RUNS AT THE SAME SORT OF TRACK COUNT")] if brief else []
+    if last:
+        top = ["EACH HORSE'S LAST 7 TIMED RUNS, newest first (up to two years). Seconds against the usual winner of a race like today's, with today's weight, ground and track allowed for. MINUS = QUICKER. "
+               "* = same sort of track. slow / quick race = how the WINNER's time compared with others in its class. Pulled up, fell or no time that day: not shown"]
     return "\n\n".join(top + out)
