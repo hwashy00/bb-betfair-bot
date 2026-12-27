@@ -1608,6 +1608,12 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
         return
+    if "--todayweight" in sys.argv:  # Harry 27 Dec: times after TODAY'S weight, at the night-before price
+        from . import steam as _st20, weightnow
+        print(f"*** {'2026 - the locked year' if _st20.FINAL else '2025 (2026 is locked away)'} ***")
+        print(weightnow.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--patterns" in sys.argv:  # Harry 25 Dec: every handicapper that got backed - what's the pattern?
         from . import patterns, steam as _st19
         print(f"*** learnt on GB handicaps 2025-26 · exam: IRELAND {'2026 - the locked year' if _st19.FINAL else '2025 (2026 is locked away)'} ***")
@@ -3528,6 +3534,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--todayweight", action="store_true", help="rules: times after today's weight, at the night-before price")
     ap.add_argument("--patterns", action="store_true", help="rules: jumps handicaps - what do the horses that get backed have in common? pairs too; tried in Ireland")
     ap.add_argument("--atoff", action="store_true", help="rules: back at Betfair SP when it is 10-50%% above our own price")
     ap.add_argument("--getsbacked", action="store_true", help="rules: jumps non-handicaps - what gets backed between the night before and SP? learnt in GB, tried in Ireland")
