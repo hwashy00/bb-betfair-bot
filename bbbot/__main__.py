@@ -1608,6 +1608,12 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
         return
+    if "--forgottenwhy" in sys.argv:  # Harry 27 Dec: is it the good old form, or just being out of form?
+        from . import forgotten
+        print("*** 2025 only (2026 stays locked) ***")
+        print(forgotten.run_why(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--forgotten" in sys.argv:  # Harry 27 Dec: ran close to a horse that's become a good one, beaten since, now fit - does the bookies' price forget it?
         from . import steam as _st21, forgotten
         print(f"*** {'2026 - the locked year' if _st21.FINAL else '2025 (2026 is locked away)'} ***")
@@ -3540,6 +3546,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--forgottenwhy", action="store_true", help="rules --forgotten: horses beaten since, with the good old form against without")
     ap.add_argument("--forgotten", action="store_true", help="rules: good form from further back that has worked out since, at the night-before price")
     ap.add_argument("--todayweight", action="store_true", help="rules: times after today's weight, at the night-before price")
     ap.add_argument("--patterns", action="store_true", help="rules: jumps handicaps - what do the horses that get backed have in common? pairs too; tried in Ireland")

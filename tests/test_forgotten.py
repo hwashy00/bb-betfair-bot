@@ -32,8 +32,19 @@ def test_ability_reads_only_what_was_known_and_never_the_last_race():
     assert a(runs=won)[1] is False                                     # it has won since, so nobody forgot it
 
 
-def _world(tmp, edge):
-    """One horse in seven ran close to a later winner two runs back. It goes off `edge` shorter than its night-before price."""
+def test_out_of_form_is_the_same_rules_without_the_ability():
+    runs = {"k": [_r("2025-03-10", "a", btn=3.0, mark=100), _r("2025-05-01", "b", btn=20.0, mark=98)], "o": [_r("2025-03-10", "a", True)]}
+    field = {"a": ["k", "o"], "b": ["k"]}
+    assert fg.out_of_form("k", "2025-06-01", 98, runs, field) == (True, True)
+    assert fg.out_of_form("k", "2025-06-01", 101, runs, field) == (False, False)            # mark has gone up
+    assert fg.out_of_form("k", "2025-06-01", None, runs, field) == (False, False)
+    assert fg.out_of_form("k", "2025-06-01", 98, {**runs, "o": [*runs["o"], _r("2025-05-20", "z", True)]}, field) == (True, False)   # it worked out
+    assert fg.out_of_form("k", "2025-06-01", 98, {**runs, "k": [runs["k"][0], _r("2025-05-01", "b", True)]}, field) == (False, False)
+
+
+def _world(tmp, edge, also=0.0):
+    """One horse in seven ran close to a later winner two runs back. It goes off `edge` shorter than its night-before price.
+    Another has the same record, but the horse it ran close to never won again; that one goes off `also` shorter."""
     f, h = _files(tmp)
     raw = sqlite3.connect(tmp / "odds10.sqlite")
     raw.execute("CREATE TABLE raw10 (race_id TEXT, horse_id TEXT, raw BLOB)")
@@ -59,8 +70,12 @@ def _world(tmp, edge):
                 ran(rid + "b", star, 1, 0, 130)
                 race(rid + "c", ago(30), reg, c)
                 ran(rid + "c", hid, 6, 25, 80, 100)
+                race(rid + "e", ago(210), reg, c)
+                ran(rid + "e", f"{rid}_dud", 1, 0, 100)
+                ran(rid + "e", f"{rid}_1", 2, 3, 98, 100)
+                ran(rid + "c", f"{rid}_1", 7, 40, 80, 100)
                 s, good = r.normal(0, 0.5, 7), np.zeros(7)
-                good[0] = edge
+                good[0], good[1] = edge, also
                 sp, bookie = 1 / ownsp.share(s + good + r.normal(0, 0.15, 7), np.zeros(7, int)), 1 / (ownsp.share(s, np.zeros(7, int)) * 1.12)
                 for j in range(7):
                     ran(rid, f"{rid}_{j}", j + 1, j, 100, 100)
@@ -88,3 +103,16 @@ def test_passes_only_when_the_bookies_forget(tmp_path, monkeypatch):
         assert not sqlite3.connect(p).execute("SELECT 1 FROM sqlite_master WHERE name='lock_opens'").fetchone()
     monkeypatch.setattr(steam, "FINAL", True)
     assert "opened for the first time" in fg.run(p, tmp_path / name)
+
+
+def test_why_tells_the_old_form_from_just_being_out_of_form(tmp_path, monkeypatch):
+    monkeypatch.setattr(ownlive, "model", lambda *_a: {})
+    monkeypatch.setattr(ownsp, "apply", lambda m, d: np.full(len(d["race"]), 6.0))
+    monkeypatch.setattr(steam, "FINAL", True)                                                # even then it stays on 2025 and opens nothing
+    for name, edge, also, ends in (("form", 0.6, 0.0, "YES IN GB, AND IRELAND AGREES"), ("both", 0.5, 0.5, "NO, being out of form does it")):
+        (tmp_path / name).mkdir()
+        _world(tmp_path / name, edge, also)
+        p = str(tmp_path / name / "history.sqlite")
+        t = fg.run_why(p, tmp_path / name)
+        assert t.endswith(ends) and "GB HANDICAPS 2025" in t, t
+        assert not sqlite3.connect(p).execute("SELECT 1 FROM sqlite_master WHERE name='lock_opens'").fetchone()

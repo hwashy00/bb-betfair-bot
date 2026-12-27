@@ -14,7 +14,13 @@ JUDGED, written down before running, on GB 2025, best price at 6pm, 20/1 or shor
      overall by more than the give or take.
   B. IS IT A BET BY ITSELF? Worth over 0 against SP by more than the give or take on both halves, 100+ on each.
 Then IRELAND 2025 has to agree (the same thing above 0). A pass on A alone only makes it a reason for the price; rule L's bets stay as they are.
-2026 is opened once (BB_FINAL=1), only after a pass."""
+2026 is opened once (BB_FINAL=1), only after a pass.
+
+RESULT 2025: A passed in GB (+10.6%) and Ireland (+11.0%), B failed (+0.3%, -9.7%). But it never looked at horses beaten since WITHOUT the ability.
+WHY (--forgottenwhy, 27 Dec, written down before running; a check on the 2025 pass, 2026 not opened): is it the good old form, or are the bookies just
+too big on anything out of form? Same conditions 2, 3 and 4 for both; one lot has the ability (1), the other hasn't.
+  JUDGED: the ones with it shorten more than the ones without, against others at the same price, on both halves of the GB tracks (100+ of each on each)
+  and overall by more than the give or take. Then Ireland has to agree (above 0)."""
 from __future__ import annotations
 
 import sqlite3
@@ -115,8 +121,58 @@ def report(b: dict, A_: np.ndarray, forgot: np.ndarray, low: np.ndarray, fit: np
     return "\n".join(txt), A, B, more, worth
 
 
-def run(hist_path: str, base) -> str:
-    y = 2026 if steam.FINAL else 2025
+def out_of_form(horse: str, day: str, mark, runs: dict, field: dict) -> tuple[bool, bool]:
+    """(passes 2 and 3 on some finished run in the last year that wasn't its last; ran close to somebody that day but none of them has won since)"""
+    since = (date.fromisoformat(day) - timedelta(days=YEAR)).isoformat()
+    past = [r for r in runs.get(horse, ()) if r[0] < day]
+    pool = cold = False
+    if not mark or mark != mark:
+        return False, False
+    for i, (d, rid, _won, done, btn, _rpr, then) in enumerate(past[:-1]):
+        if d < since or not done or btn is None or any(r[2] for r in past[i + 1:]) or (then and mark > then):
+            continue
+        pool = True
+        close = []
+        for o in field.get(rid, ()):
+            there = next((x for x in runs[o] if x[1] == rid), None) if o != horse else None
+            if there and there[3] and there[4] is not None and btn - there[4] <= NEAR:
+                close.append(any(x[2] for x in runs[o] if d < x[0] < day))
+        cold |= bool(close) and not any(close)
+    return pool, cold
+
+
+def why(b: dict, J: np.ndarray, pool: np.ndarray, cold: np.ndarray, ours: np.ndarray, where: str) -> tuple:
+    """(text, YES/NO/None = too few, how much more the ones with the ability shorten). J is always part of the pool."""
+    x, _ok = patterns.moved(b)
+    held, race, best, bsp = halves(b["course"]), b["race"], b["best"], b["bsp"]
+    ok, v = best <= MAXP, value(best, bsp)
+    has, not_ = J & ok, pool & ~J & ok
+    L = ~np.isnan(ours) & (best >= ownsp.EDGE * np.nan_to_num(ours, nan=1e9))
+
+    def row(lab, m):
+        if m.sum() < 30:
+            return f"  {lab}: too few (n{int(m.sum())})"
+        return (f"  {lab} (n{int(m.sum())})\n     v same-priced horses {x[m].mean():+.1%} (give or take {give_take(x[m], race[m]):.1%}) · went off shorter {(bsp[m] < best[m]).mean():.0%}"
+                f" · worth v SP {v[m].mean():+.1%} (give or take {give_take(v[m], race[m]):.1%}) · middle price {np.median(best[m]):.1f} · {int(b['won'][m].sum())} won v {(1 / bsp[m]).sum():.1f} expected")
+    gaps, few = [], False
+    for h in (~held, held, np.ones(len(x), bool)):
+        p, q = has & h, not_ & h
+        few |= min(p.sum(), q.sum()) < MIN_N
+        gaps.append((float(x[p].mean() - x[q].mean()), float(np.hypot(give_take(x[p], race[p]), give_take(x[q], race[q])))) if min(p.sum(), q.sum()) >= 30 else (np.nan, np.nan))
+    yes = None if few else bool(min(g for g, _s in gaps[:2]) > 0 and gaps[2][0] > gaps[2][1])
+    say = "TOO FEW" if yes is None else "YES" if yes else "NO"
+    txt = [where, row("HORSE 1: out of form, WITH the good old form", has), row("HORSE 2: out of form, WITHOUT it", not_),
+           f"  Horse 1 shortens more? {say} · by: test {gaps[0][0]:+.1%} · held-back {gaps[1][0]:+.1%} · both {gaps[2][0]:+.1%} (give or take {gaps[2][1]:.1%})",
+           "  TO LOOK AT ONLY", row("  Horse 2, ran close to one but none of them has won since", not_ & cold), row("  rule L's bets, Horse 1", has & L), row("  rule L's bets, Horse 2", not_ & L)]
+    return "\n".join(txt), yes, gaps[2][0]
+
+
+def run_why(hist_path: str, base) -> str:
+    return run(hist_path, base, check=True)
+
+
+def run(hist_path: str, base, check: bool = False) -> str:
+    y = 2025 if check else 2026 if steam.FINAL else 2025
     lo, hi = f"{y}-01-01", f"{y + 1}-01-01"
     print("  every jumps run and what each horse did next", flush=True)
     db = sqlite3.connect(hist_path, timeout=120)
@@ -135,7 +191,7 @@ def run(hist_path: str, base) -> str:
         b = bspguess.load(hist_path, base, y, region=region)[0]
         if not b or len(b["bsp"]) < 200:
             out.append(f"{where}: not enough night-before prices")
-            res.append((None, None, np.nan, np.nan))
+            res.append((None, np.nan) if check else (None, None, np.nan, np.nan))
             continue
         keys = list(zip(b["race"], b["horse"]))
         got, fit, own = [], [], []
@@ -145,10 +201,23 @@ def run(hist_path: str, base) -> str:
             fit.append(off is not None and off <= FIT)
             mine = [r[5] for r in runs.get(k[1], ()) if r[0] < day and r[5]][-6:]
             own.append(max(mine) - mark if mine and mark else np.nan)
+        if check:
+            pl = [out_of_form(k[1], now.get(k, (lo, None, None))[0], now.get(k, (lo, None, None))[1], runs, field) for k in keys]
+            J = np.array([np.nan_to_num(g[0], nan=-99) >= CLEAR and g[1] and g[2] for g in got], bool) & np.array(fit, bool)
+            t, *r = why(b, J, np.array([p for p, _c in pl], bool) & np.array(fit, bool), np.array([c for _p, c in pl], bool),
+                        np.array([at.get(k, np.nan) for k in keys], float), where)
+            out.append(t)
+            res.append(tuple(r))
+            continue
         t, *r = report(b, np.array([g[0] for g in got], float), np.array([g[1] for g in got], bool), np.array([g[2] for g in got], bool), np.array(fit, bool),
                        np.array(own, float), np.array([at.get(k, np.nan) for k in keys], float), where)
         out.append(t)
         res.append(tuple(r))
+
+    if check:
+        g, ire = res[0][0], res[1][1]
+        return "\n\n".join(out + ["JUDGED: is it the good old form that gets them backed? " + ("TOO FEW" if g is None else "NO, being out of form does it" if not g else "YES IN GB, " + (
+            "but too few in Ireland to say" if ire != ire else "AND IRELAND AGREES" if ire > 0 else "but Ireland doesn't back it up"))])
 
     def fin(i):
         g, ire = res[0][i], res[1][i + 2]
