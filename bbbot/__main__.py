@@ -1608,6 +1608,12 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
         return
+    if "--bigprices" in sys.argv:  # Harry 27 Dec: 'taking night before prices i think its okay to take up to 30/1' - rule L's 20/1 to 30/1 shots on their own
+        from . import bigprices, steam as _st24
+        print(f"*** {'2026 - the locked year' if _st24.FINAL else '2025 (2026 is locked away)'} ***")
+        print(bigprices.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--classmodels" in sys.argv:  # Harry 27 Dec: 'we need different models for different grade of race' - each against rule L in its own grade
         from . import classmodels, steam as _st23
         print(f"*** {'2026 - the locked year' if _st23.FINAL else '2025 (2026 is locked away)'} ***")
@@ -3558,6 +3564,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--bigprices", action="store_true", help="rules: rule L's bets over 20/1 and up to 30/1, on their own")
     ap.add_argument("--classmodels", action="store_true", help="rules: separate models for Class 4-5, Class 2-3 and Class 1 v rule L in the same races")
     ap.add_argument("--oldform", action="store_true", help="rules: rule L taught the good old form (forgotten.py) v rule L as it is")
     ap.add_argument("--forgottenwhy", action="store_true", help="rules --forgotten: horses beaten since, with the good old form against without")
