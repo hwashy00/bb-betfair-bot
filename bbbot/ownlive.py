@@ -262,6 +262,22 @@ def every_price(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+def settle(hist, api) -> list[str]:
+    """Fetch the results of logged days the evening job hasn't got to yet, today included. Not marked as done: the evening job still fetches
+    them again once the ratings are in."""
+    db, days = hist.db, set()
+    for tab in TAB.values():
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (tab,)).fetchone():
+            days |= {d for d, in db.execute(f"SELECT DISTINCT day FROM {tab} WHERE bet=1 AND day <= ?", (date.today().isoformat(),))}
+    got = []
+    for d in sorted(days - {r[0] for r in db.execute("SELECT day FROM days")}):
+        try:
+            got.append(f"{d}: {hist.fetch_day(api, d, mark=False)} results")
+        except Exception as e:  # noqa: BLE001 - no results just means the tally waits
+            got.append(f"{d}: couldn't fetch the results ({e})")
+    return got
+
+
 def score(hist, region: str = "GB", pick=None, label: str = "", only=None) -> str:
     """The tally: price taken against Betfair SP. pick(prices, ours): the price to score instead of the one logged (None = no bet). only: just these (day, race_id, horse_id)."""
     db = hist.db

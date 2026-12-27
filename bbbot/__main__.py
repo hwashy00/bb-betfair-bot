@@ -1037,6 +1037,8 @@ def cmd_ownlive(cfg: Config) -> None:
         return
     if "--score" in sys.argv:
         from . import nhlive, tick
+        for x in ownlive.settle(h, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")):
+            print(" ", x)
         print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + tick.score(h, region) + ownlive.clock_score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())

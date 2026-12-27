@@ -204,3 +204,29 @@ def test_the_clock_is_only_a_mark(tmp_path, monkeypatch):
     assert "6 waiting for results" in ownlive.score(h)
     a, b = ownlive.clock_score(h, "GB").strip("\n").split("\n")
     assert "quickest two" in a and "2 waiting" in a and "the rest" in b and "4 waiting" in b
+
+
+def test_the_tally_fetches_results_the_evening_job_hasnt_got_yet(tmp_path):
+    from datetime import date, timedelta
+    h = _db(tmp_path / "history.sqlite", [])
+    y, t, m = ((date.today() + timedelta(days=k)).isoformat() for k in (-1, 0, 1))
+    row = dict(race="r", hid="h0", horse="Horse 0", course="Taunton", off="1:00", ours=5.0, best=8.0, bookie="Coral", main={"Coral": 8.0}, bet=True, whole=True)
+    for d in (y, t, m):
+        ownlive.log(h.db, [row | {"day": d, "race": "r" + d}], "GB")
+    asked = []
+
+    class Results:
+        def _get(self, path, **k):
+            asked.append((path, k.get("start_date")))
+            d = k.get("start_date") or t
+            return {"results": [{"race_id": "r" + d, "date": d, "runners": [{"horse": "Horse 0", "horse_id": "h0", "position": "1"}]}]}
+    assert len(ownlive.settle(h, Results())) == 2 and asked == [("/v1/results", y), ("/v1/results/today", None)]      # never tomorrow
+    assert not h.db.execute("SELECT 1 FROM days WHERE day IN (?,?)", (y, t)).fetchone()                                # so the evening job fetches them again
+    pricelog.ensure(h.db)
+    h.db.execute("INSERT INTO bspall VALUES (?,?,?,?,'Taunton','',?)", (y, "m", 1, "Horse 0", 4.0))
+    assert "SO FAR: 1 of 100 bets · worth +100.0%" in ownlive.score(h)
+
+    class Broken:
+        def _get(self, *_a, **_k):
+            raise OSError("down")
+    assert "couldn't fetch" in ownlive.settle(h, Broken())[0]
