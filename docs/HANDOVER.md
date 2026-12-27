@@ -173,3 +173,6 @@ In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair 
 Tried on 2025 and not used: `rules --rank10` (other ways of picking the 10), `--placers` / `--eachway` (win only is worth more), `--snipe` (Betfair the night
 before v our price: anything higher -6.4%, 25%+ higher +2.2%, inside luck). `tennismodel --opening` (Challengers v Pinnacle's early prices) failed at 8am;
 its September-December 2026 is unopened.
+`ownlive --check` (27 Dec): live list put through the test's machinery. Bookie prices match; our price within 5% for 83% (bar was 85%), no lean either way; the
+test's own bets on 26-27 Dec did just as badly (-1.4% v -0.1% live), so no fault behind the slow start. Paper until 100 counted bets.
+`rules --ltoexposed`: last-time winners, exposed v unexposed, 2016-24; 2025 and 2026 not opened for it. (`--lto`, 20 Dec, had all of them together: 1-3% overbet.)

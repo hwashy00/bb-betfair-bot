@@ -1634,6 +1634,11 @@ def cmd_rules(cfg: Config) -> None:
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
         return
+    if "--ltoexposed" in sys.argv:  # Harry 27 Dec: last-time-out winners - 'the rule is different for unexposed types'
+        from . import ltoexposed
+        print(ltoexposed.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--snipe" in sys.argv:  # Harry 27 Dec: our price against Betfair exchange the night before - bet anything higher, £5 a horse
         from . import snipe, steam as _st28
         print(f"*** {'2026 - the locked year' if _st28.FINAL else '2025 (2026 is locked away)'} ***")
@@ -3619,6 +3624,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--ltoexposed", action="store_true", help="rules: last-time-out winners, exposed v unexposed (handicap hurdles 2016-24)")
     ap.add_argument("--snipe", action="store_true", help="rules: our own price against Betfair exchange the night before")
     ap.add_argument("--eachway", action="store_true", help="rules: rule L's ten a day, win only against each way")
     ap.add_argument("--placers", action="store_true", help="rules: who gets placed more or less than its price says - good old form, win-or-nowhere, steady?")
