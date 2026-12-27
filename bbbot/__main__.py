@@ -1044,9 +1044,15 @@ def cmd_ownlive(cfg: Config) -> None:
         from . import nhlive, tick
         for x in ownlive.settle(h, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")):
             print(" ", x)
+        from . import oldmark
+        try:  # the 🔥: any logged race that has been run and isn't marked yet
+            if oldmark.missing(h.db):
+                oldmark.mark(h.db, (rc for _d2, rc in h.races()))
+        except Exception as e:  # noqa: BLE001 - only a mark: the score goes on without it
+            print(f"  no 🔥 marks: {e}")
         if "--today" in sys.argv:  # Harry 27 Dec: 'score today's bets' - each one, then both tallies
             print(ownlive.daysheet(h, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), _d.today().isoformat())))
-            print("\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + "\n\n" + ownlive.paid_line(ownlive.paid(h), "AS YOU'D BE PAID SO FAR, GB AND IRELAND") + "\nFINISHED")
+            print("\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + "\n\n" + ownlive.paid_line(ownlive.paid(h), "AS YOU'D BE PAID SO FAR, GB AND IRELAND") + "\n" + oldmark.score(h) + "\nFINISHED")
             return
         print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + tick.score(h, region) + ownlive.clock_score(h, region))
         return
@@ -1057,11 +1063,21 @@ def cmd_ownlive(cfg: Config) -> None:
         return
     if "--tonight" in sys.argv:  # Harry 27 Dec: one message, GB and Ireland together, 10 at most (cron runs it after both lists are logged with --nosend)
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+        from . import oldmark
+        try:  # the 🔥 goes on once both lists are logged; the message goes out without it if this fails
+            print(f"  🔥 {oldmark.mark(h.db, ownlive.cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, '/tmp'), day))} races checked for good old form", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"  no 🔥 tonight: {e}", flush=True)
+        try:
+            fire = "\n\n" + oldmark.score(h)
+        except Exception as e:  # noqa: BLE001
+            fire = ""
+            print(f"  no 🔥 score: {e}", flush=True)
         try:
             txt = ownlive.tonight(h.db, day)
             print(txt)
             if "--preview" not in sys.argv:
-                ownlive.post(txt + "\n\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE"), note.send)
+                ownlive.post(txt + "\n\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + fire, note.send)
             print("FINISHED")
         except Exception as e:  # noqa: BLE001
             log.exception("ownlive --tonight")

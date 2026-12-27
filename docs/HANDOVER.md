@@ -176,3 +176,7 @@ its September-December 2026 is unopened.
 `ownlive --check` (27 Dec): live list put through the test's machinery. Bookie prices match; our price within 5% for 83% (bar was 85%), no lean either way; the
 test's own bets on 26-27 Dec did just as badly (-1.4% v -0.1% live), so no fault behind the slow start. Paper until 100 counted bets.
 `rules --ltoexposed`: last-time winners, exposed v unexposed, 2016-24; 2025 and 2026 not opened for it. (`--lto`, 20 Dec, had all of them together: 1-3% overbet.)
+Result: `--ltoexposed` NOT SHOWN (exposed +2.3%, unexposed -0.8%, both inside luck). Not used.
+GOOD OLD FORM (`--forgotten`) passed its one go at 2026 (GB +8.2%, Ireland +5.7% more backed than same-priced horses); as a bet by itself it failed again. Now a 🔥 on
+rule L's list (`oldmark.py`, table `ownold`), set by `ownlive --tonight` and, for days already run, by `ownlive --score`. It never picks a bet. Judge once at 100 marked
+bets: worth more against SP than the rest, as they'd be paid (last two lines of `ownlive --score --today`).

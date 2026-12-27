@@ -262,15 +262,18 @@ def tonight(db, day: str, most: int = 10) -> str:
         priced[region] = db.execute(f"SELECT COUNT(DISTINCT race_id) FROM {tab} WHERE day=?", (day,)).fetchone()[0]
         tick_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM owntick WHERE tab=? AND day=? AND tick=1", (tab, day))} if has("owntick") else set()
         quick_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM ownclock WHERE tab=? AND day=? AND place IN (1, 2)", (tab, day))} if has("ownclock") else set()
+        old_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM ownold WHERE tab=? AND day=? AND old=1", (tab, day))} if has("ownold") else set()
         for rid, hid, horse, crs, off, ours, best, px in db.execute(f"SELECT race_id, horse_id, horse, course, off, ours, best, prices FROM {tab} WHERE day=? AND bet=1", (day,)):
-            rows.append(dict(horse=horse, course=crs, off=off, ours=ours, best=best, over=best / ours, tick=(rid, hid) in tick_, clock=(rid, hid) in quick_,
+            rows.append(dict(horse=horse, course=crs, off=off, ours=ours, best=best, over=best / ours, tick=(rid, hid) in tick_, clock=(rid, hid) in quick_, old=(rid, hid) in old_,
                              good={b: v for b, v in json.loads(px).items() if ours * EDGE <= v <= MAXP}))
     top = sorted(rows, key=lambda r: -r["over"])[:most]
     out = [f"🧮 RULE L · {date.fromisoformat(day):%A %d %B}",
            f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if len(rows) > most else "")]
     for r in sorted(top, key=lambda r: (r["off"], r["course"])):
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
-        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' 🔥' if r['old'] else ''}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+    if any(r["old"] for r in top):
+        out.append("\n🔥 = good old form")
     if len(rows) > most:
         out.append(f"\nThe other {len(rows) - most} are saved and scored as well")
     return "\n".join(out)
@@ -418,6 +421,8 @@ def daysheet(hist, day: str) -> str:
                 pos[norm(rn.get("horse"))] = str(rn.get("position") or "").strip()
     out, worth, took, atsp, won = [f"RULE L'S BETS, {date.fromisoformat(day):%A %d %B}"], [], 0.0, 0.0, 0
     n, real = 0, {r['key']: r for r in paid(hist) if r['day'] == day}
+    from .oldmark import marked
+    fire = marked(db)
     for region in ("GB", "IRE"):
         if not has(TAB[region]):
             continue
@@ -433,7 +438,7 @@ def daysheet(hist, day: str) -> str:
                 n += 1
                 k = norm(horse)
                 b, p = sp.get(k), pos.get(k)
-                line = f"{off} {crs} - {horse}: took {best:g} {bookie or ''}".rstrip() + (f", SP {b:g}" if b else ", no SP yet")
+                line = f"{off} {crs} - {horse}{' 🔥' if fire.get((day, k)) else ''}: took {best:g} {bookie or ''}".rstrip() + (f", SP {b:g}" if b else ", no SP yet")
                 if not run:
                     out.append(line + " · no result yet")
                     continue
