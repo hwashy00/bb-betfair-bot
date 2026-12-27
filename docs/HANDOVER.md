@@ -168,3 +168,8 @@ In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair 
   Telegram: ONE Rule L message a day, GB + Ireland, the ten furthest above our price (`ownlive --tonight`); every bet is still logged and scored.
   Tried 27 Dec and FAILED, don't re-open: good old form added to rule L (`--oldform`), a model per class (`--classmodels`), 20/1 to 30/1 (`--bigprices`, failed on 2026).
   `--forgotten`: horses with good form from further back that has worked out get backed (2025, GB + Ireland) but aren't a bet on their own. 2026 not opened for it.
+
+27 Dec 2026, evening: `ownlive --score --today` (or `--day=`) lists each Rule L bet of a day with price taken, SP and result, then both tallies.
+Tried on 2025 and not used: `rules --rank10` (other ways of picking the 10), `--placers` / `--eachway` (win only is worth more), `--snipe` (Betfair the night
+before v our price: anything higher -6.4%, 25%+ higher +2.2%, inside luck). `tennismodel --opening` (Challengers v Pinnacle's early prices) failed at 8am;
+its September-December 2026 is unopened.

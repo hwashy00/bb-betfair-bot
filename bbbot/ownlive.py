@@ -356,6 +356,57 @@ def score(hist, region: str = "GB", pick=None, label: str = "", only=None) -> st
     return out + (" · " + ", ".join(more) if more else "")
 
 
+def daysheet(hist, day: str) -> str:
+    """Harry 27 Dec: 'score today's bets' - every logged bet of one day, GB and Ireland: price logged, Betfair SP, where it finished, and the
+    day's worth and win/loss at one point a bet. A look only: the verdict stays with the tally (score), and bets in races that lost a runner are shown but not counted, as there."""
+    db = hist.db
+    has = lambda t: db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()  # noqa: E731
+    sp = {norm(h): b for h, b in db.execute("SELECT horse, bsp FROM bspall WHERE substr(day, 1, 10)=? AND bsp > 1", (day,))} if has("bspall") else {}
+    pos: dict = {}
+    for d, rc in hist.races():
+        if d == day:
+            for rn in rc.get("runners") or []:
+                pos[norm(rn.get("horse"))] = str(rn.get("position") or "").strip()
+    out, worth, took, atsp, won = [f"RULE L'S BETS, {date.fromisoformat(day):%A %d %B}"], [], 0.0, 0.0, 0
+    n = 0
+    for region in ("GB", "IRE"):
+        if not has(TAB[region]):
+            continue
+        race = defaultdict(list)
+        for r in db.execute(f"SELECT race_id, horse, course, off, best, bet, bookie FROM {TAB[region]} WHERE day=? ORDER BY off, course", (day,)):
+            race[r[0]].append(r)
+        for rs in race.values():
+            keys = [norm(r[1]) for r in rs]
+            run, whole = any(k in pos for k in keys), all(k in pos and pos[k].upper() != "NR" for k in keys)
+            for _rid, horse, crs, off, best, bet, bookie in rs:
+                if not bet:
+                    continue
+                n += 1
+                k = norm(horse)
+                b, p = sp.get(k), pos.get(k)
+                line = f"{off} {crs} - {horse}: took {best:g} {bookie or ''}".rstrip() + (f", SP {b:g}" if b else ", no SP yet")
+                if not run:
+                    out.append(line + " · no result yet")
+                    continue
+                line += " · " + ("WON" if p == "1" else "non-runner" if p is None or p.upper() == "NR" else f"finished {p}" if p.isdigit() else p or "no position")
+                if not whole:
+                    out.append(line + " · not counted, the race lost a runner")
+                    continue
+                if not b:
+                    out.append(line)
+                    continue
+                worth.append(min(best / b, CAP) - 1)
+                w = p == "1"
+                won, took, atsp = won + w, took + (best - 1 if w else -1), atsp + ((b - 1) * 0.98 if w else -1)
+                out.append(line + f" · {worth[-1]:+.0%}")
+    if not n:
+        return f"{day}: no bets logged"
+    if worth:
+        out.append(f"\n{len(worth)} of {n} counted · beat SP with {sum(v > 0 for v in worth)} · worth {np.mean(worth):+.1%} · {won} won · "
+                   f"one point on each: {took:+.1f} at the prices taken, {atsp:+.1f} at SP")
+    return "\n".join(out)
+
+
 def post(txt: str, send) -> None:
     """Long days go out as several messages, a bet never cut in half."""
     chunk = ""

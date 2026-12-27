@@ -230,3 +230,23 @@ def test_the_tally_fetches_results_the_evening_job_hasnt_got_yet(tmp_path):
         def _get(self, *_a, **_k):
             raise OSError("down")
     assert "couldn't fetch" in ownlive.settle(h, Broken())[0]
+
+
+def test_the_days_bets_one_by_one_agree_with_the_tally(tmp_path):
+    h = _db(tmp_path / "history.sqlite", [])
+    assert "no bets logged" in ownlive.daysheet(h, DAY)
+    row = dict(hid="", course="Taunton", off="13:40", ours=5.0, best=8.0, bookie="Coral", main={"Coral": 8.0}, bet=True, whole=True, day=DAY)
+    names = {"r1": ("A", "B", "C"), "r2": ("D", "E"), "r3": ("F",)}
+    ownlive.log(h.db, [row | {"race": r, "hid": x, "horse": f"Horse {x}", "bet": x != "C"} for r, xs in names.items() for x in xs], "GB")
+    pricelog.ensure(h.db)
+    res = {"r1": (("A", "1"), ("B", "PU"), ("C", "2")), "r2": (("D", "1"),)}                       # E came out, r3 not in yet
+    for r, xs in res.items():
+        rc = {"race_id": r, "date": DAY, "runners": [{"horse": f"Horse {x}", "position": p} for x, p in xs]}
+        h.db.execute("INSERT INTO races (race_id, day, raw) VALUES (?,?,?)", (r, DAY, json.dumps(rc)))
+    for k, (x, b) in enumerate((("A", 5.0), ("B", 10.0), ("D", 4.0))):
+        h.db.execute("INSERT INTO bspall VALUES (?,?,?,?,'Taunton','',?)", (DAY, "m", k, f"Horse {x}", b))
+    t = ownlive.daysheet(h, DAY)
+    assert "Horse A: took 8 Coral, SP 5 · WON · +60%" in t and "Horse B: took 8 Coral, SP 10 · PU · -20%" in t and "Horse C" not in t
+    assert "Horse D: took 8 Coral, SP 4 · WON · not counted" in t and "Horse E: took 8 Coral, no SP yet · non-runner · not counted" in t and "Horse F: took 8 Coral, no SP yet · no result yet" in t
+    assert "2 of 5 counted · beat SP with 1 · worth +20.0% · 1 won · one point on each: +6.0 at the prices taken, +2.9 at SP" in t
+    assert "2 of 100 bets · worth +20.0%" in ownlive.score(h)
