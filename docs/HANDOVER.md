@@ -182,3 +182,6 @@ rule L's list (`oldmark.py`, table `ownold`), set by `ownlive --tonight` and, fo
 bets: worth more against SP than the rest, as they'd be paid (last two lines of `ownlive --score --today`).
 `rules --laid` (Harry's red flag, 27 Dec): rule L's bets that Betfair also has 25%+ too big at 6pm. 2025: +10.8% (264) v +23.8% (1,187), like with like -20.9% +-6.9%, worse on
 both halves, but officially TOO FEW (95 on one half, 100 needed). Harry agreed, before it was run, to open 2026 anyway as an exception: same rule, same pass mark, one go.
+`--laid` on 2026: PASSED (+5.5% on 296 v +19.1% on 1,342, like with like -20.5% +-6.8%). Now a ⚠️ on rule L's list (`laidmark.py`, table `ownlaid`), Betfair's price at the
+minute the list was logged; set by `ownlive --tonight` and `--score`. It never drops a bet. Judge once at 100 marked bets: worth less than the clear ones, as they'd be paid.
+A bigger price on Betfair than at the bookies is the WORST sign (look only: -2% in 2025, -5% in 2026), so never tell Harry to take Betfair because it's bigger.
