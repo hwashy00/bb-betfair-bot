@@ -249,6 +249,33 @@ def text(rows: list[dict], skipped: list[str], day: str, region: str = "GB") -> 
     return "\n".join(out)
 
 
+def tonight(db, day: str, most: int = 10) -> str:
+    """Harry 27 Dec: '10 bets a day is perfect for me'. One message for GB and Ireland together: the `most` bets whose price is furthest above ours. Which ten is
+    only a way of keeping the list short: every bet stays logged and counts in the tally."""
+    rows, priced = [], {}
+    has = lambda t: db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()  # noqa: E731
+    for region in ("GB", "IRE"):
+        tab = TAB[region]
+        if not has(tab):
+            priced[region] = 0
+            continue
+        priced[region] = db.execute(f"SELECT COUNT(DISTINCT race_id) FROM {tab} WHERE day=?", (day,)).fetchone()[0]
+        tick_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM owntick WHERE tab=? AND day=? AND tick=1", (tab, day))} if has("owntick") else set()
+        quick_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM ownclock WHERE tab=? AND day=? AND place IN (1, 2)", (tab, day))} if has("ownclock") else set()
+        for rid, hid, horse, crs, off, ours, best, px in db.execute(f"SELECT race_id, horse_id, horse, course, off, ours, best, prices FROM {tab} WHERE day=? AND bet=1", (day,)):
+            rows.append(dict(horse=horse, course=crs, off=off, ours=ours, best=best, over=best / ours, tick=(rid, hid) in tick_, clock=(rid, hid) in quick_,
+                             good={b: v for b, v in json.loads(px).items() if ours * EDGE <= v <= MAXP}))
+    top = sorted(rows, key=lambda r: -r["over"])[:most]
+    out = [f"🧮 RULE L · {date.fromisoformat(day):%A %d %B}",
+           f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if len(rows) > most else "")]
+    for r in sorted(top, key=lambda r: (r["off"], r["course"])):
+        ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
+        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+    if len(rows) > most:
+        out.append(f"\nThe other {len(rows) - most} are saved and scored as well")
+    return "\n".join(out)
+
+
 def every_price(rows: list[dict]) -> str:
     """Our price for every runner, race by race."""
     by = defaultdict(list)
@@ -329,6 +356,19 @@ def score(hist, region: str = "GB", pick=None, label: str = "", only=None) -> st
     return out + (" · " + ", ".join(more) if more else "")
 
 
+def post(txt: str, send) -> None:
+    """Long days go out as several messages, a bet never cut in half."""
+    chunk = ""
+    for part in txt.split("\n\n"):
+        for bit in ([part] if len(part) < 3500 else part.split("\n")):
+            if len(chunk) + len(bit) > 3700:
+                send(chunk)
+                chunk = ""
+            chunk += bit + "\n\n"
+    if chunk.strip():
+        send(chunk.strip())
+
+
 def backed_edge() -> float:
     from .backed import EDGE as over      # 10%, as in the test (rule L's own 25% is EDGE here)
     return over
@@ -386,15 +426,7 @@ def run(hist, hist_path: str, base, api, day: str, send=None, preview: bool = Fa
             mark(hist.db, region, figs)
         txt += "\n\n" + score(hist, region) + tick.score(hist, region) + clock_score(hist, region)
         if send:
-            chunk = ""
-            for part in txt.split("\n\n"):  # long days go out as several messages, a bet never cut in half
-                for bit in ([part] if len(part) < 3500 else part.split("\n")):
-                    if len(chunk) + len(bit) > 3700:
-                        send(chunk)
-                        chunk = ""
-                    chunk += bit + "\n\n"
-            if chunk.strip():
-                send(chunk.strip())
+            post(txt, send)
     else:
         txt = "PREVIEW - nothing logged or sent\n" + txt
     return txt + ("\n\nEVERY PRICE" + every_price(rows) if full else "")

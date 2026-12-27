@@ -1042,6 +1042,23 @@ def cmd_ownlive(cfg: Config) -> None:
         print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + tick.score(h, region) + ownlive.clock_score(h, region))
         return
     day = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), (_d.today() + _td(days=1)).isoformat())
+    from . import season
+    if season.only() and not season.on(day) and "--preview" not in sys.argv and "--nonhcap" not in sys.argv:  # Harry 27 Dec: jumps is end of September to the end of April
+        print(f"{day}: outside the jumps season, no list")
+        return
+    if "--tonight" in sys.argv:  # Harry 27 Dec: one message, GB and Ireland together, 10 at most (cron runs it after both lists are logged with --nosend)
+        note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
+        try:
+            txt = ownlive.tonight(h.db, day)
+            print(txt)
+            if "--preview" not in sys.argv:
+                ownlive.post(txt + "\n\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE"), note.send)
+            print("FINISHED")
+        except Exception as e:  # noqa: BLE001
+            log.exception("ownlive --tonight")
+            if "--preview" not in sys.argv:
+                note.send(f"⚠️ RULE L's evening message failed: {e}")
+        return
     if "--nonhcap" in sys.argv:  # Harry 25 Dec: our prices for the novices, conditions and graded races - a guide on screen, never logged or sent
         from . import nhguide
         print(nhguide.run(str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day))
@@ -1060,7 +1077,7 @@ def cmd_ownlive(cfg: Config) -> None:
     note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
     try:
         print(ownlive.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), day,
-                          note.send, preview="--preview" in sys.argv, full="--prices" in sys.argv, region=region))
+                          None if "--nosend" in sys.argv else note.send, preview="--preview" in sys.argv, full="--prices" in sys.argv, region=region))
         print("FINISHED")
     except Exception as e:  # noqa: BLE001
         log.exception("ownlive")
@@ -1607,6 +1624,11 @@ def cmd_rules(cfg: Config) -> None:
         from . import ownsp, steam as _st7
         print(f"*** {'2026 ONLY - the locked year' if _st7.FINAL else 'DEVELOPMENT - 2026 is locked away'} ***")
         print(ownsp.run(str(base / "history.sqlite"), base))
+        return
+    if "--seasoncheck" in sys.argv:  # Harry 27 Dec: rule L in the jumps season v the summer, and ten a day at most - years already seen, to look at only
+        from . import seasoncheck
+        print(seasoncheck.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
         return
     if "--bigprices" in sys.argv:  # Harry 27 Dec: 'taking night before prices i think its okay to take up to 30/1' - rule L's 20/1 to 30/1 shots on their own
         from . import bigprices, steam as _st24
@@ -3564,6 +3586,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--harryread", action="store_true", help="rules: Harry's way of reading a race as points (GB handicap hurdles, Class 2-4)")
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
+    ap.add_argument("--seasoncheck", action="store_true", help="rules: rule L in the jumps season v the summer, and with ten bets a day at most")
+    ap.add_argument("--nosend", action="store_true", help="ownlive: log the list, no Telegram message")
+    ap.add_argument("--tonight", action="store_true", help="ownlive: one message for GB and Ireland together, ten bets at most")
     ap.add_argument("--bigprices", action="store_true", help="rules: rule L's bets over 20/1 and up to 30/1, on their own")
     ap.add_argument("--classmodels", action="store_true", help="rules: separate models for Class 4-5, Class 2-3 and Class 1 v rule L in the same races")
     ap.add_argument("--oldform", action="store_true", help="rules: rule L taught the good old form (forgotten.py) v rule L as it is")

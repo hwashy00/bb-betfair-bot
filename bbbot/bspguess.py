@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-from . import steam
+from . import season, steam
 from .market2h import give_take
 from .oddshist import _dec, is_exchange
 from .shorten import CAP, ridge
@@ -104,7 +104,8 @@ def build(races: dict) -> tuple[dict, dict]:
     return d, dict(why)
 
 
-def load(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB") -> tuple[dict, dict]:
+def load(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB", summer: bool = False) -> tuple[dict, dict]:
+    """The year's night-before prices, jumps season only (season.py) unless summer=True."""
     year = year or (steam.LOCK_YEAR if steam.FINAL else 2025)
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
@@ -112,6 +113,8 @@ def load(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB")
                        " go_pl, shp_rw, cls_chg, rating_chg2, hot_w FROM features WHERE hcap=? AND code IN ('H','C') AND date >= ? AND date < ?",
                        (int(hcap), max(START, f"{year}-01-01"), f"{year + 1}-01-01")).fetchall()
     con.close()
+    if season.only() and not summer:
+        rows = [r for r in rows if season.on(r["off"])]
     hist = sqlite3.connect(hist_path, timeout=60)
     gb = {r for r, in hist.execute("SELECT race_id FROM races2 WHERE region=? AND date >= ?" + ("" if hcap else NO_HUNTERS), (region, START))}
     old = hist.execute("SELECT 1 FROM sqlite_master WHERE name='odds_raw'").fetchone()

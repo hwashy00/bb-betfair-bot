@@ -163,3 +163,8 @@ In progress 8 Dec: `histreport --factors --old` = third test on 2016-23 vs fair 
   to judge (129 bets), so a QUIET paper log from 26 Dec, no Telegram. Judge after 100 bets; Ireland 2026 is still locked (`BB_FINAL=1`).
   Same idea tried and FAILED 24 Dec, don't re-open: jumps non-handicaps (`--novsp`, `--hasrun` on 2026), pace (`--pacesp`), breeding
   (`--breeding`), sire score (`--sirescore`), tennis at 2h (`tennismodel --sp`).
+
+- 27 Dec 2026: JUMPS SEASON ONLY (`season.py`, 25 Sep - 30 Apr) at Harry's request: tests on the night-before prices and the evening lists. Models still learn from every month.
+  Telegram: ONE Rule L message a day, GB + Ireland, the ten furthest above our price (`ownlive --tonight`); every bet is still logged and scored.
+  Tried 27 Dec and FAILED, don't re-open: good old form added to rule L (`--oldform`), a model per class (`--classmodels`), 20/1 to 30/1 (`--bigprices`, failed on 2026).
+  `--forgotten`: horses with good form from further back that has worked out get backed (2025, GB + Ireland) but aren't a bet on their own. 2026 not opened for it.
