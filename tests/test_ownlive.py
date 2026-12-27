@@ -247,6 +247,15 @@ def test_the_days_bets_one_by_one_agree_with_the_tally(tmp_path):
         h.db.execute("INSERT INTO bspall VALUES (?,?,?,?,'Taunton','',?)", (DAY, "m", k, f"Horse {x}", b))
     t = ownlive.daysheet(h, DAY)
     assert "Horse A: took 8 Coral, SP 5 · WON · +60%" in t and "Horse B: took 8 Coral, SP 10 · PU · -20%" in t and "Horse C" not in t
-    assert "Horse D: took 8 Coral, SP 4 · WON · not counted" in t and "Horse E: took 8 Coral, no SP yet · non-runner · not counted" in t and "Horse F: took 8 Coral, no SP yet · no result yet" in t
+    assert "Horse D: took 8 Coral, SP 4 · WON · not in the main total, the race lost a runner · you'd be paid 7.3, +82%" in t and "Horse E: took 8 Coral, no SP yet · non-runner · not in the main total" in t and "Horse F: took 8 Coral, no SP yet · no result yet" in t
     assert "2 of 5 counted · beat SP with 1 · worth +20.0% · 1 won · one point on each: +6.0 at the prices taken, +2.9 at SP" in t
     assert "2 of 100 bets · worth +20.0%" in ownlive.score(h)
+    # E (8.0, so 10% off the winnings) came out: D is paid 1 + 7 x 0.9 = 7.3. F has no result yet, E is a stake back
+    r = ownlive.paid(h)
+    assert len(r) == 3 and [round(x["price"], 2) for x in r] == [8.0, 8.0, 7.3]
+    assert "3 bets, 1 with the price cut" in ownlive.paid_line(r, "X") and "2 won" in ownlive.paid_line(r, "X") and "£5 on each: £+62" in ownlive.paid_line(r, "X")
+
+
+def test_rule_4_cuts():
+    assert [ownlive.cut([p]) for p in (2.0, 2.5, 4.0, 5.0, 6.5, 10.0, 15.0, 17.0)] == [.45, .40, .25, .20, .15, .10, .05, 0]
+    assert abs(ownlive.cut([4.0, 10.0]) - .35) < 1e-9 and ownlive.cut([1.1, 2.0]) == .90 and ownlive.cut([]) == 0

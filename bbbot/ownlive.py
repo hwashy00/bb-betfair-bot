@@ -356,6 +356,55 @@ def score(hist, region: str = "GB", pick=None, label: str = "", only=None) -> st
     return out + (" · " + ", ".join(more) if more else "")
 
 
+# Tattersalls Rule 4: (a non-runner priced up to these decimal odds, taken off the winnings)
+RULE4 = ((1.115, .90), (1.19, .85), (1.26, .80), (1.31, .75), (1.41, .70), (1.54, .65), (1.62, .60), (1.81, .55), (1.96, .50), (2.21, .45), (2.51, .40),
+         (2.76, .35), (3.26, .30), (4.01, .25), (5.01, .20), (6.51, .15), (10.01, .10), (15.01, .05))
+
+
+def cut(gone: list[float]) -> float:
+    """How much of the winnings goes when horses at these prices come out (90% at most)."""
+    return min(sum(next((d for top, d in RULE4 if p <= top), 0.0) for p in gone), 0.90)
+
+
+def paid(hist, regions=("GB", "IRE")) -> list[dict]:
+    """Harry 27 Dec: 'it won't void my bets, so how do we add that' - every logged bet whose horse ran, the price cut by Rule 4 for horses that came out.
+    An estimate: a non-runner's price is the best main bookie's when the list was made (ours if there was none), not the one on the day."""
+    db, has = hist.db, lambda t: hist.db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()
+    race = defaultdict(list)
+    for region in regions:
+        if has(TAB[region]):
+            for r in db.execute(f"SELECT day, race_id, horse, ours, best, bet FROM {TAB[region]}"):
+                race[(region, r[0], r[1])].append(r)
+    sp = {(str(d)[:10], norm(h)): b for d, h, b in db.execute("SELECT day, horse, bsp FROM bspall WHERE bsp > 1")} if has("bspall") else {}
+    days, pos = {k[1] for k in race}, {}
+    for d, rc in hist.races():
+        if d in days:
+            for rn in rc.get("runners") or []:
+                pos[(d, norm(rn.get("horse")))] = str(rn.get("position") or "").strip().upper()
+    out = []
+    for (_region, d, _rid), rs in race.items():
+        ran = [pos.get((d, norm(r[2])), "NR") != "NR" for r in rs]
+        if not any(ran):
+            continue
+        off = cut([r[4] or r[3] for r, k in zip(rs, ran) if not k])
+        for r, k in zip(rs, ran):
+            b = sp.get((d, norm(r[2])))
+            if r[5] and k and b:
+                out.append(dict(day=d, key=norm(r[2]), price=1 + (r[4] - 1) * (1 - off), off=off, sp=b, won=pos[(d, norm(r[2]))] == "1"))
+    return out
+
+
+def paid_line(rows: list[dict], label: str) -> str:
+    """The second total. Never the one Rule L is judged on: that stays score()."""
+    if not rows:
+        return f"{label}: nothing yet"
+    v = np.array([min(r["price"] / r["sp"], CAP) - 1 for r in rows])
+    gt = f" (give or take {2 * v.std(ddof=1) / np.sqrt(len(v)):.1%})" if len(v) > 1 else ""
+    pts, sps = sum(r["price"] - 1 if r["won"] else -1 for r in rows), sum((r["sp"] - 1) * 0.98 if r["won"] else -1 for r in rows)
+    return (f"{label}: {len(v)} bets, {sum(r['off'] > 0 for r in rows)} with the price cut · worth {v.mean():+.1%}{gt} · beat SP with {int((v > 0).sum())} · "
+            f"{sum(r['won'] for r in rows)} won v {sum(1 / r['sp'] for r in rows):.1f} expected · £5 on each: £{5 * pts:+.0f}, at SP £{5 * sps:+.0f}")
+
+
 def daysheet(hist, day: str) -> str:
     """Harry 27 Dec: 'score today's bets' - every logged bet of one day, GB and Ireland: price logged, Betfair SP, where it finished, and the
     day's worth and win/loss at one point a bet. A look only: the verdict stays with the tally (score), and bets in races that lost a runner are shown but not counted, as there."""
@@ -368,7 +417,7 @@ def daysheet(hist, day: str) -> str:
             for rn in rc.get("runners") or []:
                 pos[norm(rn.get("horse"))] = str(rn.get("position") or "").strip()
     out, worth, took, atsp, won = [f"RULE L'S BETS, {date.fromisoformat(day):%A %d %B}"], [], 0.0, 0.0, 0
-    n = 0
+    n, real = 0, {r['key']: r for r in paid(hist) if r['day'] == day}
     for region in ("GB", "IRE"):
         if not has(TAB[region]):
             continue
@@ -390,7 +439,8 @@ def daysheet(hist, day: str) -> str:
                     continue
                 line += " · " + ("WON" if p == "1" else "non-runner" if p is None or p.upper() == "NR" else f"finished {p}" if p.isdigit() else p or "no position")
                 if not whole:
-                    out.append(line + " · not counted, the race lost a runner")
+                    r = real.get(k)
+                    out.append(line + " · not in the main total, the race lost a runner" + (f" · you'd be paid {r['price']:.1f}, {min(r['price'] / b, CAP) - 1:+.0%}" if r else ""))
                     continue
                 if not b:
                     out.append(line)
@@ -404,6 +454,8 @@ def daysheet(hist, day: str) -> str:
     if worth:
         out.append(f"\n{len(worth)} of {n} counted · beat SP with {sum(v > 0 for v in worth)} · worth {np.mean(worth):+.1%} · {won} won · "
                    f"one point on each: {took:+.1f} at the prices taken, {atsp:+.1f} at SP")
+    if real:
+        out.append("\n" + paid_line(list(real.values()), "AS YOU'D BE PAID"))
     return "\n".join(out)
 
 

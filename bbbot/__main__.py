@@ -1041,7 +1041,7 @@ def cmd_ownlive(cfg: Config) -> None:
             print(" ", x)
         if "--today" in sys.argv:  # Harry 27 Dec: 'score today's bets' - each one, then both tallies
             print(ownlive.daysheet(h, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), _d.today().isoformat())))
-            print("\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + "\nFINISHED")
+            print("\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + "\n\n" + ownlive.paid_line(ownlive.paid(h), "AS YOU'D BE PAID SO FAR, GB AND IRELAND") + "\nFINISHED")
             return
         print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + tick.score(h, region) + ownlive.clock_score(h, region))
         return
