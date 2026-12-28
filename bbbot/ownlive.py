@@ -267,19 +267,18 @@ def tonight(db, day: str, most: int = 10) -> str:
         for rid, hid, horse, crs, off, ours, best, px in db.execute(f"SELECT race_id, horse_id, horse, course, off, ours, best, prices FROM {tab} WHERE day=? AND bet=1", (day,)):
             rows.append(dict(horse=horse, course=crs, off=off, ours=ours, best=best, over=best / ours, tick=(rid, hid) in tick_, clock=(rid, hid) in quick_, old=(rid, hid) in old_, laid=laid.get((day, norm(horse)), (False, None)),
                              good={b: v for b, v in json.loads(px).items() if ours * EDGE <= v <= MAXP}))
-    top = sorted(rows, key=lambda r: -r["over"])[:most]
+    clear = [r for r in rows if not r["laid"][0]]          # Harry 28 Dec: 'give 10 today but leave out the ones with !' - still logged and scored, just not in the message
+    top, red = sorted(clear, key=lambda r: -r["over"])[:most], len(rows) - len(clear)
     out = [f"🧮 RULE L · {date.fromisoformat(day):%A %d %B}",
-           f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if len(rows) > most else "")]
+           f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if len(clear) > most else "")
+           + (f"\n{red} left out with a ⚠️: Betfair is too big as well, somebody's laying them" if red else "")]
     for r in sorted(top, key=lambda r: (r["off"], r["course"])):
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
-        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' 🔥' if r['old'] else ''}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}{' ⚠️' if r['laid'][0] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}"
-                   + (f"\n  careful: Betfair {r['laid'][1]:g}" if r["laid"][0] else ""))
+        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' 🔥' if r['old'] else ''}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
     if any(r["old"] for r in top):
         out.append("\n🔥 = good old form")
-    if any(r["laid"][0] for r in top):
-        out.append("\n⚠️ = Betfair is too big as well, somebody's laying it")
-    if len(rows) > most:
-        out.append(f"\nThe other {len(rows) - most} are saved and scored as well")
+    if len(rows) > len(top):
+        out.append(f"\nThe other {len(rows) - len(top)} are saved and scored as well")
     return "\n".join(out)
 
 
