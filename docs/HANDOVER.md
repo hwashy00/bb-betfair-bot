@@ -188,3 +188,7 @@ A bigger price on Betfair than at the bookies is the WORST sign (look only: -2% 
 28 Dec 2026, Harry: the evening message's ten are picked from bets WITHOUT a ⚠️; it says how many were left out. Every bet is still logged and scored, tallies unchanged.
 `rules --nightrules` (28 Dec, Harry: 'go through all the rules at night before prices'): live rules C to K at the best MAIN bookie's 6pm price v SP, 2025 season, each judged on its
 own. Checked against livetest.py's own picks. A and B need money on the day, so can't be done. 2026 opens per rule, only after a pass: BB_FINAL=1 ... --nightrules --only=K.
+`--nightrules` result (2025): nothing beat SP at the night-before price. I -4.6% (498 bets, +9.2% v same-priced horses, FAILED), J -19.1% FAILED, the rest too few and all
+below SP (K 65 bets, -7.8%, 2 won v 5.6). 2026 not opened for any. Every horse at the best main bookie: -14.1%.
+`ownlive --why --horse="Name"` (`why.py`, 28 Dec): the race as we priced it and what pushed our price for that horse shorter / longer (LightGBM's own breakdown, against the
+race's average). Commas for several horses, --day= for another day. Reads only.

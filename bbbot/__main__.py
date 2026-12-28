@@ -1030,6 +1030,12 @@ def cmd_ownlive(cfg: Config) -> None:
     base = Path(cfg.db_path).resolve().parent
     h = History(str(base / "history.sqlite"))
     region = "IRE" if "--ire" in sys.argv else "GB"
+    if "--why" in sys.argv:  # Harry 28 Dec: 'why did it pick this' - what pushed our price for a horse shorter and longer. Nothing logged or sent
+        from . import why
+        arg = lambda k: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k)), None)  # noqa: E731
+        print(why.run(h, str(base / "history.sqlite"), base, lambda: RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), arg("--horse=") or "", arg("--day=")))
+        print("FINISHED")
+        return
     if "--check" in sys.argv:  # Harry 27 Dec: is the live list doing what the test did? Nothing logged, changed or sent
         from . import livecheck
         print(livecheck.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")))
@@ -3663,6 +3669,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--ownsp", action="store_true", help="rules: our own Betfair SP from form alone, against night-before bookie prices")
     ap.add_argument("--hasrun", action="store_true", help="rules --novsp: only horses that have already run over jumps")
     ap.add_argument("--nightrules", action="store_true", help="rules: the live rules C to K at the main bookies' 6pm price the night before")
+    ap.add_argument("--why", action="store_true", help="ownlive: why our price for a horse is what it is (--horse=, commas for several, --day=)")
     ap.add_argument("--laid", action="store_true", help="rules: rule L's bets that Betfair also has 25%%+ too big at 6pm, against the ones it doesn't")
     ap.add_argument("--ltoexposed", action="store_true", help="rules: last-time-out winners, exposed v unexposed (handicap hurdles 2016-24)")
     ap.add_argument("--snipe", action="store_true", help="rules: our own price against Betfair exchange the night before")
