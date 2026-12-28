@@ -120,3 +120,21 @@ def test_runs_on_the_real_tables(tmp_path, monkeypatch):
     assert "EVERY HORSE, 20/1 or shorter\n  2" in t.replace("  1", "  2") and "JUDGED" in t and t.count("TOO FEW") + t.count("FAILED") + t.count("PASSED") == 9
     monkeypatch.setattr(steam, "FINAL", True)
     assert "opened for the first time" in nr.run(History(str(tmp_path / "history.sqlite")), tmp_path, "K")
+
+
+def test_the_command_itself(tmp_path, monkeypatch, capsys):
+    """28 Dec: every piece worked and the command still fell over, because nothing had ever run it."""
+    import sys
+    from types import SimpleNamespace
+
+    from bbbot import __main__ as m
+    from tests.test_snipe import _world
+    _world(tmp_path, 10.0)
+    c = sqlite3.connect(tmp_path / "history.sqlite")
+    c.execute("CREATE TABLE horsesire (horse_id TEXT PRIMARY KEY, sire TEXT)")
+    c.commit()
+    c.close()
+    monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--nightrules"])
+    m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
+    t = capsys.readouterr().out
+    assert "RULE K" in t and "JUDGED" in t and t.rstrip().endswith("FINISHED")

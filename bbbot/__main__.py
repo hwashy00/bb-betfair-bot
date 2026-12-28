@@ -1663,7 +1663,7 @@ def cmd_rules(cfg: Config) -> None:
     if "--nightrules" in sys.argv:  # Harry 28 Dec: 'can we go through all the rules at night before prices' - C to K at the main bookies' 6pm price
         from . import nightrules, steam as _st30
         print(f"*** {'2026 - the locked year' if _st30.FINAL else '2025 (2026 is locked away)'} ***")
-        print(nightrules.run(h, base, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")), "")))
+        print(nightrules.run(History(str(base / "history.sqlite")), base, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")), "")))
         print("FINISHED")
         return
     if "--laid" in sys.argv:  # Harry 27 Dec: rule L's bets - is it a red flag when Betfair is just as happy to lay it?
