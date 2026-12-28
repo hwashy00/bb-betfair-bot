@@ -344,12 +344,29 @@ def dnf_last2(db, names: set, day: str) -> dict:
     return {k: any(v) for k, v in seen.items()}
 
 
+def fitness_pattern(v: list) -> tuple | None:
+    """Rule K for one horse. v = its last 5 jumps runs, newest first: (place or None, lengths behind the winner, SP, course, field, day)."""
+    from datetime import date as _d
+    if len(v) < 4:
+        return None
+    last, before = v[0], v[1:4]
+    bad = sum(1 for p_, ov, *_ in before if p_ is None or (ov is not None and float(ov) >= 20))
+    p_, ov, sp, crs, fld, _dt = last
+    try:
+        stepped = p_ is not None and p_ > 1 and (p_ <= ((fld or 0) + 1) // 2 or (ov is not None and float(ov) <= 15))
+        big = sp is not None and float(sp) >= 17
+    except (TypeError, ValueError):
+        return None
+    if bad >= 2 and stepped and big:
+        return crs, float(sp), len(v) >= 5 and (_d.fromisoformat(v[3][5]) - _d.fromisoformat(v[4][5])).days >= 60
+    return None
+
+
 def fitness_list(db, names: set, day: str) -> dict:
     """Harry 21 Dec rule K (passed 2016-25 + the locked 2026): norm name -> (course of its improved run, its SP then,
     bad patch began after a break) for horses whose last 5 jumps runs fit the FITNESS PATTERN: 2+ of the 3 runs
     before last pulled up / fell / beaten 20L+, then a clear step up last time (finished, didn't win, first half of
     the field or beaten 15L or less) at SP 16/1+. Today's race and track are checked at 30 min."""
-    from datetime import date as _d
     from .courses import _clean
     from .factors import code
     seen: dict = {}
@@ -365,20 +382,9 @@ def fitness_list(db, names: set, day: str) -> dict:
             v.append((None if (nf or pos is None) else int(pos), ovr, sp, _clean(str(crs or "")), fld, str(dt)[:10]))
     out = {}
     for k, v in seen.items():
-        if len(v) < 4:
-            continue
-        last, before = v[0], v[1:4]
-        bad = sum(1 for p_, ov, *_ in before if p_ is None or (ov is not None and float(ov) >= 20))
-        p_, ov, sp, crs, fld, _dt = last
-        try:
-            stepped = p_ is not None and p_ > 1 and (p_ <= ((fld or 0) + 1) // 2
-                                                      or (ov is not None and float(ov) <= 15))
-            big = sp is not None and float(sp) >= 17
-        except (TypeError, ValueError):
-            continue
-        if bad >= 2 and stepped and big:
-            brk = len(v) >= 5 and (_d.fromisoformat(v[3][5]) - _d.fromisoformat(v[4][5])).days >= 60
-            out[k] = (crs, float(sp), brk)
+        f = fitness_pattern(v)
+        if f:
+            out[k] = f
     return out
 
 

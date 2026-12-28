@@ -186,3 +186,5 @@ both halves, but officially TOO FEW (95 on one half, 100 needed). Harry agreed, 
 minute the list was logged; set by `ownlive --tonight` and `--score`. It never drops a bet. Judge once at 100 marked bets: worth less than the clear ones, as they'd be paid.
 A bigger price on Betfair than at the bookies is the WORST sign (look only: -2% in 2025, -5% in 2026), so never tell Harry to take Betfair because it's bigger.
 28 Dec 2026, Harry: the evening message's ten are picked from bets WITHOUT a ⚠️; it says how many were left out. Every bet is still logged and scored, tallies unchanged.
+`rules --nightrules` (28 Dec, Harry: 'go through all the rules at night before prices'): live rules C to K at the best MAIN bookie's 6pm price v SP, 2025 season, each judged on its
+own. Checked against livetest.py's own picks. A and B need money on the day, so can't be done. 2026 opens per rule, only after a pass: BB_FINAL=1 ... --nightrules --only=K.
