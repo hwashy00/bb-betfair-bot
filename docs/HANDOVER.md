@@ -195,3 +195,5 @@ race's average). Commas for several horses, --day= for another day. Reads only.
 `rules --hadday` (29 Dec, Harry on The Clonmel Kid: 'fancied and didn't do anything is a massive red flag'): rule L's bets whose last jumps run was 5/1 or shorter and
 beaten 10+ lengths or a DNF, let off if second to a horse that has won since. Shows a scale (6 to 20 lengths). 2025 first; 2026 once after a pass (BB_FINAL=1).
 The model treats a short SP last time as a plus whatever the horse did.
+Result: `--hadday` FAILED on 2025 (red flag +19.3% on 202 v +22.1% the rest; like with like -2.8% +-8.4%; no better at any number of lengths from 6 to 20). 2026 not opened.
+Look only, same run: rule L's bets that were BIGGER than 5/1 last time and flopped +27.6% (691); 5/1 or shorter and ran all right +11.9% (292); fancied last-time winners +7.3% (97).
