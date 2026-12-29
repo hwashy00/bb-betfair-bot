@@ -192,3 +192,6 @@ own. Checked against livetest.py's own picks. A and B need money on the day, so 
 below SP (K 65 bets, -7.8%, 2 won v 5.6). 2026 not opened for any. Every horse at the best main bookie: -14.1%.
 `ownlive --why --horse="Name"` (`why.py`, 28 Dec): the race as we priced it and what pushed our price for that horse shorter / longer (LightGBM's own breakdown, against the
 race's average). Commas for several horses, --day= for another day. Reads only.
+`rules --hadday` (29 Dec, Harry on The Clonmel Kid: 'fancied and didn't do anything is a massive red flag'): rule L's bets whose last jumps run was 5/1 or shorter and
+beaten 10+ lengths or a DNF, let off if second to a horse that has won since. Shows a scale (6 to 20 lengths). 2025 first; 2026 once after a pass (BB_FINAL=1).
+The model treats a short SP last time as a plus whatever the horse did.
