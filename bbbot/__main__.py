@@ -1724,6 +1724,11 @@ def cmd_rules(cfg: Config) -> None:
         print(rank10.run(str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--nowlist" in sys.argv:  # Harry 29 Dec: 'what about class 4/5 linked with !' - the list as it now runs, in the test. A look, both years
+        from . import nowlist
+        print(nowlist.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--lowclass" in sys.argv:  # Harry 29 Dec: 'only class 4 handicaps and 5 ... class 3 and they've got no hope' - rule L's bets by class
         from . import lowclass, steam as _st32
         print(f"*** {'2026 - the locked year' if _st32.FINAL else '2025 (2026 is locked away)'} ***")
@@ -3707,6 +3712,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--eachway", action="store_true", help="rules: rule L's ten a day, win only against each way")
     ap.add_argument("--placers", action="store_true", help="rules: who gets placed more or less than its price says - good old form, win-or-nowhere, steady?")
     ap.add_argument("--rank10", action="store_true", help="rules: a better way to choose the ten Rule L bets a day than the biggest gap?")
+    ap.add_argument("--nowlist", action="store_true", help="rules: Class 4-5 and no Betfair red flag together - the evening list as it now runs, in the test (a look)")
     ap.add_argument("--lowclass", action="store_true", help="rules: rule L's bets in Class 4-5 against Class 1-3")
     ap.add_argument("--bymonth", action="store_true", help="rules: rule L's test bets month by month, 2025 and 2026 (a look)")
     ap.add_argument("--seasoncheck", action="store_true", help="rules: rule L in the jumps season v the summer, and with ten bets a day at most")
