@@ -34,8 +34,8 @@ def test_marks_what_somebody_is_laying(tmp_path):
     api.ex["down"] = 20.0
     assert lm.mark(h.db, api, 0) == 1 and api.asked == ["down"]                                       # only the one that couldn't be fetched
     t = ownlive.tonight(h.db, DAY)
-    assert "Horse big" not in t and "Horse down" not in t and "Horse just\n" in t and "Horse small\n" in t and "Horse none\n" in t       # flagged ones stay out of the message
-    assert "5 bets from" in t and "2 left out with a ⚠️" in t and "The other 2 are saved and scored" in t and "here are" not in t
+    assert "Horse big ⚠️\n" in t and "Horse down ⚠️\n" in t and "Horse just\n" in t and "Horse small\n" in t and "Horse none\n" in t  # Harry 29 Dec: a ⚠️ is a mark, they all go in
+    assert "5 bets from" in t and "left out" not in t and "The other" not in t and "here are" not in t and "⚠️ = Betfair is too big as well" in t and t.count("we say") == 5
     assert ownlive.tonight(h.db, DAY, 2).count("we say") == 2 and "here are the 2" in ownlive.tonight(h.db, DAY, 2)
     assert h.db.execute("SELECT * FROM ownlive").fetchall() == before
     pricelog.ensure(h.db)

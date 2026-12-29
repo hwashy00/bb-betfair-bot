@@ -48,7 +48,8 @@ def test_one_message_with_ten_at_most():
         put("ownlive_ire", k, 5.0, 12.0)
     put("ownlive", 20, 5.0, 5.1, bet=0)
     db.execute("INSERT INTO owntick VALUES ('ownlive_ire', '2026-12-28', 'r10', 'h10', 5, 1)")
-    t = ownlive.tonight(db, "2026-12-28")
+    assert ownlive.tonight(db, "2026-12-28").count("we say") == 12 and "here are" not in ownlive.tonight(db, "2026-12-28")      # no limit unless one is asked for
+    t = ownlive.tonight(db, "2026-12-28", 10)
     assert "12 bets from 10 GB and 3 Irish handicaps - here are the 10" in t and t.count("we say") == 10 and "The other 2 are saved" in t
     assert "Horse0\n" not in t and "Horse1\n" not in t and "Horse2\n" in t and "Horse10 \u2705" in t and "Horse20" not in t     # the two smallest gaps go
     assert "Coral 12" in t and "Betfred" not in t and "Bet365" not in t                                                       # only prices that are bets
