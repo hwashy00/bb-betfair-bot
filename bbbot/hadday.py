@@ -108,6 +108,42 @@ def show(db, x: dict, L: dict, n: int = 25, seed: int = 29) -> str:
     return "\n".join(out)
 
 
+BANDS = ((-9, -.5, "drifted to more than double"), (-.5, -.25, "drifted 25-50%"), (-.25, -.10, "drifted 10-25%"), (-.10, 0, "drifted under 10%"), (0, .0001, "the same"),
+         (.0001, .10, "shortened under 10%"), (.10, .25, "shortened 10-25%"), (.25, .50, "shortened 25-50%"), (.50, 1.0, "shortened 50-100%"), (1.0, 9, "we took double the SP or more"))
+
+
+def spread(db, x: dict, L: dict, top: int = 10) -> str:
+    """Harry 29 Dec: a random 25 of the red-flag bets came out at +2.6% against +19.3% for all 202. How much of an average rests on a few big movers?
+    Bands are by price taken / SP - 1 ('drifted 25-50%' = the SP was that much bigger than we took, measured on our price)."""
+    from datetime import date
+    bet = ~np.isnan(x["main"])
+    w = np.minimum(x["main"] / x["bsp"], CAP) - 1
+    out = ["HOW THE BETS ARE SPREAD: is the average a few big movers? · rule L at the main bookies, 6pm the night before, 2025 season"]
+    for lab, m in (("ALL RULE L'S BETS", bet), ("THE RED-FLAG BETS (fancied last time and flopped)", flagged(x, L))):
+        v = np.sort(w[m])
+        n = len(v)
+        if n < 30:
+            out.append(f"\n{lab}: too few (n{n})")
+            continue
+        k5 = max(1, round(n * 0.05))
+        out += [f"\n{lab}: {n} bets · average {v.mean():+.1%} · the middle bet {np.median(v):+.1%} · went off shorter {(v > 0).mean():.0%}"]
+        for lo, hi, name in BANDS:
+            q = (v >= lo) & (v < hi)
+            if q.any():
+                out.append(f"  {name}: {int(q.sum())} ({q.mean():.0%})")
+        out += [f"  without the {top} biggest shorteners: {v[:-top].mean():+.1%}", f"  without the best 5% ({k5} bets): {v[:-k5].mean():+.1%}",
+                f"  without the best 5% and the worst 5%: {v[k5:-k5].mean():+.1%}",
+                f"  took 3 times the SP or more (counted as 3 times): {int((x['main'][m] >= CAP * x['bsp'][m]).sum())}",
+                f"  the {top} biggest shorteners are {top / n:.1%} of the bets and {v[-top:].sum() / v.sum():.0%} of the total gain" if v.sum() > 0 else "  no gain in total"]
+    best = sorted(np.flatnonzero(bet), key=lambda i: -w[i])[:top]
+    out.append(f"\nTHE {top} BIGGEST SHORTENERS OF ALL (to look up)")
+    for i in best:
+        got = db.execute("SELECT horse, pos, nf FROM runs WHERE race_id=? AND horse_id=?", (x["race"][i], x["horse"][i])).fetchone() or ("?", None, 0)
+        end = "WON" if got[1] == 1 and not got[2] else "didn't finish" if got[2] or got[1] is None else f"finished {got[1]}"
+        out.append(f"  {date.fromisoformat(str(x['day'][i])[:10]):%d %b} {x['course'][i]} - {got[0]}: took {x['main'][i]:g}, SP {x['bsp'][i]:.1f} · {end}")
+    return "\n".join(out)
+
+
 def report(x: dict, L: dict, what: str) -> str:
     bet = ~np.isnan(x["main"])
     x, L = {k: v[bet] for k, v in x.items()}, {k: v[bet] for k, v in L.items()}
@@ -161,15 +197,15 @@ def report(x: dict, L: dict, what: str) -> str:
     return "\n".join(out + [f"  fancied last time and flopped is a red flag: {'PASSED' if good else 'FAILED'}"])
 
 
-def run(hist_path: str, base, listing: bool = False) -> str:
+def run(hist_path: str, base, listing: bool = False, spreads: bool = False) -> str:
     y = 2026 if steam.FINAL else 2025
     x = gather(hist_path, base, y)
     if not len(x["race"]):
         return "No runners found."
     db = sqlite3.connect(hist_path, timeout=60)
     L = last_runs(db, list(x["horse"]), list(x["day"]))
-    if listing and not steam.FINAL:                                    # 2025 only: a list of 2026's bets would be a look at the locked year
-        txt = show(db, x, L)
+    if (listing or spreads) and not steam.FINAL:                       # 2025 only: a list of 2026's bets would be a look at the locked year
+        txt = spread(db, x, L) if spreads else show(db, x, L)
         db.close()
         return txt
     db.close()

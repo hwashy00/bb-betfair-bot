@@ -1675,7 +1675,7 @@ def cmd_rules(cfg: Config) -> None:
     if "--hadday" in sys.argv:  # Harry 29 Dec, The Clonmel Kid: 'that was the race to win and it was nowhere' - fancied last time and flopped
         from . import hadday, steam as _st31
         print(f"*** {'2026 - the locked year' if _st31.FINAL else '2025 (2026 is locked away)'} ***")
-        print(hadday.run(str(base / "history.sqlite"), base, "--sample" in sys.argv))
+        print(hadday.run(str(base / "history.sqlite"), base, "--sample" in sys.argv, "--spread" in sys.argv))
         print("FINISHED")
         return
     if "--laid" in sys.argv:  # Harry 27 Dec: rule L's bets - is it a red flag when Betfair is just as happy to lay it?
@@ -3677,6 +3677,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--nightrules", action="store_true", help="rules: the live rules C to K at the main bookies' 6pm price the night before")
     ap.add_argument("--why", action="store_true", help="ownlive: why our price for a horse is what it is (--horse=, commas for several, --day=)")
     ap.add_argument("--sample", action="store_true", help="rules --hadday: 25 of the red-flag bets, picked at random, to check by eye")
+    ap.add_argument("--spread", action="store_true", help="rules --hadday: how rule L's bets are spread - is the average a few big movers?")
     ap.add_argument("--hadday", action="store_true", help="rules: rule L's bets that were fancied last time and flopped, against the rest")
     ap.add_argument("--laid", action="store_true", help="rules: rule L's bets that Betfair also has 25%%+ too big at 6pm, against the ones it doesn't")
     ap.add_argument("--ltoexposed", action="store_true", help="rules: last-time-out winners, exposed v unexposed (handicap hurdles 2016-24)")

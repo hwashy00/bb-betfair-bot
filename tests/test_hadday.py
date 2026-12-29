@@ -91,3 +91,31 @@ def test_the_list_command_itself(tmp_path, monkeypatch, capsys):
     m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
     t = capsys.readouterr().out
     assert "RED-FLAG BETS, picked at random" in t and t.count(" - Dobbin") == 25 and "SP 3, beaten 15 lengths, finished 5" in t and t.rstrip().endswith("FINISHED"), t
+
+
+def test_the_spread_shows_when_a_few_bets_carry_the_average(tmp_path):
+    db = sqlite3.connect(tmp_path / "h.sqlite")
+    for s in SCHEMA:
+        db.execute(s)
+    x, L = _made(1, 0.0, 400)
+    bet = np.flatnonzero(~np.isnan(x["main"]))
+    x["bsp"][bet] = x["main"][bet] * 1.1                                  # every bet drifts 10% ...
+    x["bsp"][bet[:10]] = x["main"][bet[:10]] / 4                          # ... but ten of them we took at four times the SP
+    db.executemany("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,?,1,0)", [(x["race"][i], x["horse"][i], f"Mover {i}") for i in bet[:10]])
+    t = hd.spread(db, x, L)
+    n = len(bet)
+    assert f"ALL RULE L'S BETS: {n} bets · average {(10 * 2 - (n - 10) / 11) / n:+.1%} · the middle bet -9.1% · went off shorter {10 / n:.0%}" in t, t
+    assert "without the 10 biggest shorteners: -9.1%" in t and "took 3 times the SP or more (counted as 3 times): 10" in t and "we took double the SP or more: 10 (" in t
+    assert t.count(" - Mover ") == 10 and "· WON" in t and "THE RED-FLAG BETS" in t and "nan" not in t
+
+
+def test_the_spread_command_itself(tmp_path, monkeypatch, capsys):
+    from bbbot import __main__ as m
+    from tests.test_snipe import _world
+    monkeypatch.setattr(ownlive, "model", lambda *_a: {})
+    monkeypatch.setattr(ownsp, "apply", lambda mo, d: d["X"][:, ownsp.BASE.index("age")].astype(float))
+    _world(tmp_path, 10.0)
+    monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--hadday", "--spread"])
+    m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
+    t = capsys.readouterr().out
+    assert "ALL RULE L'S BETS: " in t and "THE 10 BIGGEST SHORTENERS OF ALL" in t and t.rstrip().endswith("FINISHED"), t
