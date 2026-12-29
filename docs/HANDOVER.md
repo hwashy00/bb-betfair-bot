@@ -211,3 +211,6 @@ is in line with the test's own December. Judge again in January; paper until the
 `--lowclass` PASSED 2025 (Class 4-5 +27.8% v Class 1-3 +11.2%, like with like +17.9% +-6.5%) and its one go at 2026 (+19.5% v +8.0%, +12.6% +-6.2%, both halves). So from
 29 Dec the evening message takes GB bets from Class 4-5 only (`classmark.py`, table `ownclass`); Ireland unchanged; every bet still logged and scored, with Class 4-5 /
 Class 1-3 / Ireland lines in `ownlive --score --today`. Judge once at 100 GB Class 1-3 bets.
+29 Dec 2026, TENNIS ITF (Harry: 'let's test itf'): step one is `tennisitf` (`tennisitf.py`), A LOOK ONLY - ITF results (Sackmann futures + women's qual_itf, 2016 on,
+table `tit`, files remembered in `tit_files`) matched to Betfair's `tbf`, counted by grade and year: on Betfair / priced on both players at 2 hours and at the start / busy
+(50+ price changes), Challengers as the yardstick. Judges nothing; 2026 gives counts only. Next: Harry picks the grade and the angle, pass bar written down first.
