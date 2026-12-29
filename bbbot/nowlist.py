@@ -61,13 +61,17 @@ def report(x: dict) -> str:
     return "\n".join(out)
 
 
-def run(hist_path: str, base) -> str:
+def collect(hist_path: str, base) -> dict | None:
+    """Both years' runners with the class of each race."""
     cls, parts = classes(base), []
     for y in YEARS:
         x = gather(hist_path, base, y)
         if len(x["race"]):
             x["cls"] = np.array([cls.get(r) or np.nan for r in x["race"]], float)
             parts.append(x)
-    if not parts:
-        return "No night-before prices found."
-    return report({k: np.concatenate([p[k] for p in parts]) for k in parts[0]})
+    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]} if parts else None
+
+
+def run(hist_path: str, base) -> str:
+    x = collect(hist_path, base)
+    return report(x) if x else "No night-before prices found."
