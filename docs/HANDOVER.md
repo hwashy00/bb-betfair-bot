@@ -200,3 +200,6 @@ Look only, same run: rule L's bets that were BIGGER than 5/1 last time and flopp
 29 Dec: `--hadday --sample` (25 red-flag bets at random: +2.6%, an unlucky draw) and `--hadday --spread`: rule L's 2025 bets are broad, not a few freak prices - average +21.7%,
 middle bet +11.5%, 58% shorter, +20.5% without the ten biggest, +13.2% without the best 5%. `rules --bymonth`: rule L's test bets month by month, 2025 and 2026 (a look) - is
 the edge fading into the live period (live: 44 bets, about level, 48% shorter)?
+`rules --lowclass` (29 Dec, Harry: 'only class 4 handicaps and 5 ... class 3 and they've got no hope'): rule L's GB bets at the main bookies, Class 4-5 against Class 1-3,
+like with like. 2025 is where the idea came from (earlier looks: +28% v +14 to +18%); 2026 has never been split by class and is the test: BB_FINAL=1, once, after 2025 passes.
+A pass on 2026 = evening list Class 4-5 only in GB (not built yet).
