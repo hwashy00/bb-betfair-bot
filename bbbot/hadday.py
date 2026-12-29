@@ -42,21 +42,23 @@ def last_runs(db, horses, days) -> dict:
     winner; 0 = won, nan = not known), dnf, front (raced up with the pace), second, hot (it was second and the winner has won again before today), has (it had a run)."""
     runs = defaultdict(list)
     for ch in _chunks(set(horses)):
-        for h, d, off, typ, pos, nf, ovr, sp, style, rid in db.execute(
-                "SELECT ru.horse_id, ra.date, ra.off, ra.type, ru.pos, ru.nf, ru.ovr, ru.sp, ru.style, ra.race_id FROM runs ru JOIN races2 ra USING(race_id)"
+        for h, d, off, typ, pos, nf, ovr, sp, style, rid, crs in db.execute(
+                "SELECT ru.horse_id, ra.date, ra.off, ra.type, ru.pos, ru.nf, ru.ovr, ru.sp, ru.style, ra.race_id, ra.course FROM runs ru JOIN races2 ra USING(race_id)"
                 f" WHERE ru.horse_id IN ({','.join('?' * len(ch))})", ch):
             if code(str(typ or "")) in ("H", "C"):
-                runs[h].append((str(d)[:10], str(off or ""), pos, nf, ovr, sp, style, rid))
+                runs[h].append((str(d)[:10], str(off or ""), pos, nf, ovr, sp, style, rid, str(crs or "")))
     for v in runs.values():
         v.sort(key=lambda x: x[:2])
     n = len(horses)
-    out = dict(sp=np.full(n, np.nan), beaten=np.full(n, np.nan), dnf=np.zeros(n, bool), front=np.zeros(n, bool), second=np.zeros(n, bool), hot=np.zeros(n, bool), has=np.zeros(n, bool))
+    out = dict(sp=np.full(n, np.nan), beaten=np.full(n, np.nan), dnf=np.zeros(n, bool), front=np.zeros(n, bool), second=np.zeros(n, bool), hot=np.zeros(n, bool), has=np.zeros(n, bool),
+               when=np.full(n, "", object), where=np.full(n, "", object), pos=np.full(n, np.nan))
     was, seconds = [None] * n, set()
     for i, (h, day) in enumerate(zip(horses, days)):
         before = [x for x in runs.get(h, ()) if x[0] < str(day)[:10]]
         if not before:
             continue
-        d, _off, pos, nf, ovr, sp, style, rid = before[-1]
+        d, _off, pos, nf, ovr, sp, style, rid, crs = before[-1]
+        out["when"][i], out["where"][i], out["pos"][i] = d, crs, np.nan if pos is None else pos
         out["has"][i], out["dnf"][i] = True, bool(nf) or pos is None
         out["sp"][i] = float(sp) if sp and float(sp) > 1 else np.nan
         out["beaten"][i] = 0.0 if pos == 1 and not nf else float(ovr) if ovr is not None and not out["dnf"][i] else np.nan
@@ -75,6 +77,35 @@ def last_runs(db, horses, days) -> dict:
         if w and out["second"][i]:
             out["hot"][i] = any(w[1] < d < str(days[i])[:10] for d in wins.get(winner.get(w[0]), ()))
     return out
+
+
+def flagged(x: dict, L: dict) -> np.ndarray:
+    """Rule L's bets with the red flag."""
+    fancied = np.nan_to_num(L["sp"], nan=99.0) <= FANCIED
+    return ~np.isnan(x["main"]) & fancied & (L["dnf"] | (np.nan_to_num(L["beaten"], nan=-1.0) >= FLOP)) & ~L["hot"]
+
+
+def show(db, x: dict, L: dict, n: int = 25, seed: int = 29) -> str:
+    """Harry 29 Dec, 'hard to believe': some of the red-flag bets themselves, picked at random, to look up and check by eye."""
+    from datetime import date
+    red = np.flatnonzero(flagged(x, L))
+    if not len(red):
+        return "No red-flag bets."
+    worth = lambda i: min(x["main"][i] / x["bsp"][i], CAP) - 1  # noqa: E731
+    pick = sorted(np.random.default_rng(seed).choice(red, min(n, len(red)), replace=False), key=lambda i: str(x["day"][i]))
+    day = lambda d: f"{date.fromisoformat(str(d)[:10]):%d %b %Y}".lstrip("0")  # noqa: E731
+    out = [f"{len(pick)} OF THE {len(red)} RED-FLAG BETS, picked at random (not the best or the worst)", ""]
+    for i in pick:
+        got = db.execute("SELECT horse, pos, nf FROM runs WHERE race_id=? AND horse_id=?", (x["race"][i], x["horse"][i])).fetchone() or ("?", None, 0)
+        end = "WON" if got[1] == 1 and not got[2] else "didn't finish" if got[2] or got[1] is None else f"finished {got[1]}"
+        last = "didn't finish" if L["dnf"][i] else f"beaten {L['beaten'][i]:g} lengths" + (f", finished {int(L['pos'][i])}" if L["pos"][i] == L["pos"][i] else "")
+        out += [f"{day(x['day'][i])} {x['course'][i]} - {got[0]}",
+                f"  last run: {day(L['when'][i])} {L['where'][i]}, SP {L['sp'][i]:g}, {last}",
+                f"  took {x['main'][i]:g} · Betfair SP {x['bsp'][i]:.1f} · {worth(i):+.0%} · {end}"]
+    w = np.array([worth(i) for i in pick])
+    out += ["", f"these {len(pick)}: worth {w.mean():+.1%} against SP, {int((w > 0).sum())} went off shorter · all {len(red)}: {np.mean([worth(i) for i in red]):+.1%}",
+            "SP last time is the bookies' SP as a decimal: 4.5 is 7/2. The price taken is the best main bookie at 6pm the night before."]
+    return "\n".join(out)
 
 
 def report(x: dict, L: dict, what: str) -> str:
@@ -130,12 +161,16 @@ def report(x: dict, L: dict, what: str) -> str:
     return "\n".join(out + [f"  fancied last time and flopped is a red flag: {'PASSED' if good else 'FAILED'}"])
 
 
-def run(hist_path: str, base) -> str:
+def run(hist_path: str, base, listing: bool = False) -> str:
     y = 2026 if steam.FINAL else 2025
     x = gather(hist_path, base, y)
     if not len(x["race"]):
         return "No runners found."
     db = sqlite3.connect(hist_path, timeout=60)
     L = last_runs(db, list(x["horse"]), list(x["day"]))
+    if listing and not steam.FINAL:                                    # 2025 only: a list of 2026's bets would be a look at the locked year
+        txt = show(db, x, L)
+        db.close()
+        return txt
     db.close()
     return (ownsp.opened(hist_path, "--hadday") + "\n" if steam.FINAL else "") + report(x, L, f"{y} season, GB and Ireland")
