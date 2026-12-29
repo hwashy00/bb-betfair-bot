@@ -197,3 +197,6 @@ beaten 10+ lengths or a DNF, let off if second to a horse that has won since. Sh
 The model treats a short SP last time as a plus whatever the horse did.
 Result: `--hadday` FAILED on 2025 (red flag +19.3% on 202 v +22.1% the rest; like with like -2.8% +-8.4%; no better at any number of lengths from 6 to 20). 2026 not opened.
 Look only, same run: rule L's bets that were BIGGER than 5/1 last time and flopped +27.6% (691); 5/1 or shorter and ran all right +11.9% (292); fancied last-time winners +7.3% (97).
+29 Dec: `--hadday --sample` (25 red-flag bets at random: +2.6%, an unlucky draw) and `--hadday --spread`: rule L's 2025 bets are broad, not a few freak prices - average +21.7%,
+middle bet +11.5%, 58% shorter, +20.5% without the ten biggest, +13.2% without the best 5%. `rules --bymonth`: rule L's test bets month by month, 2025 and 2026 (a look) - is
+the edge fading into the live period (live: 44 bets, about level, 48% shorter)?

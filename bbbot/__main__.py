@@ -1713,6 +1713,11 @@ def cmd_rules(cfg: Config) -> None:
         print(rank10.run(str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--bymonth" in sys.argv:  # Harry 29 Dec: is rule L's edge fading? Its test bets month by month, both years - a look, nothing judged
+        from . import bymonth
+        print(bymonth.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--seasoncheck" in sys.argv:  # Harry 27 Dec: rule L in the jumps season v the summer, and ten a day at most - years already seen, to look at only
         from . import seasoncheck
         print(seasoncheck.run(str(base / "history.sqlite"), base))
@@ -3685,6 +3690,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--eachway", action="store_true", help="rules: rule L's ten a day, win only against each way")
     ap.add_argument("--placers", action="store_true", help="rules: who gets placed more or less than its price says - good old form, win-or-nowhere, steady?")
     ap.add_argument("--rank10", action="store_true", help="rules: a better way to choose the ten Rule L bets a day than the biggest gap?")
+    ap.add_argument("--bymonth", action="store_true", help="rules: rule L's test bets month by month, 2025 and 2026 (a look)")
     ap.add_argument("--seasoncheck", action="store_true", help="rules: rule L in the jumps season v the summer, and with ten bets a day at most")
     ap.add_argument("--nosend", action="store_true", help="ownlive: log the list, no Telegram message")
     ap.add_argument("--tonight", action="store_true", help="ownlive: one message for GB and Ireland together, ten bets at most")
