@@ -203,3 +203,9 @@ the edge fading into the live period (live: 44 bets, about level, 48% shorter)?
 `rules --lowclass` (29 Dec, Harry: 'only class 4 handicaps and 5 ... class 3 and they've got no hope'): rule L's GB bets at the main bookies, Class 4-5 against Class 1-3,
 like with like. 2025 is where the idea came from (earlier looks: +28% v +14 to +18%); 2026 has never been split by class and is the test: BB_FINAL=1, once, after 2025 passes.
 A pass on 2026 = evening list Class 4-5 only in GB (not built yet).
+`--bymonth` result: sliding, not dead. Spring 2025 +29.5%, autumn 2025 +18.4%, early 2026 +19.1%, autumn 2026 +13.9% (middle bet +6%). December is the weak month both
+years (2025 +12.9%, Christmas week +5.6%; 1-11 Dec 2026 +1.3%); January 2026 bounced to +22.9%. Price history on file ends 11 Dec 2026. Live (26-28 Dec, 44 bets, about level)
+is in line with the test's own December. Judge again in January; paper until then.
+`--lowclass` PASSED 2025 (Class 4-5 +27.8% v Class 1-3 +11.2%, like with like +17.9% +-6.5%) and its one go at 2026 (+19.5% v +8.0%, +12.6% +-6.2%, both halves). So from
+29 Dec the evening message takes GB bets from Class 4-5 only (`classmark.py`, table `ownclass`); Ireland unchanged; every bet still logged and scored, with Class 4-5 /
+Class 1-3 / Ireland lines in `ownlive --score --today`. Judge once at 100 GB Class 1-3 bets.

@@ -252,8 +252,9 @@ def text(rows: list[dict], skipped: list[str], day: str, region: str = "GB") -> 
 def tonight(db, day: str, most: int = 10) -> str:
     """Harry 27 Dec: '10 bets a day is perfect for me'. One message for GB and Ireland together: the `most` bets whose price is furthest above ours. Which ten is
     only a way of keeping the list short: every bet stays logged and counts in the tally."""
+    from .classmark import LOW, classes
     from .laidmark import marked as laid_
-    rows, priced, laid = [], {}, laid_(db)
+    rows, priced, laid, cls = [], {}, laid_(db), classes(db)
     has = lambda t: db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()  # noqa: E731
     for region in ("GB", "IRE"):
         tab = TAB[region]
@@ -266,11 +267,14 @@ def tonight(db, day: str, most: int = 10) -> str:
         old_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM ownold WHERE tab=? AND day=? AND old=1", (tab, day))} if has("ownold") else set()
         for rid, hid, horse, crs, off, ours, best, px in db.execute(f"SELECT race_id, horse_id, horse, course, off, ours, best, prices FROM {tab} WHERE day=? AND bet=1", (day,)):
             rows.append(dict(horse=horse, course=crs, off=off, ours=ours, best=best, over=best / ours, tick=(rid, hid) in tick_, clock=(rid, hid) in quick_, old=(rid, hid) in old_, laid=laid.get((day, norm(horse)), (False, None)),
+                             high=region == "GB" and cls.get((day, rid)) is not None and cls[(day, rid)] not in LOW,   # Harry 29 Dec: GB Class 4 and 5 only. A class we couldn't read stays in
                              good={b: v for b, v in json.loads(px).items() if ours * EDGE <= v <= MAXP}))
-    clear = [r for r in rows if not r["laid"][0]]          # Harry 28 Dec: 'give 10 today but leave out the ones with !' - still logged and scored, just not in the message
-    top, red = sorted(clear, key=lambda r: -r["over"])[:most], len(rows) - len(clear)
+    low = [r for r in rows if not r["high"]]
+    clear = [r for r in low if not r["laid"][0]]           # Harry 28 Dec: 'give 10 today but leave out the ones with !' - still logged and scored, just not in the message
+    top, red, posh = sorted(clear, key=lambda r: -r["over"])[:most], len(low) - len(clear), len(rows) - len(low)
     out = [f"🧮 RULE L · {date.fromisoformat(day):%A %d %B}",
            f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if len(clear) > most else "")
+           + (f"\n{posh} left out: Class 1 to 3" if posh else "")
            + (f"\n{red} left out with a ⚠️: Betfair is too big as well, somebody's laying them" if red else "")]
     for r in sorted(top, key=lambda r: (r["off"], r["course"])):
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))

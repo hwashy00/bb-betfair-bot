@@ -1056,6 +1056,12 @@ def cmd_ownlive(cfg: Config) -> None:
                 oldmark.mark(h.db, (rc for _d2, rc in h.races()))
         except Exception as e:  # noqa: BLE001 - only a mark: the score goes on without it
             print(f"  no 🔥 marks: {e}")
+        from . import classmark
+        try:  # GB classes of logged races that have been run and have none saved
+            if classmark.missing(h.db):
+                classmark.mark(h.db, (rc for _d3, rc in h.races()))
+        except Exception as e:  # noqa: BLE001
+            print(f"  no classes: {e}")
         from . import laidmark
         try:  # the ⚠️: Betfair's price when each bet was logged, for any that haven't got it
             laidmark.mark(h.db, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"))
@@ -1063,7 +1069,7 @@ def cmd_ownlive(cfg: Config) -> None:
             print(f"  no ⚠️ marks: {e}")
         if "--today" in sys.argv:  # Harry 27 Dec: 'score today's bets' - each one, then both tallies
             print(ownlive.daysheet(h, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--day=")), _d.today().isoformat())))
-            print("\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + "\n\n" + ownlive.paid_line(ownlive.paid(h), "AS YOU'D BE PAID SO FAR, GB AND IRELAND") + "\n" + oldmark.score(h) + "\n" + laidmark.score(h) + "\nFINISHED")
+            print("\n" + ownlive.score(h, "GB") + "\n" + ownlive.score(h, "IRE") + "\n\n" + ownlive.paid_line(ownlive.paid(h), "AS YOU'D BE PAID SO FAR, GB AND IRELAND") + "\n" + oldmark.score(h) + "\n" + laidmark.score(h) + "\n" + classmark.score(h) + "\nFINISHED")
             return
         print(nhlive.score(h) if "--nhlog" in sys.argv else ownlive.score(h, region) + tick.score(h, region) + ownlive.clock_score(h, region))
         return
@@ -1074,9 +1080,14 @@ def cmd_ownlive(cfg: Config) -> None:
         return
     if "--tonight" in sys.argv:  # Harry 27 Dec: one message, GB and Ireland together, 10 at most (cron runs it after both lists are logged with --nosend)
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
-        from . import oldmark
+        from . import classmark, oldmark
         try:  # the 🔥 goes on once both lists are logged; the message goes out without it if this fails
-            print(f"  🔥 {oldmark.mark(h.db, ownlive.cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, '/tmp'), day))} races checked for good old form", flush=True)
+            cards_ = ownlive.cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, '/tmp'), day)
+            try:  # GB Class 4 and 5 only: without a class a race stays in the message
+                print(f"  {classmark.mark(h.db, cards_)} GB races given their class", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"  no classes tonight: {e}", flush=True)
+            print(f"  🔥 {oldmark.mark(h.db, cards_)} races checked for good old form", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"  no 🔥 tonight: {e}", flush=True)
         from . import laidmark
@@ -1085,7 +1096,7 @@ def cmd_ownlive(cfg: Config) -> None:
         except Exception as e:  # noqa: BLE001
             print(f"  no ⚠️ tonight: {e}", flush=True)
         try:
-            fire = "\n\n" + oldmark.score(h) + "\n" + laidmark.score(h)
+            fire = "\n\n" + oldmark.score(h) + "\n" + laidmark.score(h) + "\n" + classmark.score(h)
         except Exception as e:  # noqa: BLE001
             fire = ""
             print(f"  no 🔥 / ⚠️ score: {e}", flush=True)
