@@ -132,13 +132,13 @@ def bets(races: list, h: Hole, ours: dict, region: str) -> list[dict]:
             o *= longer
             p = max((p for n, p in r["now"].items() if ownlive._KEY.get(n.lower().replace(" ", "")) and o * ownsp.EDGE <= p <= MAXP), default=0.0)
             if p:
-                out.append(dict(race=rid, day=r["day"], region=region, lost=lost, missed=lost and not seen, cut=away, took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1,
+                out.append(dict(race=rid, horse=r["horse"], day=r["day"], region=region, lost=lost, missed=lost and not seen, cut=away, took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1,
                                 gap=any(not q["bsp"] or q["bsp"] <= 1 for q in rs)))
     return out
 
 
 def report(rows: list[dict], notes: list[str]) -> str:
-    x = {k: np.array([r[k] for r in rows], object if k in ("race", "day", "region") else bool if k in ("lost", "won", "gap", "missed") else float) for k in rows[0]}
+    x = {k: np.array([r[k] for r in rows], object if k in ("race", "horse", "day", "region") else bool if k in ("lost", "won", "gap", "missed") else float) for k in rows[0]}
     v, race, year = np.minimum(x["paid"] / x["bsp"], CAP) - 1, x["race"], np.array([d[:4] for d in x["day"]])
     lost, res = x["lost"], []
 
