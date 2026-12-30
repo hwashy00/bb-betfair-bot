@@ -1754,6 +1754,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--lastone" in sys.argv:  # Harry 30 Dec: a yard sends 2 or 3 a long way, the earlier ones flop - back the last
+        from . import lastone
+        print(lastone.run(History(str(base / "history.sqlite")), base))
+        print("FINISHED")
+        return
     if "--bygap" in sys.argv:  # Harry 30 Dec: 'did we test the bigger gap, like only backing 50%'. A look, both years
         from . import bygap
         print(bygap.run(str(base / "history.sqlite"), base))
@@ -3774,6 +3779,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--lastone", action="store_true", help="rules: a yard sends 2-3 horses 3+ hours away, the earlier ones flop, back the last (2016-24)")
     ap.add_argument("--bygap", action="store_true", help="rules: the evening list split by how far the price is above ours (a look)")
     ap.add_argument("--roi", action="store_true", help="rules: the evening list's actual profit and loss in the test, as paid (a look)")
     ap.add_argument("--rule4", action="store_true", help="rules: the evening list in the races that lost a runner, paid with Rule 4 taken off (a look)")
