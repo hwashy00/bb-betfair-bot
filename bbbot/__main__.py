@@ -1739,6 +1739,11 @@ def cmd_rules(cfg: Config) -> None:
         print(noground.run(str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--sharper" in sys.argv:  # Harry 30 Dec: are the bookies getting sharper for good, or is it Christmas? A look
+        from . import sharper
+        print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--roi" in sys.argv:  # Harry 30 Dec: 'what's the actual roi of the model on class 4/5 instead of beating bsp'. A look, both years
         from . import roi
         print(roi.run(str(base / "history.sqlite"), base))
@@ -3751,6 +3756,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rank10", action="store_true", help="rules: a better way to choose the ten Rule L bets a day than the biggest gap?")
     ap.add_argument("--bybreak", action="store_true", help="rules: the evening list as it now runs, split by how long the horse has been off (a look)")
     ap.add_argument("--noground", action="store_true", help="rules: the evening list priced with today's ground hidden, against knowing it (a check)")
+    ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
     ap.add_argument("--roi", action="store_true", help="rules: the evening list's actual profit and loss in the test, as paid (a look)")
     ap.add_argument("--rule4", action="store_true", help="rules: the evening list in the races that lost a runner, paid with Rule 4 taken off (a look)")
     ap.add_argument("--byprice", action="store_true", help="rules: the evening list as it now runs, split by the price taken (a look)")

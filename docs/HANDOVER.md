@@ -214,6 +214,8 @@ So from 29 Dec the evening message (`ownlive.tonight`) sends EVERY GB Class 4-5 
 `rules --noground` (30 Dec, a check): rule L learnt again with today's ground hidden, against knowing it. The live bot reads the night-before ground off the card, so the truth is in between. Never a live rule.
 `--noground` RESULT 30 Dec: HOLDS WITHOUT IT (+26.0% / +20.3% with no ground at all v +26.5% / +20.3%).
 `rules --roi` (30 Dec, a look; Harry: 'what's the actual roi of the model on class 4/5 instead of beating bsp'): real profit and loss of the list in the test, as paid.
+`ownlive --check` AGAIN 30 Dec (26-30 Dec, 52 races): bookies' prices MATCH (99%); OUR PRICE DOES NOT (78% within 5%, bar 85%, no lean) - cause not found yet, but not the reason for the losses: the test's way -6.7% on 61 v live -5.6% on 59, 55 on both. No run of 59 bets in 2025 was that bad (worst -3.8%). Typical miss from SP: 2025 us 39%, best bookie 46%; now us 42%, bookie 37%.
+`rules --sharper` (30 Dec, a look): are the bookies nearer to SP for good or just at Christmas - 'the pull' month by month, same weeks a year apart.
 `rules --bybreak` (30 Dec, a look; Harry: 'we don't want to be backing first time outers from a break'): the evening list by days off, flat runs counted. Worth leaving out 60+ days only if clearly worse like with like in BOTH years.
 `--bymonth` result: sliding, not dead. Spring 2025 +29.5%, autumn 2025 +18.4%, early 2026 +19.1%, autumn 2026 +13.9% (middle bet +6%). December is the weak month both
 years (2025 +12.9%, Christmas week +5.6%; 1-11 Dec 2026 +1.3%); January 2026 bounced to +22.9%. Price history on file ends 11 Dec 2026. Live (26-28 Dec, 44 bets, about level)
