@@ -255,6 +255,7 @@ def tonight(db, day: str, most: int | None = None) -> str:
     Harry 29 Dec, after --nowlist: 'send through every class 4/5, leave the others, don't worry about !' - so no limit unless `most` is given, and a ⚠️ is
     only a mark now: in Class 4-5 it's 1 bet in 12 and those did no worse (+19.8% and +23.8% v +28.6% and +19.2%)."""
     from .classmark import LOW, classes
+    from .gapmark import STAR, big
     from .laidmark import marked as laid_
     rows, priced, laid, cls = [], {}, laid_(db), classes(db)
     has = lambda t: db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()  # noqa: E731
@@ -278,7 +279,9 @@ def tonight(db, day: str, most: int | None = None) -> str:
            + (f"\n{posh} left out: Class 1 to 3" if posh else "")]
     for r in sorted(top, key=lambda r: (r["off"], r["course"])):
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
-        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' 🔥' if r['old'] else ''}{' ⚠️' if r['laid'][0] else ''}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+        out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' ' + STAR if big(r['best'], r['ours']) else ''}{' 🔥' if r['old'] else ''}{' ⚠️' if r['laid'][0] else ''}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
+    if any(big(r["best"], r["ours"]) for r in top):
+        out.append(f"\n{STAR} = 50% or more above our price")
     if any(r["old"] for r in top):
         out.append("\n🔥 = good old form")
     if any(r["laid"][0] for r in top):
@@ -394,7 +397,7 @@ def paid(hist, regions=("GB", "IRE")) -> list[dict]:
             for rn in rc.get("runners") or []:
                 pos[(d, norm(rn.get("horse")))] = str(rn.get("position") or "").strip().upper()
     out = []
-    for (_region, d, _rid), rs in race.items():
+    for (region, d, rid), rs in race.items():
         ran = [pos.get((d, norm(r[2])), "NR") != "NR" for r in rs]
         if not any(ran):
             continue
@@ -402,7 +405,7 @@ def paid(hist, regions=("GB", "IRE")) -> list[dict]:
         for r, k in zip(rs, ran):
             b = sp.get((d, norm(r[2])))
             if r[5] and k and b:
-                out.append(dict(day=d, key=norm(r[2]), price=1 + (r[4] - 1) * (1 - off), off=off, sp=b, won=pos[(d, norm(r[2]))] == "1"))
+                out.append(dict(day=d, key=norm(r[2]), price=1 + (r[4] - 1) * (1 - off), off=off, sp=b, won=pos[(d, norm(r[2]))] == "1", region=region, race=rid, ours=r[3], best=r[4]))
     return out
 
 
@@ -432,24 +435,25 @@ def daysheet(hist, day: str) -> str:
     n, real = 0, {r['key']: r for r in paid(hist) if r['day'] == day}
     from .oldmark import marked
     fire = marked(db)
+    from .gapmark import STAR, big
     from .laidmark import marked as laid_
     laid = laid_(db)
     for region in ("GB", "IRE"):
         if not has(TAB[region]):
             continue
         race = defaultdict(list)
-        for r in db.execute(f"SELECT race_id, horse, course, off, best, bet, bookie FROM {TAB[region]} WHERE day=? ORDER BY off, course", (day,)):
+        for r in db.execute(f"SELECT race_id, horse, course, off, best, bet, bookie, ours FROM {TAB[region]} WHERE day=? ORDER BY off, course", (day,)):
             race[r[0]].append(r)
         for rs in race.values():
             keys = [norm(r[1]) for r in rs]
             run, whole = any(k in pos for k in keys), all(k in pos and pos[k].upper() != "NR" for k in keys)
-            for _rid, horse, crs, off, best, bet, bookie in rs:
+            for _rid, horse, crs, off, best, bet, bookie, ours in rs:
                 if not bet:
                     continue
                 n += 1
                 k = norm(horse)
                 b, p = sp.get(k), pos.get(k)
-                line = f"{off} {crs} - {horse}{' 🔥' if fire.get((day, k)) else ''}{' ⚠️' if laid.get((day, k), (False,))[0] else ''}: took {best:g} {bookie or ''}".rstrip() + (f", SP {b:g}" if b else ", no SP yet")
+                line = f"{off} {crs} - {horse}{' ' + STAR if big(best, ours) else ''}{' 🔥' if fire.get((day, k)) else ''}{' ⚠️' if laid.get((day, k), (False,))[0] else ''}: took {best:g} {bookie or ''}".rstrip() + (f", SP {b:g}" if b else ", no SP yet")
                 if not run:
                     out.append(line + " · no result yet")
                     continue

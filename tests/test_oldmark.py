@@ -42,7 +42,7 @@ def test_marks_the_tests_horses_and_nothing_else(tmp_path):
         a, unwon, low = fg.ability(x, DAY, 112.0, runs, field)
         assert x == "old" or bool(np.nan_to_num(a, nan=-99) >= fg.CLEAR and unwon and low) == bool(on)
     t = ownlive.tonight(h.db, DAY)
-    assert "Horse k 🔥\n" in t and t.count("🔥") == 2 and "🔥 = good old form" in t
+    assert "Horse k ⭐ 🔥\n" in t and t.count("🔥") == 2 and "🔥 = good old form" in t
     assert h.db.execute("SELECT * FROM ownlive").fetchall() == before                    # the bets themselves never change
 
 
@@ -57,4 +57,4 @@ def test_old_days_are_marked_from_results_and_scored_apart(tmp_path):
     assert om.mark(h.db, (rc for _d, rc in h.races())) == 1
     s = om.score(h).split("\n")
     assert "GOOD OLD FORM (1 of 100): 1 bets" in s[0] and "worth +60.0%" in s[0] and "the rest: 4 bets" in s[1] and "worth -20.0%" in s[1]
-    assert "Horse k 🔥: took 8" in ownlive.daysheet(h, DAY) and "Horse w: took 8" in ownlive.daysheet(h, DAY)
+    assert "Horse k ⭐ 🔥: took 8" in ownlive.daysheet(h, DAY) and "Horse w ⭐: took 8" in ownlive.daysheet(h, DAY)

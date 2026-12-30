@@ -34,7 +34,7 @@ def test_marks_what_somebody_is_laying(tmp_path):
     api.ex["down"] = 20.0
     assert lm.mark(h.db, api, 0) == 1 and api.asked == ["down"]                                       # only the one that couldn't be fetched
     t = ownlive.tonight(h.db, DAY)
-    assert "Horse big ⚠️\n" in t and "Horse down ⚠️\n" in t and "Horse just\n" in t and "Horse small\n" in t and "Horse none\n" in t  # Harry 29 Dec: a ⚠️ is a mark, they all go in
+    assert "Horse big ⭐ ⚠️\n" in t and "Horse down ⭐ ⚠️\n" in t and "Horse just ⭐\n" in t and "Horse small ⭐\n" in t and "Horse none ⭐\n" in t  # Harry 29 Dec: a ⚠️ is a mark, they all go in
     assert "5 bets from" in t and "left out" not in t and "The other" not in t and "here are" not in t and "⚠️ = Betfair is too big as well" in t and t.count("we say") == 5
     assert ownlive.tonight(h.db, DAY, 2).count("we say") == 2 and "here are the 2" in ownlive.tonight(h.db, DAY, 2)
     assert h.db.execute("SELECT * FROM ownlive").fetchall() == before
@@ -45,7 +45,7 @@ def test_marks_what_somebody_is_laying(tmp_path):
         h.db.execute("INSERT INTO bspall VALUES (?,?,?,?,'Taunton','',?)", (DAY, "m", n, f"Horse {x}", 16.0 if x in ("big", "down") else 8.0))
     s = lm.score(h).split("\n")
     assert "(2 of 100): 2 bets" in s[0] and "worth -25.0%" in s[0] and "clear, only the bookies are: 2 bets" in s[1] and "worth +50.0%" in s[1]
-    assert "Horse big ⚠️: took 12" in ownlive.daysheet(h, DAY) and "Horse just: took 12" in ownlive.daysheet(h, DAY)
+    assert "Horse big ⭐ ⚠️: took 12" in ownlive.daysheet(h, DAY) and "Horse just ⭐: took 12" in ownlive.daysheet(h, DAY)
 
 
 def test_nothing_marked_yet(tmp_path):

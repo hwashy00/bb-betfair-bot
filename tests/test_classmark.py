@@ -28,7 +28,7 @@ def test_the_message_takes_gb_bets_from_class_4_and_5_only(tmp_path):
     assert cm.classes(h.db) == {(DAY, "c5"): 9, (DAY, "c4"): 8, (DAY, "c3"): 7, (DAY, "c2"): 6, (DAY, "g3"): 3}
     t = ownlive.tonight(h.db, DAY)
     for keep in ("c5a", "c5b", "c4a", "c4b", "odda", "oddb", "irea"):                         # a class we couldn't read stays in; Ireland has no classes
-        assert f"Horse {keep}\n" in t
+        assert f"Horse {keep} ⭐\n" in t
     assert all(f"Horse {x}" not in t for x in ("c3a", "c2b", "g3a")) and "13 bets from 6 GB and 1 Irish handicaps" in t and "6 left out: Class 1 to 3" in t
     assert "The other 6 are saved and scored as well" in t and h.db.execute("SELECT * FROM ownlive").fetchall() == before
     assert ownlive.tonight(h.db, DAY, 3).count("we say") == 3 and "here are the 3 furthest" in ownlive.tonight(h.db, DAY, 3)
@@ -68,7 +68,7 @@ def test_the_evening_command_itself(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["bbbot", "ownlive", "--tonight", "--preview", f"--day={DAY}"])
     m.cmd_ownlive(cfg)
     t = capsys.readouterr().out
-    assert "2 GB races given their class" in t and "Horse c5a\n" in t and "Horse c3a" not in t and "1 left out: Class 1 to 3" in t and t.rstrip().endswith("FINISHED") and not sent
+    assert "2 GB races given their class" in t and "Horse c5a ⭐\n" in t and "Horse c3a" not in t and "1 left out: Class 1 to 3" in t and t.rstrip().endswith("FINISHED") and not sent
     monkeypatch.setattr(sys, "argv", ["bbbot", "ownlive", "--tonight", f"--day={DAY}"])
     m.cmd_ownlive(cfg)
     assert len(sent) == 1 and "1 left out: Class 1 to 3" in sent[0] and "Horse c3a" not in sent[0]
