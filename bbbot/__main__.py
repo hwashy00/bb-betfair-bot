@@ -1036,6 +1036,11 @@ def cmd_ownlive(cfg: Config) -> None:
         print(why.run(h, str(base / "history.sqlite"), base, lambda: RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), arg("--horse=") or "", arg("--day=")))
         print("FINISHED")
         return
+    if "--inputs" in sys.argv:  # Harry 30 Dec: has something going into our price gone missing or changed? Nothing saved or changed
+        from . import inputs
+        print(inputs.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")))
+        print("FINISHED")
+        return
     if "--check" in sys.argv:  # Harry 27 Dec: is the live list doing what the test did? Nothing logged, changed or sent
         from . import livecheck
         print(livecheck.run(h, str(base / "history.sqlite"), base, RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp")))
@@ -3756,6 +3761,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rank10", action="store_true", help="rules: a better way to choose the ten Rule L bets a day than the biggest gap?")
     ap.add_argument("--bybreak", action="store_true", help="rules: the evening list as it now runs, split by how long the horse has been off (a look)")
     ap.add_argument("--noground", action="store_true", help="rules: the evening list priced with today's ground hidden, against knowing it (a check)")
+    ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
     ap.add_argument("--roi", action="store_true", help="rules: the evening list's actual profit and loss in the test, as paid (a look)")
     ap.add_argument("--rule4", action="store_true", help="rules: the evening list in the races that lost a runner, paid with Rule 4 taken off (a look)")
