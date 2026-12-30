@@ -106,6 +106,11 @@ def build(races: dict) -> tuple[dict, dict]:
 
 def load(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB", summer: bool = False) -> tuple[dict, dict]:
     """The year's night-before prices, jumps season only (season.py) unless summer=True."""
+    return build(read(hist_path, base, year, hcap, region, summer))
+
+
+def read(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB", summer: bool = False) -> dict:
+    """{race: its runners with every bookie's price at 6pm the night before}, nothing left out yet."""
     year = year or (steam.LOCK_YEAR if steam.FINAL else 2025)
     con = sqlite3.connect(f"file:{base / 'features.sqlite'}?mode=ro", uri=True, timeout=60)
     con.row_factory = sqlite3.Row
@@ -140,10 +145,10 @@ def load(hist_path: str, base, year: int = 0, hcap: int = 1, region: str = "GB",
             same = [p for b, p in end.items() if b in now]  # the same bookies near the off: only used to spot non-runners
             late = 1 / np.mean([1 / p for p in same]) if same else 0.0
         races.setdefault(r["race_id"], []).append(dict(course=str(r["course"]), horse=r["horse_id"], field=r["field"], bsp=r["bsp"], won=r["won"], now=now,
-                                                       first=first, late=late, facts=[float(x) for x in facts(r)]))
+                                                       first=first, late=late, facts=[float(x) for x in facts(r)], day=str(r["off"])[:10], cls=r["cls"]))
     raw.close()
     hist.close()
-    return build(races)
+    return races
 
 
 def guess(d: dict, held: np.ndarray, with_form: bool = True) -> tuple[np.ndarray, list]:
