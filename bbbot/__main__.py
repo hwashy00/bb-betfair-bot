@@ -1744,6 +1744,11 @@ def cmd_rules(cfg: Config) -> None:
         print(noground.run(str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--reteach" in sys.argv:  # Harry 30 Dec: 'build it' - is the bot out of date? Taught again on every race up to just before the ones it prices. The live model isn't touched
+        from . import reteach
+        print(reteach.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--sharper" in sys.argv:  # Harry 30 Dec: are the bookies getting sharper for good, or is it Christmas? A look
         from . import sharper
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
@@ -3762,6 +3767,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bybreak", action="store_true", help="rules: the evening list as it now runs, split by how long the horse has been off (a look)")
     ap.add_argument("--noground", action="store_true", help="rules: the evening list priced with today's ground hidden, against knowing it (a check)")
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
+    ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
     ap.add_argument("--roi", action="store_true", help="rules: the evening list's actual profit and loss in the test, as paid (a look)")
     ap.add_argument("--rule4", action="store_true", help="rules: the evening list in the races that lost a runner, paid with Rule 4 taken off (a look)")

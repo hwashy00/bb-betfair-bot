@@ -147,8 +147,9 @@ def share(s: np.ndarray, ids: np.ndarray) -> np.ndarray:
     return e / np.bincount(ids, e)[ids]
 
 
-def fit(d: dict, rounds: int = 500, extra: tuple = ()) -> dict:
-    """Learn on 2016-23, level on 2024. The result is plain text and numbers, so it can be saved. extra = names of figures added on the end of X."""
+def fit(d: dict, rounds: int = 500, extra: tuple = (), last_too: bool = False) -> dict:
+    """Learn on 2016-23, level on 2024. The result is plain text and numbers, so it can be saved. extra = names of figures added on the end of X.
+    last_too: once it's levelled, learn again with the levelling year in as well (reteach.py; never the live model)."""
     import lightgbm as lgb
     X, ids, ok = against_race(d["X"], d["ids"]), d["ids"], whole(d)
     q = np.where(d["bsp"] > 1, 1 / np.maximum(d["bsp"], 1.01), np.nan)
@@ -156,15 +157,20 @@ def fit(d: dict, rounds: int = 500, extra: tuple = ()) -> dict:
     y = lq - (np.bincount(ids, np.nan_to_num(lq)) / np.bincount(ids))[ids]
     tr = ok & (d["year"] <= 2023)
     names = BASE + ["hurdle"] + MORE + list(extra) + [f"{c} v the race" for c in OWN]
-    ds = lgb.Dataset(X[tr], label=np.clip(y[tr], -4, 4), params={"max_bin": 127, "verbose": -1})
-    m = lgb.train({"objective": "l2", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 100, "feature_fraction": 0.6,
-                   "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 5, "num_threads": 1, "verbose": -1, "seed": 7}, ds, rounds)
+
+    def learnt(on):
+        ds = lgb.Dataset(X[on], label=np.clip(y[on], -4, 4), params={"max_bin": 127, "verbose": -1})
+        return lgb.train({"objective": "l2", "learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 100, "feature_fraction": 0.6,
+                          "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 5, "num_threads": 1, "verbose": -1, "seed": 7}, ds, rounds)
+    m = learnt(tr)
     p = share(m.predict(X), ids)
     lv = ok & (d["year"] == 2024)
     lo, hi = np.quantile(np.log(p[lv]), [0.01, 0.99])
     lp = np.clip(np.log(p[lv]), lo, hi)
     A = np.column_stack([np.ones(lv.sum()), lp, lp ** 2])
     c = np.linalg.lstsq(A, 1 / d["bsp"][lv] / p[lv], rcond=None)[0]   # how far real SP chances sit from ours, by price
+    if last_too:
+        m = learnt(tr | lv)
     gain = m.feature_importance("gain")
     return dict(trees=m.model_to_string(), c=[float(v) for v in c], lo=float(lo), hi=float(hi), top=[names[k] for k in np.argsort(-gain)[:10]])
 
