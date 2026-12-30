@@ -253,10 +253,10 @@ def tonight(db, day: str, most: int | None = None) -> str:
     """Harry 27 Dec: '10 bets a day is perfect for me'. One message for GB and Ireland together: the `most` bets whose price is furthest above ours. Which ten is
     only a way of keeping the list short: every bet stays logged and counts in the tally.
     Harry 29 Dec, after --nowlist: 'send through every class 4/5, leave the others, don't worry about !' - so no limit unless `most` is given, and a ⚠️ is
-    only a mark now: in Class 4-5 it's 1 bet in 12 and those did no worse (+19.8% and +23.8% v +28.6% and +19.2%)."""
-    from .classmark import LOW, classes
+    only a mark now: in Class 4-5 it's 1 bet in 12 and those did no worse (+19.8% and +23.8% v +28.6% and +19.2%).
+    Harry 30 Dec: 'what's the original rule l and just stick with that' - so every bet goes in, every class, GB and Ireland. Classes are still scored apart."""
     from .laidmark import marked as laid_
-    rows, priced, laid, cls = [], {}, laid_(db), classes(db)
+    rows, priced, laid = [], {}, laid_(db)
     has = lambda t: db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()  # noqa: E731
     for region in ("GB", "IRE"):
         tab = TAB[region]
@@ -269,13 +269,10 @@ def tonight(db, day: str, most: int | None = None) -> str:
         old_ = {(r, h) for r, h in db.execute("SELECT race_id, horse_id FROM ownold WHERE tab=? AND day=? AND old=1", (tab, day))} if has("ownold") else set()
         for rid, hid, horse, crs, off, ours, best, px in db.execute(f"SELECT race_id, horse_id, horse, course, off, ours, best, prices FROM {tab} WHERE day=? AND bet=1", (day,)):
             rows.append(dict(horse=horse, course=crs, off=off, ours=ours, best=best, over=best / ours, tick=(rid, hid) in tick_, clock=(rid, hid) in quick_, old=(rid, hid) in old_, laid=laid.get((day, norm(horse)), (False, None)),
-                             high=region == "GB" and cls.get((day, rid)) is not None and cls[(day, rid)] not in LOW,   # Harry 29 Dec: GB Class 4 and 5 only. A class we couldn't read stays in
                              good={b: v for b, v in json.loads(px).items() if ours * EDGE <= v <= MAXP}))
-    low = [r for r in rows if not r["high"]]
-    top, posh = sorted(low, key=lambda r: -r["over"])[:most], len(rows) - len(low)
+    top = sorted(rows, key=lambda r: -r["over"])[:most]
     out = [f"🧮 RULE L · {date.fromisoformat(day):%A %d %B}",
-           f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if most and len(low) > most else "")
-           + (f"\n{posh} left out: Class 1 to 3" if posh else "")]
+           f"PAPER ONLY. {len(rows)} bets from {priced['GB']} GB and {priced['IRE']} Irish handicaps" + (f" - here are the {most} furthest above our price" if most and len(rows) > most else "")]
     for r in sorted(top, key=lambda r: (r["off"], r["course"])):
         ps = " · ".join(f"{b} {p:g}" for b, p in sorted(r["good"].items(), key=lambda x: -x[1]))
         out.append(f"\n{r['off']} {r['course']} - {r['horse']}{' 🔥' if r['old'] else ''}{' ⚠️' if r['laid'][0] else ''}{' ✅' if r['tick'] else ''}{' ⏱' if r['clock'] else ''}\n  we say {r['ours']:.1f} · back at {r['ours'] * EDGE:.1f} or bigger\n  {ps}")
