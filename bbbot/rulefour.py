@@ -166,7 +166,8 @@ def report(rows: list[dict], notes: list[str]) -> str:
     return "\n".join(out)
 
 
-def run(hist_path: str, base) -> str:
+def collect(hist_path: str, base) -> tuple[list, list]:
+    """Every bet on the list in both years, paid with Rule 4 off, and a line on each year."""
     rows, notes = [], []
     for year in YEARS:
         for region in ("GB", "IRE"):
@@ -188,4 +189,9 @@ def run(hist_path: str, base) -> str:
                          f" · {sum(r[0] in known for r in races)} checked by name, {sum(r[4] and not r[5] for r in races)} the tests had missed"
                          + (f" · trying the cut on {t[0]} made-up withdrawals: real {t[1]:.0%}, ours {t[2]:.0%}, out by {t[3]:.1%} on average" if t[0] else ""))
             rows += bets(races, h, ours, region)
+    return rows, notes
+
+
+def run(hist_path: str, base) -> str:
+    rows, notes = collect(hist_path, base)
     return report(rows, notes) if rows else "No night-before prices found."
