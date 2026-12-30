@@ -228,7 +228,7 @@ TRAINER INTENT (30 Dec, Harry's new line of ideas: 'nothing to do with form, sim
 `--lastone` RESULT 30 Dec: NOT SHOWN, the wrong way if anything (-8.3% give or take 8.3% on 2,360, down on both halves; an earlier one ran well -2.8%; local yard +2.9%). Binned.
 `rules --fartrips` (30 Dec): the top 15 UK yards (by the year before), every runner sent 110+ miles, ROI at SP, winners a trip, yard by yard. 2016-24, 2025/2026 shut.
 `--fartrips` RESULT 30 Dec: NO (really 2017-24, 2015's winners aren't on file). 8,941 far runners ROI -11.4%, 1,555 won v 1,607; 0.32 winners a trip, at least one on 28% v 29% by price; no yard passed.
-`rules --smalltrips` (30 Dec, Harry: 'it's the small trainers really and do class 3/4/5 only'): yards with 10-99 runners the year before, Class 3-5, 110+ miles. 2025/2026 shut.
+`rules --smalltrips` (30 Dec, Harry: 'it's the small trainers really and do class 3/4/5 only'): yards with 10-99 runners the year before, Class 3-5, 110+ miles. 2025/2026 shut. `rules --allyards`: the same for every yard, any size (asked for before the small result was seen).
 QUICKER BUILDS (Harry 30 Dec): `pip install pytest-xdist`, then `python3 -m pytest -q -n auto tests` (5 min, was 10). A new stand-alone `rules --x` needs its own tests only; the full set when anything live or shared changes.
 `rules --bybreak` (30 Dec, a look; Harry: 'we don't want to be backing first time outers from a break'): the evening list by days off, flat runs counted. Worth leaving out 60+ days only if clearly worse like with like in BOTH years.
 `--bymonth` result: sliding, not dead. Spring 2025 +29.5%, autumn 2025 +18.4%, early 2026 +19.1%, autumn 2026 +13.9% (middle bet +6%). December is the weak month both

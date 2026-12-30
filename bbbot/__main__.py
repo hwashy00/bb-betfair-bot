@@ -1754,6 +1754,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--allyards" in sys.argv:  # Harry 30 Dec: 'I think do all trainers but class 3/4/5 only'
+        from . import smalltrips
+        print(smalltrips.run(History(str(base / "history.sqlite")), base, every=True))
+        print("FINISHED")
+        return
     if "--smalltrips" in sys.argv:  # Harry 30 Dec: 'it's the small trainers really, and do class 3/4/5 only'
         from . import smalltrips
         print(smalltrips.run(History(str(base / "history.sqlite")), base))
@@ -3789,6 +3794,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--allyards", action="store_true", help="rules: every yard, every Class 3-5 runner sent 3+ hours away (to 2024)")
     ap.add_argument("--smalltrips", action="store_true", help="rules: small UK yards, every Class 3-5 runner sent 3+ hours away (to 2024)")
     ap.add_argument("--fartrips", action="store_true", help="rules: the top 15 UK yards, every runner sent 3+ hours away, yard by yard (2016-24)")
     ap.add_argument("--lastone", action="store_true", help="rules: a yard sends 2-3 horses 3+ hours away, the earlier ones flop, back the last (2016-24)")

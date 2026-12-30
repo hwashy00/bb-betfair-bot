@@ -28,6 +28,8 @@ def test_the_verdict_and_the_count_of_hot_yards():
     t = st.report(_made(1, 0.25), "  note")
     assert "when they travel: YES" in t and "nan" not in t and "Class 5: " in t and "10 to 29 runners the year before" in t, t
     assert sum("when they travel: YES" in st.report(_made(s)) for s in range(8)) == 0 and "TOO FEW TO JUDGE" in st.report(_made(3, n=300))
+    t = st.report(_made(1, 0.25), "", every=True)
+    assert "ALL YARDS ON LONG TRIPS" in t and "0 to 9 runners the year before" in t and "100 to 199 runners the year before" in t and "nan" not in t
     n = lambda t: int(t.split("well above their prices: ")[1].split(",")[0])  # noqa: E731
     assert n(st.report(_made(2, hot=30))) > 25 and n(st.report(_made(2))) < 18 and "luck alone would give about 9" in st.report(_made(2))
 
@@ -51,8 +53,11 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
     h.commit()
     assert st.sizes(h)[("2016", "small")] == 20 and st.sizes(h)[("2016", "big")] == 120
     old = os.environ.pop("BB_ALLYEAR", None)
-    monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--smalltrips"])
     try:
+        monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--allyards"])
+        m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
+        every = capsys.readouterr().out
+        monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--smalltrips"])
         m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
     finally:
         if old is not None:
@@ -60,3 +65,4 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
     t = capsys.readouterr().out
     assert "  SMALL YARDS, FAR: 171 runners" in t and "36 won" in t and "for 100% of small yards' 171 runners" in t and "bigger yards, far: 1026 runners" in t and "  Small: 171 runners" in t, t      # Class 2 days left out
     assert t.rstrip().endswith("FINISHED")
+    assert "  ALL YARDS, FAR: 1197 runners" in every and "  small yards, far: 171 runners" in every and "on file for 54% of all 2223 runners" in every and "TOO FEW TO JUDGE" in every, every
