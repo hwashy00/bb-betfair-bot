@@ -1695,6 +1695,11 @@ def cmd_rules(cfg: Config) -> None:
         print(laid.run(str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--freshtype" in sys.argv:  # Harry 30 Dec: 'filter which horses can run fresh or not ... test it without looking at price before'
+        from . import freshtype
+        print(freshtype.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--ltoexposed" in sys.argv:  # Harry 27 Dec: last-time-out winners - 'the rule is different for unexposed types'
         from . import ltoexposed
         print(ltoexposed.run(str(base / "history.sqlite"), base))
@@ -3718,6 +3723,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--spread", action="store_true", help="rules --hadday: how rule L's bets are spread - is the average a few big movers?")
     ap.add_argument("--hadday", action="store_true", help="rules: rule L's bets that were fancied last time and flopped, against the rest")
     ap.add_argument("--laid", action="store_true", help="rules: rule L's bets that Betfair also has 25%%+ too big at 6pm, against the ones it doesn't")
+    ap.add_argument("--freshtype", action="store_true", help="rules: horses that go well fresh v horses that need a run, typed from how they ran (handicaps 2016-24)")
     ap.add_argument("--ltoexposed", action="store_true", help="rules: last-time-out winners, exposed v unexposed (handicap hurdles 2016-24)")
     ap.add_argument("--snipe", action="store_true", help="rules: our own price against Betfair exchange the night before")
     ap.add_argument("--eachway", action="store_true", help="rules: rule L's ten a day, win only against each way")
