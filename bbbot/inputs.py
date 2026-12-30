@@ -35,6 +35,11 @@ def _v(x):
         return None if s in ("", "-", "–", "—", "None") else s
 
 
+def _get(r: dict, k: str):
+    """The feed gives the rating as performance_rating (rpr on some races): read it the way factors._add_race does."""
+    return _v((r.get("rpr") or r.get("performance_rating")) if k == "rpr" else r.get(k))
+
+
 def group(day: date, today: date) -> str:
     n = (today - day).days
     return GROUPS[0] if n <= 7 else GROUPS[1] if n <= 14 else GROUPS[2] if n <= 21 else GROUPS[3] if n < 100 else GROUPS[4]
@@ -75,7 +80,7 @@ def again(db, api, today: date) -> dict:
                 if q is None:
                     continue
                 for w, k in WHAT:
-                    a, b, c = _v(q.get(k)), _v(r.get(k)), o[w]
+                    a, b, c = _get(q, k), _get(r, k), o[w]
                     c[0] += 1
                     c[1] += a is not None
                     c[2] += b is not None
@@ -136,6 +141,7 @@ def report(o: dict, nums: list[dict]) -> str:
     r14 = [sum(o[g][WHAT[0][0]][k] for g in GROUPS[:2]) for k in range(5)]
     r21 = [sum(o[g][WHAT[0][0]][k] for g in GROUPS[:3]) for k in range(5)]
     late, altered = r14[0] and (r14[2] - r14[1]) / r14[0] >= 0.05, r21[1] and r21[3] / r21[1] >= 0.10
+    seen = r21[0] and max(r21[1], r21[2]) / r21[0] >= 0.3               # about 6 in 10 have one: far fewer means it's being looked for in the wrong place
     out += ["\n2. THE NUMBERS OUR PRICE IS MADE FROM · GB Class 4-5 and Ireland, 1 November to now, last year against this",
             f"  {nums[0]['n'][0]} horses last year, {nums[0]['n'][1]} this · the ones that count most come first"]
     bad = sorted((r for r in nums if odd(r)), key=lambda r: -r["counts"])
@@ -144,7 +150,8 @@ def report(o: dict, nums: list[dict]) -> str:
     top = [r for r in sorted(nums, key=lambda r: -r["counts"])[:8] if not odd(r)]
     out += ["  nothing out of the ordinary"] if not bad else []
     out += ["  the biggest ones that look normal: " + ", ".join(said.get(r["name"], r["name"]) for r in top)] if top else []
-    out += ["\nVERDICT (written down before running)", f"  RATINGS TURN UP LATE: {'YES' if late else 'NO'}", f"  RATINGS GET CHANGED AFTERWARDS: {'YES' if altered else 'NO'}",
+    out += ["\nVERDICT (written down before running)", f"  RATINGS TURN UP LATE: {'CANNOT TELL, hardly any found' if not seen else 'YES' if late else 'NO'}",
+            f"  RATINGS GET CHANGED AFTERWARDS: {'CANNOT TELL, hardly any found' if not seen else 'YES' if altered else 'NO'}",
             f"  NUMBERS THAT HAVE CHANGED SINCE LAST YEAR: {len(bad)} of {len(nums)}"]
     return "\n".join(out)
 

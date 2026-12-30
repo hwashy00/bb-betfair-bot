@@ -12,7 +12,7 @@ TODAY = date(2026, 12, 30)
 def _race(day, late=False, now=False, altered=False):
     """`late`: the last 14 days' ratings weren't there when we stored them. `now`: what the feed says today."""
     n = (TODAY - day).days
-    rs = [dict(horse_id=f"h{k}", rpr=("-" if late and n <= 14 and k < 3 and not now else str(100 + k + (3 if altered and now and k % 3 == 0 else 0))), sp_dec="5.0", ovr_btn="3", trainer_id="t", jockey_id="j",
+    rs = [dict(horse_id=f"h{k}", performance_rating=("-" if late and n <= 14 and k < 3 and not now else str(100 + k + (3 if altered and now and k % 3 == 0 else 0))), sp_dec="5.0", ovr_btn="3", trainer_id="t", jockey_id="j",
                position=str(k + 1), **{"or": "110"}) for k in range(10)]
     return dict(race_id=f"r{day}", type="Hurdle", date=day.isoformat(), runners=rs)
 
@@ -64,6 +64,17 @@ def test_one_day_refused_loses_only_that_day(tmp_path, monkeypatch, capsys):
     _stored(h)
     o = ip.again(h, Api(refuse=TODAY - timedelta(days=3)), TODAY)
     assert o[ip.GROUPS[0]]["runners we never got"][0] == 60 and "2026-12-27: the feed wouldn't say (HTTP 422" in capsys.readouterr().out
+
+
+def test_no_ratings_found_is_not_a_no(tmp_path, monkeypatch):
+    """30 Dec: looked under the wrong name, found 0% then and now, and said NO twice."""
+    monkeypatch.setattr(ip.time, "sleep", lambda *_a: None)
+    _f, h = _files(tmp_path)
+    _stored(h)
+    monkeypatch.setattr(ip, "_get", lambda r, k: None if k == "rpr" else ip._v(r.get(k)))
+    t = ip.report(ip.again(h, Api(), TODAY), _nums())
+    assert t.count("CANNOT TELL") == 2
+    assert ip._v("-") is None and ip._v("101") == 101.0
 
 
 def test_a_number_that_has_changed_is_named():
