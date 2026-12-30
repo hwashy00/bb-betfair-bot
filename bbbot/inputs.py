@@ -24,7 +24,7 @@ from . import ownlive, ownsp
 from .classmark import LOW
 
 WHAT = (("rating (RPR)", "rpr"), ("SP", "sp_dec"), ("mark", "or"), ("beaten distance", "ovr_btn"), ("trainer", "trainer_id"), ("jockey", "jockey_id"), ("finishing position", "position"))
-GROUPS = ("1 to 7 days ago", "8 to 14 days ago", "15 to 21 days ago", "about a month ago", "about a year ago")
+GROUPS = ("1 to 7 days ago", "8 to 14 days ago", "15 to 21 days ago", "about a month ago", "about 11 months ago")
 
 
 def _v(x):
@@ -52,14 +52,19 @@ def asked(api, day: str) -> list[dict]:
 def again(db, api, today: date) -> dict:
     """{group: {what: [runners, had it, has it now, had both and it's different, total change]}} for jumps races."""
     from .factors import code
-    days = [today - timedelta(days=n) for n in (*range(1, 22), 30, 34, 38, 365, 369, 373)]
+    days = [today - timedelta(days=n) for n in (*range(1, 22), 30, 34, 38, 335, 339, 343)]     # the feed only goes back 12 months
     out = {g: {w: [0, 0, 0, 0, 0.0] for w, _k in WHAT} | {"runners we never got": [0, 0, 0, 0, 0.0]} for g in GROUPS}
     for d in days:
         kept = {rid: json.loads(raw) for rid, raw in db.execute("SELECT race_id, raw FROM races WHERE day=?", (d.isoformat(),))}
         if not kept:
             continue
         o = out[group(d, today)]
-        for rc in asked(api, d.isoformat()):
+        try:
+            said = asked(api, d.isoformat())
+        except RuntimeError as e:                    # one day refused mustn't lose the rest
+            print(f"  {d}: the feed wouldn't say ({str(e)[:90]})", flush=True)
+            continue
+        for rc in said:
             if code(str(rc.get("type") or "")) not in ("H", "C"):
                 continue
             was = {r.get("horse_id"): r for r in (kept.get(str(rc.get("race_id"))) or {}).get("runners") or []}

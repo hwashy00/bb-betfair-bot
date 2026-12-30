@@ -25,12 +25,14 @@ class Api:
         assert path == "/v1/results"
         self.asked += 1
         d = date.fromisoformat(start_date)
-        return dict(results=[_race(d, now=True, **self.k), dict(race_id="flat", type="Flat", runners=[dict(horse_id="x")])])
+        if (TODAY - d).days > 365 or d == self.k.get("refuse"):
+            raise RuntimeError('HTTP 422 {"detail":"Validation error - start date must be 12 months or less in the past"}')
+        return dict(results=[_race(d, now=True, **{a: b for a, b in self.k.items() if a != "refuse"}), dict(race_id="flat", type="Flat", runners=[dict(horse_id="x")])])
 
 
 def _stored(h, **k):
     h.execute("CREATE TABLE IF NOT EXISTS races (race_id TEXT PRIMARY KEY, day TEXT, raw TEXT)")
-    for n in (*range(1, 22), 34, 369):
+    for n in (*range(1, 22), 34, 339, 369):
         d = TODAY - timedelta(days=n)
         h.execute("INSERT INTO races VALUES (?,?,?)", (f"r{d}", d.isoformat(), json.dumps(_race(d, **k))))
     h.commit()
@@ -49,11 +51,19 @@ def test_ratings_late_or_altered(tmp_path, monkeypatch):
         api = Api(**k)
         t = ip.report(ip.again(h, api, TODAY), _nums())
         assert f"TURN UP LATE: {late}" in t and f"GET CHANGED AFTERWARDS: {alt}" in t and "nothing out of the ordinary" in t and api.asked == 23, t      # only days we have are asked for
-        assert "1 to 7 days ago (70 runners, 0 we never got)" in t and h.execute("SELECT COUNT(*) FROM races").fetchone()[0] == 23
+        assert "1 to 7 days ago (70 runners, 0 we never got)" in t and h.execute("SELECT COUNT(*) FROM races").fetchone()[0] == 24 and "about 11 months ago (10 runners" in t
         if late == "YES":
             assert "stored for 70%, there now for 100%" in t
         if alt == "YES":
             assert "(40%), by 3.0 on average" in t
+
+
+def test_one_day_refused_loses_only_that_day(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ip.time, "sleep", lambda *_a: None)
+    _f, h = _files(tmp_path)
+    _stored(h)
+    o = ip.again(h, Api(refuse=TODAY - timedelta(days=3)), TODAY)
+    assert o[ip.GROUPS[0]]["runners we never got"][0] == 60 and "2026-12-27: the feed wouldn't say (HTTP 422" in capsys.readouterr().out
 
 
 def test_a_number_that_has_changed_is_named():
