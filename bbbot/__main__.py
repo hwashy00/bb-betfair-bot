@@ -1729,6 +1729,11 @@ def cmd_rules(cfg: Config) -> None:
         print(rank10.run(str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--bybreak" in sys.argv:  # Harry 30 Dec: 'we don't want to be backing first time outers from a break' - the list by days off. A look, both years
+        from . import bybreak
+        print(bybreak.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--byprice" in sys.argv:  # Harry 29 Dec: 'did we say over 15/1 performed poorly' - the list as it now runs, by the price taken. A look, both years
         from . import byprice
         print(byprice.run(str(base / "history.sqlite"), base))
@@ -3729,6 +3734,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--eachway", action="store_true", help="rules: rule L's ten a day, win only against each way")
     ap.add_argument("--placers", action="store_true", help="rules: who gets placed more or less than its price says - good old form, win-or-nowhere, steady?")
     ap.add_argument("--rank10", action="store_true", help="rules: a better way to choose the ten Rule L bets a day than the biggest gap?")
+    ap.add_argument("--bybreak", action="store_true", help="rules: the evening list as it now runs, split by how long the horse has been off (a look)")
     ap.add_argument("--byprice", action="store_true", help="rules: the evening list as it now runs, split by the price taken (a look)")
     ap.add_argument("--nowlist", action="store_true", help="rules: Class 4-5 and no Betfair red flag together - the evening list as it now runs, in the test (a look)")
     ap.add_argument("--lowclass", action="store_true", help="rules: rule L's bets in Class 4-5 against Class 1-3")
