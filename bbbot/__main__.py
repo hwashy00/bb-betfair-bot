@@ -562,6 +562,11 @@ def cmd_settle(cfg: Config) -> None:
     print(f"settled {n} bets")
 
 
+def placed_label(n: int, w: int, e: float) -> str:
+    """on track only while luck could explain the gap (2.5 standard errors). It used to allow 25% either way: 325 placed v 373 expected on 809 said 'on track'."""
+    return "on track" if abs(w - e) <= max(2.0, 2.5 * (max(e * (1 - e / n), 0.0)) ** 0.5) else ("OFF - fewer than the model says" if w < e else "OFF - more than the model says")
+
+
 def report_text(cfg: Config, reasons: bool = True) -> str:
     ledger = Ledger(cfg.db_path)
     lines = []
@@ -584,7 +589,7 @@ def report_text(cfg: Config, reasons: bool = True) -> str:
         n_, w_, e_ = ledger.placed_vs_expected(m)
         if n_:
             lines.append(f"🐎 {label}: placed {w_} of {n_} · model expected {e_:.1f} "
-                         f"({'on track' if abs(w_ - e_) <= max(2, 0.25 * e_) else 'OFF - check the model'})")
+                         f"({placed_label(n_, w_, e_)})")
     split = ledger.clv_by_phase("race")
     names = {"F": "front", "P": "prominent", "M": "midfield", "H": "hold-up", "n/a": "unknown"}
     parts = [f"{names[k]} {split[k][1]*100:+.1f}% ({split[k][0]})" for k in ("F", "P", "M", "H", "n/a") if k in split]
@@ -1752,6 +1757,11 @@ def cmd_rules(cfg: Config) -> None:
     if "--sharper" in sys.argv:  # Harry 30 Dec: are the bookies getting sharper for good, or is it Christmas? A look
         from . import sharper
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
+    if "--farride" in sys.argv:  # Harry 31 Dec: any jockey going five hours or more for one ride
+        from . import farride
+        print(farride.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
     if "--jockup" in sys.argv:  # Harry 31 Dec: a jockey upgrade that isn't obvious - not a big name, and he hardly rides for the yard
@@ -3809,6 +3819,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--farride", action="store_true", help="rules: any jockey going 5+ hours for one ride, at SP (2017-24) and the night before (2025)")
     ap.add_argument("--jockup", action="store_true", help="rules: a quiet jockey upgrade (not a top 20 name, hardly rides for the yard) at the night-before price (2025)")
     ap.add_argument("--nightintent", action="store_true", help="rules: trainer and jockey intent at the night-before bookie price against SP (2025)")
     ap.add_argument("--jockone", action="store_true", help="rules: mid-range jockeys with one ride, or two and the first came nowhere (Class 3-5, to 2024)")
