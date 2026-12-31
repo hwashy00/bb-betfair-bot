@@ -6,12 +6,14 @@ A race that lost a runner is paid with Rule 4 off (rulefour.py). 2026 STAYS SHUT
 
   TRAINER  1 any yard, 110+ miles from home   2 its ONLY runner at the meeting, 110+ miles   3 a small yard (10-99 runners the year before), 110+ miles
   JOCKEY   4 a mid-range jockey (21st-80th the year before) with one ride at the meeting     5 the same, at a track that was 3% or less of his rides the year before
+           6 ANY jockey with one ride at the meeting, 110+ miles from his patch (Harry, before any result was seen: 'maybe do all jockeys 1 ride at distance')
+Where jockeys live isn't on file, so a jockey's patch is the middle of everywhere he rode the year before (20+ rides, tracks weighted by how often he was there).
 Who had how many comes from who ran: horses taken out overnight aren't on file.
 
 JUDGED, each by itself, written down before running, 100+ on each half of the tracks:
   THE SIGNAL IS REAL   those horses are worth more against SP than others at the same price, on both halves and overall by more than the give or take
   IT'S A BET           and backing them all the night before beats SP outright by more than the give or take
-Five goes at it, so one 'real' by luck wouldn't be a shock: anything that passes needs 2026 before it's a mark on rule L."""
+Six goes at it, so one 'real' by luck wouldn't be a shock: anything that passes needs 2026 before it's a mark on rule L."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -30,13 +32,26 @@ from .market2h import give_take
 from .rulefour import Hole, named, sized, taken_off
 from .smalltrips import CLASSES, FEW, MANY, sizes
 
-YEAR, LEAST = 2025, 100
+YEAR, LEAST, KNOWN = 2025, 100, 20
 SIGNALS = (("TRAINER: any yard, 110+ miles", "far", "home"), ("TRAINER: its only runner there, 110+ miles", "far1", "home"), ("TRAINER: a small yard, 110+ miles", "small", "home"),
-           ("JOCKEY: mid-range, his only ride", "one", "rider"), ("JOCKEY: mid-range, his only ride, a track he hardly uses", "onerare", "rider"))
+           ("JOCKEY: mid-range, his only ride", "one", "rider"), ("JOCKEY: mid-range, his only ride, a track he hardly uses", "onerare", "rider"),
+           ("JOCKEY: any, his only ride, 110+ miles from his patch", "onefar", "patch"))
+
+
+def patches(at: Counter, geo: dict) -> dict:
+    """{jockey: (lat, lon)}, the middle of the tracks he rode at the year before. at = {(course, jockey): rides}."""
+    s: dict = defaultdict(lambda: [0, 0.0, 0.0])
+    for (c, j), n in at.items():
+        g = geo.get(_clean(c or ""))
+        if g and j:
+            s[j][0] += n
+            s[j][1] += n * g[0]
+            s[j][2] += n * g[1]
+    return {j: (a / n, b / n) for j, (n, a, b) in s.items() if n >= KNOWN}
 
 
 def signs(hist) -> dict:
-    """{(race, horse): (address known, miles, the yard's runners there, yard's size, jockey known, jockey's place, his rides there, share of last year's rides at the track)}."""
+    """{(race, horse): (address known, miles, the yard's runners there, yard's size, jockey known, jockey's place, his rides there, share of last year's rides at the track, miles from his patch)}."""
     db = hist.db
     geo = {n: (a, b) for n, a, b in db.execute("SELECT name, lat, lon FROM geo WHERE lat IS NOT NULL")}
     who, size, place = yards(hist, geo), sizes(db), ranks(db)
@@ -46,11 +61,12 @@ def signs(hist) -> dict:
         tot[j] += n
     rows = db.execute("SELECT ra.date, ra.course, ra.race_id, ru.horse_id, ru.trainer_id, ru.jockey_id FROM runs ru JOIN races2 ra USING(race_id) WHERE ra.date >= ? AND ra.date < ?", (f"{YEAR}-01-01", f"{YEAR + 1}-01-01")).fetchall()
     sent, rides = Counter((str(d)[:10], c, t) for d, c, _r, _h, t, _j in rows), Counter((str(d)[:10], c, j) for d, c, _r, _h, _t, j in rows)
-    out = {}
+    out, home = {}, patches(at, geo)
     for d, c, r, h, t, j in rows:
         d, k = str(d)[:10], _clean(c or "")
         ok = t in who and k in geo
-        out[(r, h)] = (ok, _km(who[t][1], geo[k]) / MILE if ok else np.nan, sent[(d, c, t)], size.get((str(YEAR), t), 0), bool(j), place.get((str(YEAR), j), 0), rides[(d, c, j)], at[(c, j)] / max(tot[j], 1))
+        out[(r, h)] = (ok, _km(who[t][1], geo[k]) / MILE if ok else np.nan, sent[(d, c, t)], size.get((str(YEAR), t), 0), bool(j), place.get((str(YEAR), j), 0), rides[(d, c, j)], at[(c, j)] / max(tot[j], 1),
+                       _km(home[j], geo[k]) / MILE if j in home and k in geo else np.nan)
     return out
 
 
@@ -70,10 +86,10 @@ def load(hist, hist_path: str, base) -> dict:
             p, k = max(main_only(r["now"]).values(), default=0.0), s.get((rid, r["horse"]))
             if not k or not 1 < p <= MAXP or not r["bsp"] or r["bsp"] <= 1:
                 continue
-            known, miles, sent, size, rider, place, rides, share = k
+            known, miles, sent, size, rider, place, rides, share, trip = k
             far, one = known and miles >= FAR, TOP < place <= END and rides == 1
             for c, v in dict(race=rid, course=r["course"], day=r["day"], took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1, cut=away, lost=lost, home=known, rider=rider, far=far, far1=far and sent == 1,
-                             small=far and FEW <= size < MANY, one=one, onerare=one and share <= RARE).items():
+                             small=far and FEW <= size < MANY, one=one, onerare=one and share <= RARE, patch=trip == trip, onefar=rides == 1 and trip >= FAR).items():
                 rows[c].append(v)
     return {k: np.array(v, object if k in ("race", "course", "day") else float if k in ("took", "paid", "bsp", "cut") else bool) for k, v in rows.items()}
 

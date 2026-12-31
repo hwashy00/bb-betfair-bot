@@ -16,9 +16,10 @@ def _made(seed, **up):
     s = dict(far=r.random(n) < 0.25)
     s["far1"], s["small"], s["one"] = s["far"] & (r.random(n) < 0.5), s["far"] & (r.random(n) < 0.35), r.random(n) < 0.2
     s["onerare"] = s["one"] & (r.random(n) < 0.6)
+    s["onefar"] = r.random(n) < 0.12
     w = -0.13 - 0.03 * np.log(took) + r.normal(0, 0.35, n) + sum(np.where(s[c], v, 0) for c, v in up.items())
     return dict(race=k.astype(str).astype(object), course=np.array(["Taunton", "Ayr", "Plumpton", "Exeter", "Wincanton", "Hexham", "Perth", "Kelso"], object)[k % 8], day=np.full(n, "2025-11-01", object), took=took, paid=took,
-                bsp=took / (1 + np.maximum(w, -0.8)), won=r.random(n) < 1 / took, cut=np.zeros(n), lost=np.zeros(n, bool), home=np.ones(n, bool), rider=np.ones(n, bool), **s)
+                bsp=took / (1 + np.maximum(w, -0.8)), won=r.random(n) < 1 / took, cut=np.zeros(n), lost=np.zeros(n, bool), home=np.ones(n, bool), rider=np.ones(n, bool), patch=np.ones(n, bool), **s)
 
 
 def test_real_and_a_bet_are_two_things():
@@ -30,6 +31,12 @@ def test_real_and_a_bet_are_two_things():
     x = _made(2)
     t = ni.report({k: v[:900] for k, v in x.items()})
     assert "TOO FEW TO JUDGE" in t and "nan" not in t
+
+
+def test_a_jockeys_patch():
+    geo = {"Ayr": (55.0, -4.0), "Exeter": (51.0, -3.0)}
+    p = ni.patches(ni.Counter({("Ayr", "north"): 30, ("Exeter", "north"): 10, ("Ayr", "new"): 19, ("Nowhere", "lost"): 50}), geo)
+    assert set(p) == {"north"} and np.allclose(p["north"], (54.0, -3.75))
 
 
 def test_the_command_itself(tmp_path, monkeypatch, capsys):
@@ -57,6 +64,6 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--nightintent"])
     m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
     t = capsys.readouterr().out
-    assert seen == [2025] and "INTENT AT THE NIGHT-BEFORE PRICE" in t and "EVERY HORSE: " in t and t.count("NOT SHOWN") + t.count("TOO FEW TO JUDGE") + t.count(": REAL") == 5 and t.rstrip().endswith("FINISHED"), t
+    assert seen == [2025] and "INTENT AT THE NIGHT-BEFORE PRICE" in t and "EVERY HORSE: " in t and t.count("NOT SHOWN") + t.count("TOO FEW TO JUDGE") + t.count(": REAL") == 6 and t.rstrip().endswith("FINISHED"), t
     far = int(t.split("TRAINER: any yard, 110+ miles\n  with it: ")[1].split(" horses")[0])
     assert far * 5 == int(t.split("EVERY HORSE: ")[1].split(" horses")[0])                                          # one of the five in every race
