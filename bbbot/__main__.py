@@ -1088,6 +1088,10 @@ def cmd_ownlive(cfg: Config) -> None:
     if season.only() and not season.on(day) and "--preview" not in sys.argv and "--nonhcap" not in sys.argv:  # Harry 27 Dec: jumps is end of September to the end of April
         print(f"{day}: outside the jumps season, no list")
         return
+    if "--jockeys" in sys.argv:  # Harry 31 Dec: who is down to ride tomorrow, before any overnight change. Nothing sent
+        from . import jockbig
+        print(f"  {jockbig.save(h.db, ownlive.cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, '/tmp'), day), day)} jockeys saved for {day}\n{jockbig.changes(h.db)}\nFINISHED")
+        return
     if "--tonight" in sys.argv:  # Harry 27 Dec: one message, GB and Ireland together, 10 at most (cron runs it after both lists are logged with --nosend)
         note = Notifier(cfg.telegram_token, cfg.telegram_chat_id)
         from . import classmark, oldmark
@@ -1098,6 +1102,11 @@ def cmd_ownlive(cfg: Config) -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"  no classes tonight: {e}", flush=True)
             print(f"  🔥 {oldmark.mark(h.db, cards_)} races checked for good old form", flush=True)
+            try:  # who is down to ride, to see how many change overnight. Never touches the list
+                from . import jockbig
+                print(f"  {jockbig.save(h.db, cards_, day)} jockeys saved", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"  jockeys not saved: {e}", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"  no 🔥 tonight: {e}", flush=True)
         from . import laidmark
@@ -1757,6 +1766,13 @@ def cmd_rules(cfg: Config) -> None:
     if "--sharper" in sys.argv:  # Harry 30 Dec: are the bookies getting sharper for good, or is it Christmas? A look
         from . import sharper
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
+    if "--jockbig" in sys.argv:  # Harry 31 Dec: 'all tests need to be night before' - a switch to a top 20 jockey, on the jockey the card named
+        from . import jockbig
+        from . import steam as _st33
+        print(f"*** {'2026 - the locked year' if _st33.FINAL else '2025 (2026 is locked away)'} ***")
+        print(jockbig.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base, _st33.FINAL))
         print("FINISHED")
         return
     if "--farride" in sys.argv:  # Harry 31 Dec: any jockey going five hours or more for one ride
@@ -3819,6 +3835,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--jockbig", action="store_true", help="rules: a switch to a top 20 jockey at the night-before price, on the jockey the card named (2025; BB_FINAL=1 = 2026, once)")
+    ap.add_argument("--jockeys", action="store_true", help="ownlive: save the jockeys on tomorrow's cards, to see how many change overnight")
     ap.add_argument("--farride", action="store_true", help="rules: any jockey going 5+ hours for one ride, at SP (2017-24) and the night before (2025)")
     ap.add_argument("--jockup", action="store_true", help="rules: a quiet jockey upgrade (not a top 20 name, hardly rides for the yard) at the night-before price (2025)")
     ap.add_argument("--nightintent", action="store_true", help="rules: trainer and jockey intent at the night-before bookie price against SP (2025)")

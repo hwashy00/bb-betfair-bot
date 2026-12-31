@@ -27,11 +27,11 @@ FIRST, LAST, ENOUGH, TOP, END = "2016-01-01", "2025-01-01", 100, 20, 80
 RARE, KNOWN = 0.03, 5
 
 
-def ranks(db) -> dict:
+def ranks(db, last: str = LAST) -> dict:
     """{(year, jockey_id): place among GB-based jockeys for jumps winners the year before}, 1 = most."""
     wins, ran = defaultdict(Counter), defaultdict(Counter)
     for y, typ, reg, jid, n, w in db.execute("SELECT substr(ra.date, 1, 4), ra.type, ra.region, ru.jockey_id, COUNT(*), SUM(ru.pos = 1 AND COALESCE(ru.nf, 0) = 0) FROM runs ru JOIN races2 ra USING(race_id)"
-                                             " WHERE ra.date >= '2015-01-01' AND ra.date < ? AND ru.jockey_id IS NOT NULL AND ru.jockey_id != '' GROUP BY 1, 2, 3, 4", (LAST,)):
+                                             " WHERE ra.date >= '2015-01-01' AND ra.date < ? AND ru.jockey_id IS NOT NULL AND ru.jockey_id != '' GROUP BY 1, 2, 3, 4", (last,)):
         if code(str(typ or "")) in ("H", "C", "B"):
             wins[y][jid] += w or 0
             ran[(y, jid)][reg == "GB"] += n

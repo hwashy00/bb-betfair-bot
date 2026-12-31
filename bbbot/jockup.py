@@ -34,12 +34,13 @@ YEAR, LEAST = 2025, 100
 POINTS, RIDES, SELDOM, YARD = 0.03, 30, 3, 20
 
 
-def signs(hist) -> dict:
-    """{(race, horse): (changed, today's win rate less last time's or nan, today's jockey's place last year, his rides for the yard, the yard's runners)}, 12 months before the race."""
-    place, last, out = ranks(hist.db), {}, {}
+def signs(hist, year: int = YEAR, named: dict | None = None) -> dict:
+    """{(race, horse): (changed, today's win rate less last time's or nan, today's jockey's place last year, his rides for the yard, the yard's runners)}, 12 months before the race.
+    `named` = {(race, horse): jockey on the card}: today's jockey is the one it names, and a horse it doesn't name one for is left out. What went before is always who rode."""
+    place, last, out = ranks(hist.db, f"{year}-01-01"), {}, {}
     seen, rode, won, pair, yard = deque(), Counter(), Counter(), Counter(), Counter()
     q = hist.db.execute("SELECT ra.date, ra.type, ra.region, ra.race_id, ru.horse_id, ru.pos, ru.nf, ru.trainer_id, ru.jockey_id FROM runs ru JOIN races2 ra USING(race_id)"
-                        " WHERE ra.date >= '2015-01-01' AND ra.date < ? ORDER BY substr(ra.date, 1, 10)", (f"{YEAR + 1}-01-01",))
+                        " WHERE ra.date >= '2015-01-01' AND ra.date < ? ORDER BY substr(ra.date, 1, 10)", (f"{year + 1}-01-01",))
     for d, rows in groupby(q, key=lambda r: str(r[0])[:10]):
         now, rows = date.fromisoformat(d).toordinal(), [r for r in rows if code(str(r[1] or "")) in ("H", "C", "B") and r[8]]
         while seen and seen[0][0] < now - 365:
@@ -49,8 +50,8 @@ def signs(hist) -> dict:
             pair[(t, j)] -= 1
             yard[t] -= 1
         for _d, _typ, reg, rid, h, _pos, _nf, t, j in rows:
-            was = last.get(h)
-            if reg == "GB" and was and d >= "2016-01-01":
+            was, j = last.get(h), j if named is None else named.get((rid, h))
+            if reg == "GB" and was and j and d >= "2016-01-01":
                 up = won[j] / rode[j] - won[was] / rode[was] if min(rode[j], rode[was]) >= RIDES else np.nan
                 out[(rid, h)] = (j != was, up, place.get((d[:4], j), 0), pair[(t, j)], yard[t])
         for _d, _typ, _reg, _rid, h, pos, nf, t, j in rows:                 # nothing from today until the day is done
