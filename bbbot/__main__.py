@@ -1754,6 +1754,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--jockup" in sys.argv:  # Harry 31 Dec: a jockey upgrade that isn't obvious - not a big name, and he hardly rides for the yard
+        from . import jockup
+        print(jockup.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--nightintent" in sys.argv:  # Harry 31 Dec: the trainer and jockey signals at the night-before price, 2025 only
         from . import nightintent
         print(nightintent.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
@@ -3804,6 +3809,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--jockup", action="store_true", help="rules: a quiet jockey upgrade (not a top 20 name, hardly rides for the yard) at the night-before price (2025)")
     ap.add_argument("--nightintent", action="store_true", help="rules: trainer and jockey intent at the night-before bookie price against SP (2025)")
     ap.add_argument("--jockone", action="store_true", help="rules: mid-range jockeys with one ride, or two and the first came nowhere (Class 3-5, to 2024)")
     ap.add_argument("--allyards", action="store_true", help="rules: every yard, every Class 3-5 runner sent 3+ hours away (to 2024)")

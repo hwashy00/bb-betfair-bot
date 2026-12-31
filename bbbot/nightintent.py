@@ -70,28 +70,39 @@ def signs(hist) -> dict:
     return out
 
 
-def load(hist, hist_path: str, base) -> dict:
-    s = signs(hist)
-    print(f"  the bookies' prices, GB {YEAR}", flush=True)
-    got = read(hist_path, base, YEAR, region="GB")
+def priced(hist_path: str, base, year: int) -> list[dict]:
+    """Every GB Class 3-5 handicapper at 20/1 or shorter with a main bookie at 6pm the night before, as paid with Rule 4 off."""
+    print(f"  the bookies' prices, GB {year}", flush=True)
+    got = read(hist_path, base, year, region="GB")
     races, _why = sized(got, named(hist_path, got))
     if sum(not r[4] for r in races) < 30:
-        return {}
-    hole, rows = Hole(races), defaultdict(list)
+        return []
+    hole, out = Hole(races), []
     for rid, rs, b0, b1, lost, _seen in races:
         if rs[0]["cls"] not in CLASSES:
             continue
         away = taken_off(hole.size(len(rs), b0, b1)) if lost else 0.0
         for r in rs:
-            p, k = max(main_only(r["now"]).values(), default=0.0), s.get((rid, r["horse"]))
-            if not k or not 1 < p <= MAXP or not r["bsp"] or r["bsp"] <= 1:
-                continue
-            known, miles, sent, size, rider, place, rides, share, trip = k
-            far, one = known and miles >= FAR, TOP < place <= END and rides == 1
-            for c, v in dict(race=rid, course=r["course"], day=r["day"], took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1, cut=away, lost=lost, home=known, rider=rider, far=far, far1=far and sent == 1,
-                             small=far and FEW <= size < MANY, one=one, onerare=one and share <= RARE, patch=trip == trip, onefar=rides == 1 and trip >= FAR).items():
-                rows[c].append(v)
-    return {k: np.array(v, object if k in ("race", "course", "day") else float if k in ("took", "paid", "bsp", "cut") else bool) for k, v in rows.items()}
+            p = max(main_only(r["now"]).values(), default=0.0)
+            if 1 < p <= MAXP and r["bsp"] and r["bsp"] > 1:
+                out.append(dict(race=rid, horse=r["horse"], course=r["course"], day=r["day"], took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1, cut=away, lost=lost))
+    return out
+
+
+def columns(rows: list[dict]) -> dict:
+    return {k: np.array([r[k] for r in rows], object if k in ("race", "horse", "course", "day") else float if k in ("took", "paid", "bsp", "cut") else bool) for k in rows[0]} if rows else {}
+
+
+def load(hist, hist_path: str, base) -> dict:
+    s, rows = signs(hist), []
+    for r in priced(hist_path, base, YEAR):
+        k = s.get((r["race"], r["horse"]))
+        if not k:
+            continue
+        known, miles, sent, size, rider, place, rides, share, trip = k
+        far, one = known and miles >= FAR, TOP < place <= END and rides == 1
+        rows.append(r | dict(home=known, rider=rider, far=far, far1=far and sent == 1, small=far and FEW <= size < MANY, one=one, onerare=one and share <= RARE, patch=trip == trip, onefar=rides == 1 and trip >= FAR))
+    return columns(rows)
 
 
 def like(v, flag, x, m) -> tuple[float, float]:
