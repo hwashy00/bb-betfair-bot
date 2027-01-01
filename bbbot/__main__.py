@@ -1768,6 +1768,13 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--hotspot" in sys.argv:  # Harry 1 Jan: hot form with its track type and ground back tomorrow - is it the hot race, and is it new?
+        from . import hotspot
+        from . import steam as _st36
+        print(f"*** {'2026 - the locked year' if _st36.FINAL else '2025 (2026 is locked away)'} ***")
+        print(hotspot.run(str(base / "history.sqlite"), base, _st36.FINAL))
+        print("FINISHED")
+        return
     if "--samespot" in sys.argv:  # Harry 1 Jan: a hot run a few runs back, wrong track or ground since, its conditions back tomorrow
         from . import samespot
         from . import steam as _st35
@@ -3868,6 +3875,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--hotspot", action="store_true", help="rules: hot form with its track type and ground back tomorrow: is it the hot race, and is it more than the fire mark? (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--samespot", action="store_true", help="rules: a hot run a few runs back, the wrong track or ground since, and its conditions back tomorrow, night-before prices (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--crossbar", action="store_true", help="rules: no win this season, just beaten last time by a better horse, night-before prices (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--windyears", action="store_true", help="rules: wind back to 2016, jumps season: does wind form repeat, and from what gust does it matter (carries on if stopped)")
