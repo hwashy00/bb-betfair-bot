@@ -84,7 +84,7 @@ def download(db, first: str, last: str, session=None, wait: float = 3.0) -> tupl
 
 def blown(db, first: str, last: str) -> dict:
     """{race_id: (gust, speed, direction)}. An hour's gust is the strongest in the hour before it, so a 1.40 race takes the 1 o'clock and 2 o'clock figures."""
-    air = {(c, d, h): (g, s, w) for c, d, h, g, s, w in db.execute("SELECT course, day, hour, gust, speed, dir FROM wind WHERE day BETWEEN ? AND ?", (first, last))}
+    air = {(c, d, h): (g, s, w) for c, d, h, g, s, w in db.execute("SELECT course, day, hour, gust, speed, dir FROM wind WHERE gust IS NOT NULL AND day BETWEEN ? AND ?", (first, last))}
     out = {}
     for r, d, c, off in db.execute("SELECT race_id, substr(date, 1, 10), course, off FROM races2 WHERE region IN ('GB', 'IRE') AND date >= ? AND date < ?", (first, last + "~")):
         t = _hhmm(off)
@@ -128,7 +128,7 @@ def place(x: dict) -> str:
 
 
 def line(x: dict) -> str:
-    return (f"{x['day'][8:]}/{x['day'][5:7]} {x['course']} {x['off']} · {x['gust']:.0f}mph {x['dir']} · {place(x)}" + (f", beaten {x['lengths']:g}L" if x["pos"] and x["pos"] > 1 and x["lengths"] else "")
+    return (f"{x['day'][8:]}/{x['day'][5:7]}/{x['day'][2:4]} {x['course']} {x['off']} · {x['gust']:.0f}mph {x['dir']} · {place(x)}" + (f", beaten {x['lengths']:g}L" if x["pos"] and x["pos"] > 1 and x["lengths"] else "")
             + (f" · rated {x['rpr']:.0f}, usual {x['usual']:.0f} ({x['diff']:+.0f})" if x["diff"] is not None else ""))
 
 
@@ -235,7 +235,7 @@ def today(db, races: list[dict], day: str, session=None) -> str:
                 air[(k, h)] = (g, w)
         except Exception as e:  # noqa: BLE001 - the horses still show without it
             log.warning("wind %s: %s", k, str(e)[:120])
-    out, n = [f"TODAY'S RUNNERS WITH A WINDY RUN BEHIND THEM · {day} · log: gusts of {WINDY:.0f}mph+ in the past year", "  ✅ ran well  ❌ ran badly  ➖ as usual or can't tell"], 0
+    out, n = [f"TODAY'S RUNNERS WITH A WINDY RUN BEHIND THEM · {day} · log: gusts of {WINDY:.0f}mph+", "  ✅ ran well  ❌ ran badly  ➖ as usual or can't tell"], 0
     for rc in sorted(races, key=lambda rc: (str(rc.get("course")), _hhmm(rc.get("off_dt") or rc.get("off_time")))):
         t, k, jumps = _hhmm(rc.get("off_dt") or rc.get("off_time")), course_key(rc.get("course")), code(str(rc.get("type") or "")) in JUMPS
         got = [(r.get("horse"), old[(r.get("horse_id"), jumps)]) for r in rc.get("runners") or [] if str(r.get("number") or "").upper() != "NR" and (r.get("horse_id"), jumps) in old]
@@ -246,7 +246,7 @@ def today(db, races: list[dict], day: str, session=None) -> str:
         for name, v in sorted(got, key=lambda x: -sum((y["how"] == "WELL") - (y["how"] == "BADLY") for y in x[1])):
             n += 1
             out += [f"  {name}"] + [f"    {dict(WELL='✅', BADLY='❌').get(x['how'], '➖')} {line(x)}" for x in v]
-    return "\n".join(out + [f"\n{n} runners today have run in a {WINDY:.0f}mph+ gust in the past year"])
+    return "\n".join(out + [f"\n{n} runners today have a run in {WINDY:.0f}mph+ gusts on file"])
 
 
 def run(hist, base, first: str | None = None, last: str | None = None, day: str | None = None, horse: str | None = None, send=None, session=None, wait: float = 3.0) -> str:

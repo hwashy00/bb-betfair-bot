@@ -122,4 +122,4 @@ def test_todays_runners(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--windlog", "--today", "--day=2027-01-05"])
     m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite"), racingapi_user="", racingapi_pass="", telegram_token="", telegram_chat_id=""))
     t = capsys.readouterr().out
-    assert "13:10 Exeter · gusts 50mph SW forecast 💨" in t and t.index("Gale\n    ✅ 15/12 Exeter 14:00") < t.index("Bad\n    ❌") and "Never" not in t and "Lingfield" not in t and "Wincanton" not in t and "2 runners today" in t, t
+    assert "13:10 Exeter · gusts 50mph SW forecast 💨" in t and t.index("Gale\n    ✅ 15/12/26 Exeter 14:00") < t.index("Bad\n    ❌") and "Never" not in t and "Lingfield" not in t and "Wincanton" not in t and "2 runners today" in t, t

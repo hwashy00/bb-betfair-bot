@@ -1768,6 +1768,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--windyears" in sys.argv:  # Harry 1 Jan: 'do the older years' - does wind form repeat, and where does wind start to matter
+        from . import windyears
+        print(windyears.run(History(str(base / "history.sqlite"))))
+        print("FINISHED")
+        return
     if "--windlog" in sys.argv:  # Harry 1 Jan: a year of windy days, every runner, who ran well. --day= or --horse= looks one up
         from . import deepdive, windlog
         arg_ = lambda k: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k + "=")), None)  # noqa: E731
@@ -3849,6 +3854,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--windyears", action="store_true", help="rules: wind back to 2016, jumps season: does wind form repeat, and from what gust does it matter (carries on if stopped)")
     ap.add_argument("--windlog", action="store_true", help="rules: the past year's races in 40mph+ gusts, every runner logged, who ran well (--day=YYYY-MM-DD or --horse=NAME looks one up)")
     ap.add_argument("--jockbig", action="store_true", help="rules: a switch to a top 20 jockey at the night-before price, on the jockey the card named (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--jockeys", action="store_true", help="ownlive: save the jockeys on tomorrow's cards, to see how many change overnight")
