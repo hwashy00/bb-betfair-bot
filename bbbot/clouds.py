@@ -89,7 +89,11 @@ def numbers(text: str, most: int) -> list[int]:
     return sorted(i for i in out if 1 <= i <= most)
 
 
-def score(xs: list[dict], off: list[int], counts: bool) -> str:
+def score(xs: list[dict], off: list[int], counts: bool, keep: list[int] | None = None) -> str:
+    """keep = the ones he said he'd leave in: then only the horses he gave a call on are scored."""
+    if keep:
+        on = sorted(set(off) | set(keep))
+        xs, off = [xs[i - 1] for i in on], [on.index(i) + 1 for i in off]
     c = {k: np.array([x[k] for x in xs], float) for k in ("took", "paid", "bsp", "cut")} | {k: np.array([x[k] for x in xs], bool) for k in ("won", "ire", "lost")} | dict(race=np.array([x["race"] for x in xs], object))
     v, A = np.minimum(c["paid"] / c["bsp"], CAP) - 1, np.isin(np.arange(1, len(xs) + 1), off)
 
@@ -106,7 +110,7 @@ def score(xs: list[dict], off: list[int], counts: bool) -> str:
     return "\n".join(out + [f"  crossed off against left in, at the same price: {b[0]:+.1%} (give or take {g:.1%})", f"  VERDICT: {'YOUR EYE WORKS' if b[0] < -g else 'NOT SHOWN'}"])
 
 
-def run(hist_path: str, base, cross: str | None = None, answers: bool = False, send=None, upto: int | None = None) -> str:
+def run(hist_path: str, base, cross: str | None = None, answers: bool = False, send=None, upto: int | None = None, keep: str | None = None) -> str:
     xs = picks(hist_path, base)
     if not xs:
         return "No night-before prices found."
@@ -132,4 +136,5 @@ def run(hist_path: str, base, cross: str | None = None, answers: bool = False, s
         if send:
             send(str(path), "The same list with SP and results")
         return "\n".join([line(i, x, True) for i, x in enumerate(xs, 1)])
-    return "\n".join([f"Going by the first {len(xs)} of {len(full)}", score(xs, off, not used), "\nTHE ONES YOU CROSSED OFF"] + [line(i, xs[i - 1], True) for i in off])
+    kept = [i for i in numbers(keep, len(xs)) if i not in off] if keep else []
+    return "\n".join([f"Going by the {len(off) + len(kept)} he gave a call on" if kept else f"Going by the first {len(xs)} of {len(full)}", score(xs, off, not used, kept), "\nTHE ONES YOU CROSSED OFF"] + [line(i, xs[i - 1], True) for i in off])
