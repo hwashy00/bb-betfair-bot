@@ -17,6 +17,7 @@ Each reason is judged by the same bar by itself. That's five more goes, so one p
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from datetime import date
@@ -124,11 +125,11 @@ def mark(rows: list[dict], hist_path: str, base) -> list[dict]:
     runs, name, age = defaultdict(list), {}, {}
     for h, n, a, r, d, t, c, g, f, pos, nf, ovr in db.execute("SELECT ru.horse_id, ru.horse, ru.age, ru.race_id, ra.date, ra.type, ra.course, ra.going, ra.dist, ru.pos, ru.nf, ru.ovr FROM want JOIN runs ru ON ru.horse_id = want.k"
                                                               " JOIN races2 ra USING(race_id)"):
-        name[h], age[(r, h)] = n, a
+        name[(r, h)], age[(r, h)] = n, a
         runs[h].append(dict(day=str(d)[:10], jumps=code(str(t or "")) in ("H", "C"), track=sort_of_track(c), ground=going_group(g), dist=f, pos=None if nf else pos, ovr=0.0 if pos == 1 else ovr))
     for v in runs.values():
         v.sort(key=lambda x: x["day"])
-    out = [r | dict(name=name.get(r["horse"], "?")) | judge(runs[r["horse"]], r["day"], *race.get(r["race"], ("?", "?", None)), age.get((r["race"], r["horse"]))) for r in rows]
+    out = [r | dict(name=name.get((r["race"], r["horse"]), "?")) | judge(runs[r["horse"]], r["day"], *race.get(r["race"], ("?", "?", None)), age.get((r["race"], r["horse"]))) for r in rows]
     ask = {r["horse"] for r in out if r["trip"]}
     if ask:
         print(f"  asking the breeding about {len(ask)} horses", flush=True)
@@ -179,18 +180,19 @@ def agree(rows: list[dict], base) -> str:
     """Do the rules see what he saw? His 15 calls against the rules. No results."""
     p = base / "clouds.json"
     if not p.exists():
-        return ""
-    xs, at = json.loads(p.read_text()), {(r["race"], r["name"]): r for r in rows}
+        return "\nDO THE RULES MATCH HIS 15 CALLS? Can't say: the blind list isn't on file (clouds.json)"
+    bare = lambda n: re.sub(r"\s*\([A-Z]+\)$", "", str(n or "")).strip().lower()  # noqa: E731
+    xs, at = json.loads(p.read_text()), {(r["race"], bare(r["name"])): r for r in rows}
     out, same, n = ["\nDO THE RULES MATCH HIS 15 CALLS? (results left out)"], 0, 0
     for lab, ids in (("got a chance", CHANCE), ("crossed off", CROSSED)):
         for i in ids:
-            r = at.get((xs[i - 1]["race"], xs[i - 1]["horse"])) if i <= len(xs) else None
+            r = at.get((xs[i - 1]["race"], bare(xs[i - 1]["horse"]))) if i <= len(xs) else None
             if not r:
                 continue
             why = [k for k, _l in REASONS if r[k]]
             n, same = n + 1, same + (bool(why) == (lab == "crossed off"))
             out.append(f"  {i}. {r['name']}: he said {lab}, the rules say {'cross off (' + ', '.join({'brk': 'break'}.get(w, w) for w in why) + ')' if why else 'leave in'}")
-    return "\n".join(out + [f"  they agree on {same} of {n}"]) if n else ""
+    return "\n".join(out + [f"  they agree on {same} of {n}"]) if n else f"\nDO THE RULES MATCH HIS 15 CALLS? Can't say: none of them matched ({len(xs)} on the blind list, {len(rows)} bets; number 2 is {xs[1]['horse']} in {xs[1]['race']})"
 
 
 def run(hist_path: str, base) -> str:
