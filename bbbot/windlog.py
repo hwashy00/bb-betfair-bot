@@ -217,6 +217,38 @@ def look(db, day: str | None, horse: str | None) -> str:
     return "\n".join(out)
 
 
+def today(db, races: list[dict], day: str, session=None) -> str:
+    """Today's runners in Britain and Ireland that have a windy run in the log, race by race, with today's forecast gust. Jumps horses by their jumps runs, Flat by Flat."""
+    import requests
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='windrun'").fetchone():
+        return "Nothing logged yet: run rules --windlog first."
+    s, air, old = session or requests.Session(), {}, defaultdict(list)
+    db.row_factory = sqlite3.Row
+    for r in db.execute("SELECT * FROM windrun WHERE day < ? ORDER BY day", (day,)):
+        old[(r["horse_id"], code(str(r["type"] or "")) in JUMPS)].append(dict(r))
+    db.row_factory = None
+    races = [rc for rc in races if str(rc.get("region") or "").upper() in ("GB", "IRE") and "abandon" not in str(rc.get("race_status") or "").lower() and not rc.get("is_abandoned")]
+    for k in sorted({course_key(rc.get("course")) for rc in races} - {None}):
+        try:
+            for _d, h, g, _s, w in _hours(_get(s, RECENT, dict(latitude=COURSES[k][0], longitude=COURSES[k][1], hourly="wind_gusts_10m,wind_speed_10m,wind_direction_10m", wind_speed_unit="mph",
+                                                             timezone="Europe/London", start_date=day, end_date=day), tries=2), {day}):
+                air[(k, h)] = (g, w)
+        except Exception as e:  # noqa: BLE001 - the horses still show without it
+            log.warning("wind %s: %s", k, str(e)[:120])
+    out, n = [f"TODAY'S RUNNERS WITH A WINDY RUN BEHIND THEM · {day} · log: gusts of {WINDY:.0f}mph+ in the past year", "  ✅ ran well  ❌ ran badly  ➖ as usual or can't tell"], 0
+    for rc in sorted(races, key=lambda rc: (str(rc.get("course")), _hhmm(rc.get("off_dt") or rc.get("off_time")))):
+        t, k, jumps = _hhmm(rc.get("off_dt") or rc.get("off_time")), course_key(rc.get("course")), code(str(rc.get("type") or "")) in JUMPS
+        got = [(r.get("horse"), old[(r.get("horse_id"), jumps)]) for r in rc.get("runners") or [] if str(r.get("number") or "").upper() != "NR" and (r.get("horse_id"), jumps) in old]
+        if not got:
+            continue
+        g = max((air[(k, h)] for h in (int(t[:2]), int(t[:2]) + 1) if (k, h) in air), default=None, key=lambda a: a[0])
+        out.append(f"\n{t} {rc.get('course')} · " + (f"gusts {g[0]:.0f}mph {point(g[1])} forecast{' 💨' if g[0] >= WINDY else ''}" if g else "no forecast"))
+        for name, v in sorted(got, key=lambda x: -sum((y["how"] == "WELL") - (y["how"] == "BADLY") for y in x[1])):
+            n += 1
+            out += [f"  {name}"] + [f"    {dict(WELL='✅', BADLY='❌').get(x['how'], '➖')} {line(x)}" for x in v]
+    return "\n".join(out + [f"\n{n} runners today have run in a {WINDY:.0f}mph+ gust in the past year"])
+
+
 def run(hist, base, first: str | None = None, last: str | None = None, day: str | None = None, horse: str | None = None, send=None, session=None, wait: float = 3.0) -> str:
     db = hist.db
     if day or horse:

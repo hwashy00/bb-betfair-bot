@@ -100,3 +100,26 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--windlog", f"--day={day}"])
     m.cmd_rules(cfg)
     assert "14:00 Exeter · Chase 19f" in capsys.readouterr().out
+
+
+def test_todays_runners(tmp_path, monkeypatch, capsys):
+    import requests
+    from bbbot import __main__ as m
+    from bbbot import ownlive
+    h = _db(tmp_path)
+    for i, d in enumerate(("2025-11-01", "2025-11-08", "2025-11-22")):
+        _race(h, f"o{i}", d, "14:00", [("gale", 3, 100)])
+    _race(h, "w", "2026-12-15", "14:00", [("gale", 2, 108), ("bad", None, None)])
+    h.commit()
+    web = Web()
+    wl.download(h, "2026-01-01", "2026-12-31", web, 0)
+    wl.build(h, "2026-01-01", "2026-12-31", str(tmp_path / "w.csv"))
+    rs = [dict(horse_id=x, horse=x.title(), number=str(i)) for i, x in enumerate(("bad", "gale", "never"))]
+    cards = [dict(course="Exeter", region="GB", type="Chase", off_dt="2027-01-05T13:10:00+00:00", runners=rs), dict(course="Lingfield (AW)", region="GB", type="Flat", off_dt="2027-01-05T14:00:00+00:00", runners=rs),
+             dict(course="Wincanton", region="GB", type="Chase", race_status="Abandoned", off_dt="2027-01-05T14:00:00+00:00", runners=rs)]
+    monkeypatch.setattr(ownlive, "cards", lambda _a, _d: cards)
+    monkeypatch.setattr(requests, "Session", lambda: web)
+    monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--windlog", "--today", "--day=2027-01-05"])
+    m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite"), racingapi_user="", racingapi_pass="", telegram_token="", telegram_chat_id=""))
+    t = capsys.readouterr().out
+    assert "13:10 Exeter · gusts 50mph SW forecast 💨" in t and t.index("Gale\n    ✅ 15/12 Exeter 14:00") < t.index("Bad\n    ❌") and "Never" not in t and "Lingfield" not in t and "Wincanton" not in t and "2 runners today" in t, t

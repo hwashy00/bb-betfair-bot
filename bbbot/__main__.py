@@ -1771,6 +1771,13 @@ def cmd_rules(cfg: Config) -> None:
     if "--windlog" in sys.argv:  # Harry 1 Jan: a year of windy days, every runner, who ran well. --day= or --horse= looks one up
         from . import deepdive, windlog
         arg_ = lambda k: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k + "=")), None)  # noqa: E731
+        if "--today" in sys.argv:  # Harry 1 Jan, at Exeter: 'what horses have ran okay that are running today in high winds'
+            from datetime import date as _dw
+            from . import ownlive
+            from .pace import RacingApi
+            d_ = arg_("--day") or _dw.today().isoformat()
+            print(windlog.today(History(str(base / "history.sqlite")).db, ownlive.cards(RacingApi(cfg.racingapi_user, cfg.racingapi_pass, "/tmp"), d_), d_))
+            return
         print(windlog.run(History(str(base / "history.sqlite")), base, first=arg_("--from"), day=arg_("--day"), horse=arg_("--horse"),
                           send=lambda f, c: deepdive.send(cfg.telegram_token, cfg.telegram_chat_id, Path(f), c, "text/csv")))
         print("FINISHED")
