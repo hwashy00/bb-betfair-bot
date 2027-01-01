@@ -15,3 +15,5 @@ Nothing is taken off the list because of this. `✗` = he'd cross it off, `♥` 
 | Sent | Chance | Crossed off | His words |
 |---|---|---|---|
 | 1 Jan 2027 22:00 | 450, 449, 448, 445 | 451, 452, 453, 446 | 446: "if price is right but id lean no, no form on g-s". 445: "chance back at sharp". 447 not mentioned |
+| 1 Jan 2027 22:21 | 2, 4, 8 | 3, 5, 6, 10 | 3 "way out of form". 4 "I'd bet at that price". 5 "good ground form awful and too old for sharp track when out of form". 6 "not at our price, it should be what bookies got it, 2 very poor runs with no excuse". 8 "at the price". 10 "not off the break at that price". 7 not mentioned |
+| 1 Jan 2027 22:21 | | | WAITING ON BREEDING: 1 "I'd back if pedigree suggested step up in trip will suit". 9 "if pedigree suggests extra 2 furlongs help, no evidence yet, also 7/10 lto similar conditions and wasn't staying on strong" |

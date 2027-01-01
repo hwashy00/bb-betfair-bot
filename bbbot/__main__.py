@@ -1773,7 +1773,8 @@ def cmd_rules(cfg: Config) -> None:
         print(clouds.run(str(base / "history.sqlite"), base, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--cross=")), None), "--answers" in sys.argv,
                          lambda f, c: deepdive.send(cfg.telegram_token, cfg.telegram_chat_id, Path(f), c, "text/csv"),
                          int(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--upto=")), 0)) or None,
-                         next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None)))
+                         next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None),
+                         next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--stays=")), None)))
         print("FINISHED")
         return
     if "--smallfield" in sys.argv:  # Harry 1 Jan: 'some horses it's picking I just think no chance' - is it small fields, where our prices are squashed together?
@@ -3889,6 +3890,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
     ap.add_argument("--clouds", action="store_true", help="rules: every rule L bet like From The Clouds, results hidden (--cross=3,17,40-42 scores the ones Harry would cross off; --answers shows the lot)")
+    ap.add_argument("--stays", help="rules --clouds: will these numbers stay, going by their breeding (no results)")
     ap.add_argument("--keep", help="rules --clouds: the numbers he would leave in, so only the ones he gave a call on are scored")
     ap.add_argument("--upto", help="rules --clouds: how far down the list he got")
     ap.add_argument("--cross", help="rules --clouds: the numbers to cross off")

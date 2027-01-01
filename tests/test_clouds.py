@@ -65,3 +65,31 @@ def test_a_guess_doesnt_pass(tmp_path):
     xs = [dict(x, race=x["race"], ire=False) for x in _rows()]
     hits = sum("EYE WORKS" in cl.score(xs, sorted(np.random.default_rng(s).choice(200, 70, False) + 1), True) for s in range(40))
     assert hits <= 3 and "TOO FEW" in cl.score(xs, [1, 2], True) and cl.numbers("3, 17,40-42 999", 200) == [3, 17, 40, 41, 42]
+
+
+def test_will_it_stay(tmp_path):
+    rows = _rows(1)
+    h = _world(tmp_path, rows)
+    raw = [dict(horse_id="h0", sire="Stayer", dam="Mum", damsire="Plodder"), *(dict(horse_id=f"s{i}", sire="Stayer", dam=f"m{i}", damsire="x") for i in range(30)), dict(horse_id="bro", sire="Other", dam="Mum", damsire="Plodder")]
+    h.execute("CREATE TABLE races (race_id TEXT, day TEXT, raw TEXT)")
+    h.execute("INSERT INTO races VALUES ('a','2024-01-01',?)", (json.dumps(dict(runners=raw)),))
+    for i in range(30):
+        h.execute("INSERT INTO races2 (race_id, date, course, type, region, dist) VALUES (?,'2024-02-01','Ayr','Chase','GB',25)", (f"k{i}",))
+        h.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES (?,?,'x',1,0)", (f"k{i}", f"s{i}"))
+    h.execute("INSERT INTO races2 (race_id, date, course, type, region, dist) VALUES ('late','2026-02-01','Ayr','Chase','GB',16)")
+    h.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf) VALUES ('late','bro','x',1,0)")
+    h.execute("UPDATE races2 SET dist = 16 WHERE race_id LIKE 'p%'")
+    h.executemany("INSERT INTO races2 (race_id, date, course, type, region, dist) VALUES (?,'2024-03-01','Ayr','Hurdle','GB',19)", [(f"z{i}",) for i in range(200)])
+    h.commit()
+    xs = [dict(race="r0", horse="H0", day=rows[0]["day"], f=20.5, course="Ayr")]
+    t = cl.breeding(xs, [1], str(tmp_path / "history.sqlite"), tmp_path)
+    assert "2m4½f at Ayr · last time 2m, furthest 2m" in t and "sire Stayer: 30 jumps wins, average 3m1f · 30 of them (100%)" in t and "should stay" in t and "no jumps winners on file" in t, t      # his brother's win came later
+
+
+def test_the_stays_flag(tmp_path, monkeypatch, capsys):
+    from bbbot import __main__ as m
+    monkeypatch.setattr(cl, "picks", lambda *_a: [dict(x=1)] * 12)
+    monkeypatch.setattr(cl, "breeding", lambda xs, want, *_a: f"asked for {want}")
+    monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--clouds", "--stays=1,9"])
+    m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite"), telegram_token="", telegram_chat_id=""))
+    assert "asked for [1, 9]" in capsys.readouterr().out

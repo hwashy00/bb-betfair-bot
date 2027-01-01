@@ -110,10 +110,55 @@ def score(xs: list[dict], off: list[int], counts: bool, keep: list[int] | None =
     return "\n".join(out + [f"  crossed off against left in, at the same price: {b[0]:+.1%} (give or take {g:.1%})", f"  VERDICT: {'YOUR EYE WORKS' if b[0] < -g else 'NOT SHOWN'}"])
 
 
-def run(hist_path: str, base, cross: str | None = None, answers: bool = False, send=None, upto: int | None = None, keep: str | None = None) -> str:
+def _trip(f) -> str:
+    """Furlongs as miles and furlongs: 20.5 -> 2m4½f."""
+    m, r = divmod(round(float(f or 0) * 2) / 2, 8)
+    half = "½" if r % 1 else ""
+    return f"{int(m)}m" + (f"{int(r) or ''}{half}f" if r else "")
+
+
+def breeding(xs: list[dict], want: list[int], hist_path: str, base) -> str:
+    """Will it stay? Harry: 'I'd back if pedigree suggested step up in trip will suit.' How far the sire's, the dam's sire's and the dam's other horses had won over hurdles and fences BEFORE that
+    day, against the average winner. Says nothing about how the horse ran."""
+    from .bredfor import pedigrees
+    ped, db, out = pedigrees(hist_path, base), sqlite3.connect(hist_path, timeout=120), []
+    db.execute("CREATE TEMP TABLE kin (k TEXT PRIMARY KEY)")
+    for i in want:
+        x = xs[i - 1]
+        h = next((h for h, n in db.execute("SELECT horse_id, horse FROM runs WHERE race_id=?", (x["race"],)) if n == x["horse"]), None)
+        gone = [(d, f) for d, f, t in db.execute("SELECT substr(ra.date, 1, 10), ra.dist, ra.type FROM runs ru JOIN races2 ra USING(race_id) WHERE ru.horse_id=? AND ra.date < ? ORDER BY ra.date", (h, x["day"])) if f and code(str(t or "")) in ("H", "C")]
+        usual = db.execute("SELECT AVG(dist) FROM races2 WHERE date < ? AND date >= ? AND (type LIKE '%hurdle%' OR type LIKE '%chase%') AND dist > 0", (x["day"], f"{int(x['day'][:4]) - 3}{x['day'][4:]}")).fetchone()[0] or 20.0
+        out.append(f"{i}. {x['horse']} · {_trip(x['f'])} at {x['course']}" + (f" · last time {_trip(gone[-1][1])}, furthest {_trip(max(f for _d, f in gone))}" if gone else " · never run over jumps"))
+        sire, dam, damsire = ped.get(h, ("", "", ""))
+        if not sire and not damsire:
+            out.append("   breeding not on file")
+            continue
+        lean, got = 0.0, 0
+        for lab, k, who in (("sire", 0, sire), ("dam's sire", 2, damsire), ("the dam's other foals", 1, dam)):
+            if not who:
+                continue
+            db.execute("DELETE FROM kin")
+            db.executemany("INSERT OR IGNORE INTO kin VALUES (?)", [(o,) for o, p in ped.items() if p[k] == who and o != h])
+            won = [f for f, t in db.execute("SELECT ra.dist, ra.type FROM kin JOIN runs ru ON ru.horse_id = kin.k JOIN races2 ra USING(race_id) WHERE ru.pos = 1 AND ru.nf = 0 AND ra.date < ?", (x["day"],)) if f and code(str(t or "")) in ("H", "C")]
+            name = who.split("|")[0].title()
+            if not won:
+                out.append(f"   {lab} {name}: no jumps winners on file")
+                continue
+            far = sum(f >= x["f"] - 0.5 for f in won)
+            out.append(f"   {lab} {name}: {len(won)} jumps wins, average {_trip(np.mean(won))} · {far} of them ({far / len(won):.0%}) at this trip or further")
+            lean, got = lean + (float(np.mean(won)) - usual) * len(won) / (len(won) + 10), got + 1
+        mean = lean / got if got else 0.0
+        out.append(f"   the average jumps race is {_trip(usual)} · BREEDING SAYS: " + ("can't tell" if not got else "should stay" if mean >= 0.7 else "more speed than stamina" if mean <= -0.7 else "nothing either way"))
+    db.close()
+    return "\n".join(out)
+
+
+def run(hist_path: str, base, cross: str | None = None, answers: bool = False, send=None, upto: int | None = None, keep: str | None = None, bred: str | None = None) -> str:
     xs = picks(hist_path, base)
     if not xs:
         return "No night-before prices found."
+    if bred:
+        return breeding(xs, numbers(bred, len(xs)), hist_path, base)
     db = sqlite3.connect(hist_path, timeout=120)
     db.execute(KEEP)
     used = db.execute("SELECT COUNT(*) FROM eye").fetchone()[0] > 0
