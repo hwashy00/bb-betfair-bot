@@ -1768,6 +1768,13 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--crossbar" in sys.argv:  # Harry 1 Jan: lightly raced, no win this season, 2nd or 3rd last time to a horse that's run well since
+        from . import crossbar
+        from . import steam as _st34
+        print(f"*** {'2026 - the locked year' if _st34.FINAL else '2025 (2026 is locked away)'} ***")
+        print(crossbar.run(str(base / "history.sqlite"), base, _st34.FINAL))
+        print("FINISHED")
+        return
     if "--windyears" in sys.argv:  # Harry 1 Jan: 'do the older years' - does wind form repeat, and where does wind start to matter
         from . import windyears
         print(windyears.run(History(str(base / "history.sqlite"))))
@@ -3854,6 +3861,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--crossbar", action="store_true", help="rules: lightly raced, no win this season, just beaten last time by a horse that's run well since, night-before prices (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--windyears", action="store_true", help="rules: wind back to 2016, jumps season: does wind form repeat, and from what gust does it matter (carries on if stopped)")
     ap.add_argument("--windlog", action="store_true", help="rules: the past year's races in 40mph+ gusts, every runner logged, who ran well (--day=YYYY-MM-DD or --horse=NAME looks one up)")
     ap.add_argument("--jockbig", action="store_true", help="rules: a switch to a top 20 jockey at the night-before price, on the jockey the card named (2025; BB_FINAL=1 = 2026, once)")
