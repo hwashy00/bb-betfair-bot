@@ -12,14 +12,14 @@ def _db(races, runs):
     h = sqlite3.connect(":memory:")
     for s in SCHEMA:
         h.execute(s)
-    h.executemany("INSERT INTO races2 (race_id, date, type, region, course, going) VALUES (?,?,?,'GB',?,?)", races)
+    h.executemany("INSERT INTO races2 (race_id, date, type, region, course, going, cls) VALUES (?,?,?,'GB',?,?,?)", [(*r, "Class 3")[:6] if len(r) == 5 else r for r in races])
     h.executemany("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,?,?)", [(r, x, x.title(), p, int(p is None), o) for r, x, p, o in runs])
     return h
 
 
 RACES = [("hot", "2025-01-10", "Chase", "Chepstow", "Soft, Heavy in places"), ("s1", "2025-02-10", "Chase", "Taunton", "Soft"), ("s2", "2025-10-20", "Chase", "Exeter", "Good to Soft"),
          ("nxt", "2025-03-01", "Hurdle", "Ayr", "Good"), ("now", "2025-11-20", "Chase", "Exeter", "Soft")]
-RUNS = [("hot", "us", 3, 4.0), ("hot", "star", 1, 0), ("hot", "mid", 4, 8.0), ("hot", "far", 5, 30.0), ("s1", "us", 6, 40.0), ("s2", "us", None, None), ("nxt", "star", 1, 0), ("now", "us", 1, 0)]
+RUNS = [("hot", "us", 3, 4.0), ("hot", "star", 1, 0), ("hot", "mid", 4, 8.0), ("hot", "far", 5, 30.0), ("s1", "us", 6, 40.0), ("s2", "us", 5, 11.0), ("nxt", "star", 1, 0), ("now", "us", 1, 0)]
 
 
 def _look(races=RACES, runs=RUNS, far=5.0):
@@ -44,11 +44,22 @@ def test_likes_it_and_what_was_wrong_since():
     assert ss.sort_of_track("Exeter") == ss.sort_of_track("Leicester") == "stiff" and ss.sort_of_track("Windsor") == "sharp" and ss.sort_of_track("Wincanton") == "galloping"
 
 
+def test_harrys_excuses():
+    ran = lambda pos, ovr: [("s2", "us", pos, ovr) if r[:2] == ("s2", "us") else r for r in RUNS]  # noqa: E731
+    assert _look(runs=ran(5, 12.0))["kind"] == "back" and _look(runs=ran(5, 13.0))["kind"] == _look(runs=ran(None, None))["kind"] == "flopped"        # right track, wrong ground: within 12 lengths
+    was = lambda course, going, cls, day="2024-06-01", pos=2, ovr=2.0: _look(races=[*RACES, ("old", day, "Chase", course, going, cls)], runs=[*RUNS, ("old", "us", pos, ovr)])["kind"]  # noqa: E731
+    assert was("Ludlow", "Good", "Class 3") == was("Ludlow", "Good", "Class 4") == was("Ludlow", "Good", None) == "flopped"                            # it had run well at a sharp track
+    assert was("Ludlow", "Good", "Class 5") == "back"                                                          # two classes lower doesn't count
+    assert was("Ludlow", "Good", "Class 3", pos=5, ovr=9.0) == "back"                                          # it hadn't run well there
+    assert was("Ludlow", "Good", "Class 3", day="2025-11-01", pos=3, ovr=3.0) == "back"                        # a good sharp run AFTER the bad one doesn't take the excuse away...
+    assert was("Wincanton", "Good", "Class 3") == "flopped" and was("Wincanton", "Good", "Class 5") == "back"   # the same for ground
+
+
 def test_the_examples_say_why_and_never_how_it_did():
     rows = [dict(horse="us", race="now", day="2025-11-20", course="Exeter", ire=False, low=True, took=9.0, paid=9.0, bsp=5.0, won=True, cut=0.0, lost=False)]
     f = ss.Form(_db(RACES, RUNS), rows)
     t = ss.examples(rows, f, ss.table(rows, f), 0)
-    assert "Us, 2025-11-20 at Exeter (stiff, soft): hot run 2025-01-10 at Chepstow (stiff, soft), beaten 4L" in t and "Taunton (sharp track), Exeter (good ground)" in t and "9.0" not in t and "WON" not in t
+    assert "Us, 2025-11-20 at Exeter (stiff, soft): hot run 2025-01-10 at Chepstow (stiff, soft), beaten 4L" in t and "Taunton (sharp track; 6th, beaten 40L), Exeter (good ground; 5th, beaten 11L)" in t and "9.0" not in t and "WON" not in t
 
 
 def _x(seed, up=0.0, both=False, n=14000):

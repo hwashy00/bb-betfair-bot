@@ -5,7 +5,11 @@ BACK IN ITS CONDITIONS. Jumps handicaps in Britain and Ireland, jumps season, 20
 Betfair SP. Everything from results before the day of the race, and runs over hurdles and fences only:
   1 A HOT RUN         in the last year, but not last time: won or beaten 5 lengths or less, and a horse that finished in front of it, or within 5 lengths behind, has won over jumps since
   2 SAME CONDITIONS   that run was at the same type of track as tomorrow (galloping, sharp or stiff) on the same ground (good, soft or heavy)
-  3 AN EXCUSE SINCE   it has run since and not won, and every one of those runs was at the wrong type of track or on the wrong ground for what it gets tomorrow
+  3 AN EXCUSE SINCE   it has run since and not won, and every one of those runs had an excuse. Tightened by Harry before any result was pasted:
+       WRONG TRACK   a different type from tomorrow's, and it had never run well at that type before. ('it ran well at a sharp track last year, the hot form comes in at stiff, it then runs
+                     bad at sharp again' is no excuse.) Well = won or beaten 5 lengths or less, but not in a race two or more classes below the hot one ('if hot form was class 3 and it
+                     ran well in a class 5 on sharp, I wouldn't take that as good form'). No class on file (Ireland): it counts as having run well
+       WRONG GROUND  the track was right (or one it's run well at), so it still had to run alright: finished, beaten 12 lengths or less, and never run well on that ground before, same classes
   4 FIT               ran in the last 60 days
 STIFF is the usual list plus Harry's own (Exeter, Leicester). Windsor is sharp over jumps. GOOD takes in good to firm down to good to soft and yielding; the main word counts, not 'in places'.
 
@@ -28,10 +32,11 @@ from .bspguess import CAP
 from .courses import _clean, group
 from .crossbar import COLD, LEAST, OVER, days, like, priced
 from .factors import code
+from .formlines import level
 from .market2h import give_take
 from .rules import EXETER_GROUP, going_group
 
-NEAR, YEAR = 5.0, 365
+NEAR, YEAR, ALRIGHT, LOWER = 5.0, 365, 12.0, 2
 STEPS = (("as agreed: hot run beaten 5 lengths or less, ran in the last 60 days", 5.0, 60), ("hot run beaten 8 lengths or less", 8.0, 60), ("8 lengths, ran in the last 90 days", 8.0, 90))
 
 
@@ -45,9 +50,9 @@ class Form:
         self.db, self.runs, self.name, self.tomorrow = db, defaultdict(list), {}, {}
         for r, c, g in self._join("race_id", {x["race"] for x in rows}, "DISTINCT ru.race_id, ra.course, ra.going", "1"):
             self.tomorrow[r] = (sort_of_track(c), going_group(g))
-        for h, n, d, r, typ, c, g, pos, nf, ovr in self._join("horse_id", {x["horse"] for x in rows}, "ru.horse_id, ru.horse, ra.date, ru.race_id, ra.type, ra.course, ra.going, ru.pos, ru.nf, ru.ovr", "1"):
+        for h, n, d, r, typ, c, g, pos, nf, ovr, cls, grade, reg in self._join("horse_id", {x["horse"] for x in rows}, "ru.horse_id, ru.horse, ra.date, ru.race_id, ra.type, ra.course, ra.going, ru.pos, ru.nf, ru.ovr, ra.cls, ra.grade, ra.region", "1"):
             self.name[h] = n
-            self.runs[h].append((str(d)[:10], r, code(str(typ or "")) in OVER, None if nf else pos, 0.0 if pos == 1 else ovr, sort_of_track(c), going_group(g), _clean(c or "")))
+            self.runs[h].append((str(d)[:10], r, code(str(typ or "")) in OVER, None if nf else pos, 0.0 if pos == 1 else ovr, sort_of_track(c), going_group(g), _clean(c or ""), level(cls, grade, str(reg or "").upper())))
         for v in self.runs.values():
             v.sort(key=lambda x: x[0])
         most = max(s[1] for s in STEPS)
@@ -70,8 +75,23 @@ class Form:
         return sum(h != horse and o is not None and o <= x[4] + NEAR and any(x[0] < w < day for w in self.wins.get(h, ())) for h, o in self.field.get(x[1], ()))
 
 
+def proven(past: list, what: int, like_: str, hot: tuple) -> bool:
+    """Had it run well at this type of track (what=5) or on this ground (what=6), in a race less than two classes below the hot one? Graded and Class 1 count as one."""
+    top = lambda x: max(x[8], 5)  # noqa: E731
+    return any(x[what] == like_ and x[3] is not None and x[4] is not None and x[4] <= NEAR and (x[8] is None or hot[8] is None or top(x) - top(hot) < LOWER) for x in past)
+
+
+def excuse(s: tuple, before: list, want: tuple, hot: tuple) -> str:
+    """What was wrong that day: 'track', 'ground' or '' (nothing we'd forgive it for). before = its jumps runs before that one."""
+    if "?" in s[5:7]:
+        return ""
+    if s[5] != want[0] and not proven(before, 5, s[5], hot):
+        return "track"
+    return "ground" if s[6] != want[1] and s[3] is not None and s[4] is not None and s[4] <= ALRIGHT and not proven(before, 6, s[6], hot) else ""
+
+
 def look(horse: str, race: str, day: str, f: Form, far: float) -> dict:
-    """The night before. kind: 'back' (the rule bar fitness), 'flopped' (its conditions, but a run since suited as well), 'other' (a hot run, but not in tomorrow's conditions), '' (none)."""
+    """The night before. kind: 'back' (the rule bar fitness), 'flopped' (its conditions, but a bad run since with no excuse), 'other' (a hot run, but not in tomorrow's conditions), '' (none)."""
     out = dict(kind="", off=999, two=False, track=False, ground=False, run=None, since=[])
     every = [x for x in f.runs.get(horse, ()) if x[0] < day]
     want = f.tomorrow.get(race, ("?", "?"))
@@ -88,9 +108,10 @@ def look(horse: str, race: str, day: str, f: Form, far: float) -> dict:
         if (x[5], x[6]) != want:
             k = "other"
         else:
-            k = "back" if all("?" not in s[5:7] and (s[5], s[6]) != want for s in since) else "flopped"
+            why = [excuse(s, past[:i + 1 + j], want, x) for j, s in enumerate(since)]
+            k = "back" if all(why) else "flopped"
         if rank[k] >= rank[out["kind"]]:                                       # the latest of the best sort
-            out |= dict(kind=k, two=n >= 2, track=all(s[5] != want[0] for s in since), ground=all(s[6] != want[1] for s in since), run=x, since=since)
+            out |= dict(kind=k, two=n >= 2, track=k == "back" and set(why) == {"track"}, ground=k == "back" and set(why) == {"ground"}, run=x, since=list(zip(since, why)) if k == "back" else [])
     return out
 
 
@@ -125,7 +146,8 @@ def examples(rows: list[dict], f: Form, x: dict, step: int, n: int = 5) -> str:
         r, want = rows[j], f.tomorrow[rows[j]["race"]]
         k = look(r["horse"], r["race"], r["day"], f, STEPS[step][1])
         h = k["run"]
-        wrong = [f"{s[7]} ({' and '.join([*([f'{s[5]} track'] if s[5] != want[0] else []), *([f'{s[6]} ground'] if s[6] != want[1] else [])])})" for s in k["since"]]
+        ran = lambda s: "didn't finish" if s[3] is None else f"{s[3]}th, beaten {s[4]:g}L" if s[3] > 3 and s[4] is not None else f"{ {1: 'won', 2: '2nd', 3: '3rd'}.get(s[3], str(s[3]))}"  # noqa: E731
+        wrong = [f"{s[7]} ({s[5] + ' track' if w == 'track' else s[6] + ' ground'}; {ran(s)})" for s, w in k["since"]]
         out.append(f"  {f.name.get(r['horse'], '?')}, {r['day']} at {r['course']} ({want[0]}, {want[1]}): hot run {h[0]} at {h[7]} ({h[5]}, {h[6]}), {'won' if h[3] == 1 else f'beaten {h[4]:g}L'} · wrong since: {', '.join(wrong)}")
     return "\n".join(out)
 
@@ -162,7 +184,7 @@ def report(x: dict, year: int, step: int, counts: list, shown: str = "") -> str:
             same = f"\n  Is it the conditions? {'YES' if a - b > g else 'NOT SHOWN'}: {a - b:+.1%} better than hot runs in other conditions (give or take {g:.1%})"
         else:
             same = f"\n  Is it the conditions? TOO FEW to compare with ({int(B.sum())}, {COLD} needed)"
-    out += ["\nTO LOOK AT ONLY", row("  its conditions, but it's flopped in them since", kind == "flopped"), row("  two or more have won since", A & x[f"two{step}"]), row("  wrong track every time since", A & track),
+    out += ["\nTO LOOK AT ONLY", row("  its conditions, but a run since had no excuse", kind == "flopped"), row("  two or more have won since", A & x[f"two{step}"]), row("  wrong track every time since", A & track),
             row("  wrong ground every time since", A & ground), *(row(f"  {s} tracks", A & (x["shape"] == s)) for s in ("galloping", "sharp", "stiff")), *(row(f"  {g} ground", A & (x["going"] == g)) for g in ("good", "soft", "heavy")),
             row("  Britain", A & ~x["ire"]), row("  Ireland", A & x["ire"]), row("  Britain, Class 4 and 5", A & x["low"] & ~x["ire"])]
     return "\n".join([o for o in out if o] + [f"\nVERDICT (written down before running): {say}{same}"])
