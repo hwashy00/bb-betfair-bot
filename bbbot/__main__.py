@@ -1768,6 +1768,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--smallfield" in sys.argv:  # Harry 1 Jan: 'some horses it's picking I just think no chance' - is it small fields, where our prices are squashed together?
+        from . import smallfield
+        print(smallfield.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--hotspot" in sys.argv:  # Harry 1 Jan: hot form with its track type and ground back tomorrow - is it the hot race, and is it new?
         from . import hotspot
         from . import steam as _st36
@@ -3875,6 +3880,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--smallfield", action="store_true", help="rules: rule L's bets by size of field, and the ones that are outsiders even to us, 2025 and 2026")
     ap.add_argument("--hotspot", action="store_true", help="rules: hot form with its track type and ground back tomorrow: is it the hot race, and is it more than the fire mark? (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--samespot", action="store_true", help="rules: a hot run a few runs back, the wrong track or ground since, and its conditions back tomorrow, night-before prices (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--crossbar", action="store_true", help="rules: no win this season, just beaten last time by a better horse, night-before prices (2025; BB_FINAL=1 = 2026, once)")

@@ -132,7 +132,7 @@ def bets(races: list, h: Hole, ours: dict, region: str) -> list[dict]:
             o *= longer
             p = max((p for n, p in r["now"].items() if ownlive._KEY.get(n.lower().replace(" ", "")) and o * ownsp.EDGE <= p <= MAXP), default=0.0)
             if p:
-                out.append(dict(race=rid, horse=r["horse"], day=r["day"], region=region, lost=lost, missed=lost and not seen, cut=away, ours=float(o), took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1,
+                out.append(dict(race=rid, horse=r["horse"], day=r["day"], region=region, n=len(rs) + int(lost), lost=lost, missed=lost and not seen, cut=away, ours=float(o), took=p, paid=1 + (p - 1) * (1 - away), bsp=r["bsp"], won=r["won"] == 1,
                                 gap=any(not q["bsp"] or q["bsp"] <= 1 for q in rs)))
     return out
 
