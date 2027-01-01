@@ -1768,6 +1768,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--eyerules" in sys.argv:  # Harry 1 Jan: his reasons for crossing horses off, as rules, on every rule L bet
+        from . import eyerules
+        print(eyerules.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--clouds" in sys.argv:  # Harry 1 Jan: 'find every horse it's picked like From The Clouds and I'll see' - no results until he's crossed some off
         from . import clouds, deepdive
         print(clouds.run(str(base / "history.sqlite"), base, next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--cross=")), None), "--answers" in sys.argv,
@@ -3889,6 +3894,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--eyerules", action="store_true", help="rules: Harry's reasons for crossing a horse off, as rules, on every rule L bet in 2025 and 2026")
     ap.add_argument("--clouds", action="store_true", help="rules: every rule L bet like From The Clouds, results hidden (--cross=3,17,40-42 scores the ones Harry would cross off; --answers shows the lot)")
     ap.add_argument("--stays", help="rules --clouds: will these numbers stay, going by their breeding (no results)")
     ap.add_argument("--keep", help="rules --clouds: the numbers he would leave in, so only the ones he gave a call on are scored")
