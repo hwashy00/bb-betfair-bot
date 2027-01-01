@@ -1768,6 +1768,13 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--windlog" in sys.argv:  # Harry 1 Jan: a year of windy days, every runner, who ran well. --day= or --horse= looks one up
+        from . import deepdive, windlog
+        arg_ = lambda k: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(k + "=")), None)  # noqa: E731
+        print(windlog.run(History(str(base / "history.sqlite")), base, first=arg_("--from"), day=arg_("--day"), horse=arg_("--horse"),
+                          send=lambda f, c: deepdive.send(cfg.telegram_token, cfg.telegram_chat_id, Path(f), c, "text/csv")))
+        print("FINISHED")
+        return
     if "--jockbig" in sys.argv:  # Harry 31 Dec: 'all tests need to be night before' - a switch to a top 20 jockey, on the jockey the card named
         from . import jockbig
         from . import steam as _st33
@@ -3835,6 +3842,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--windlog", action="store_true", help="rules: the past year's races in 40mph+ gusts, every runner logged, who ran well (--day=YYYY-MM-DD or --horse=NAME looks one up)")
     ap.add_argument("--jockbig", action="store_true", help="rules: a switch to a top 20 jockey at the night-before price, on the jockey the card named (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--jockeys", action="store_true", help="ownlive: save the jockeys on tomorrow's cards, to see how many change overnight")
     ap.add_argument("--farride", action="store_true", help="rules: any jockey going 5+ hours for one ride, at SP (2017-24) and the night before (2025)")

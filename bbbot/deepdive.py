@@ -280,7 +280,7 @@ def page(races: list[dict], course: str) -> str:
     return "\n".join(out) + f"<script type='application/x-data' id=d>{data}</script></html>"
 
 
-def send(token: str, chat: str, path, caption: str) -> bool:
+def send(token: str, chat: str, path, caption: str, mime: str = "text/html") -> bool:
     """To Harry's own Telegram. Errors are named only by type: their text would contain the token."""
     import requests
     if not token or not chat:
@@ -288,7 +288,7 @@ def send(token: str, chat: str, path, caption: str) -> bool:
     try:
         with open(path, "rb") as f:
             r = requests.post(f"https://api.telegram.org/bot{token}/sendDocument", data={"chat_id": chat, "caption": caption},
-                              files={"document": (path.name, f, "text/html")}, timeout=120)
+                              files={"document": (path.name, f, mime)}, timeout=120)
         return r.status_code == 200
     except requests.RequestException as err:
         print(f"Telegram: {type(err).__name__}")
