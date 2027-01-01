@@ -56,7 +56,7 @@ def test_shown_blind_then_scored_once(tmp_path, monkeypatch, capsys):
     t = go("--cross=1,2,150", "--upto=100")
     assert "first 100 of 200" in t and "crossed off: 2 bets" in t and "left in: 98 bets" in t
     t = go("--cross=150,151,190", "--keep=152-160,190")
-    assert "the 12 he gave a call on" in t and "crossed off: 3 bets" in t and "left in: 9 bets" in t and t.count("-> SP") == 3
+    assert "the 12 he gave a call on" in t and "crossed off: 3 bets" in t and "left in: 9 bets" in t and t.count("-> SP") == 12 and "GAVE A CHANCE" in t
     assert "-> SP" in go("--answers") and sent[-1] == "like_from_the_clouds_results.csv"
 
 

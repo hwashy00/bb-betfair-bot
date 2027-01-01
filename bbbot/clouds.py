@@ -182,4 +182,4 @@ def run(hist_path: str, base, cross: str | None = None, answers: bool = False, s
             send(str(path), "The same list with SP and results")
         return "\n".join([line(i, x, True) for i, x in enumerate(xs, 1)])
     kept = [i for i in numbers(keep, len(xs)) if i not in off] if keep else []
-    return "\n".join([f"Going by the {len(off) + len(kept)} he gave a call on" if kept else f"Going by the first {len(xs)} of {len(full)}", score(xs, off, not used, kept), "\nTHE ONES YOU CROSSED OFF"] + [line(i, xs[i - 1], True) for i in off])
+    return "\n".join([f"Going by the {len(off) + len(kept)} he gave a call on" if kept else f"Going by the first {len(xs)} of {len(full)}", score(xs, off, not used, kept), "\nTHE ONES YOU CROSSED OFF"] + [line(i, xs[i - 1], True) for i in off] + (["\nTHE ONES YOU GAVE A CHANCE"] + [line(i, xs[i - 1], True) for i in kept] if kept else []))

@@ -1769,8 +1769,8 @@ def cmd_rules(cfg: Config) -> None:
         print("FINISHED")
         return
     if "--eyerules" in sys.argv:  # Harry 1 Jan: his reasons for crossing horses off, as rules, on every rule L bet
-        from . import eyerules
-        print(eyerules.run(str(base / "history.sqlite"), base))
+        from . import deepdive, eyerules
+        print(eyerules.run(str(base / "history.sqlite"), base, lambda f, c: deepdive.send(cfg.telegram_token, cfg.telegram_chat_id, Path(f), c, "text/csv")))
         print("FINISHED")
         return
     if "--clouds" in sys.argv:  # Harry 1 Jan: 'find every horse it's picked like From The Clouds and I'll see' - no results until he's crossed some off

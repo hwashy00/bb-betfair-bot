@@ -69,8 +69,14 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
     (tmp_path / "clouds.json").write_text(json.dumps([dict(race=b["race"], horse=b["horse"].upper()) for b in bets[:460]]))
     monkeypatch.setattr(er, "collect", lambda *_a: asked.append(1) or (bets, []))
     monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--eyerules"])
+    from bbbot import deepdive
+    sent = []
+    monkeypatch.setattr(deepdive, "send", lambda _t, _c, p, cap, mime: sent.append(p.name) or True)
     for _ in range(2):
-        m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite")))
+        m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite"), telegram_token="x", telegram_chat_id="y"))
         t = capsys.readouterr().out
         assert "HARRY'S EYE AS RULES" in t and "VERDICT" in t and "nan" not in t and t.rstrip().endswith("FINISHED"), t
     assert len(asked) == 1 and "of 15" in t.split("DO THE RULES MATCH")[1] and "asking the breeding" in t and "SP" not in t.split("DO THE RULES MATCH")[1]
+    import csv
+    s = list(csv.reader(open(tmp_path / "crossed_off_by_the_rules.csv")))
+    assert len(s) == 601 and sent == ["crossed_off_by_the_rules.csv"] * 2 and {"yes", "no"} == {r[0] for r in s[1:]} and all((r[0] == "yes") == bool(r[1]) for r in s[1:]) and sum(r[13] == "WON" for r in s) == sum(bool(b["won"]) for b in bets)

@@ -16,6 +16,7 @@ WRITTEN DOWN BEFORE RUNNING, 100+ on each side in each year. Both years were alr
 Each reason is judged by the same bar by itself. That's five more goes, so one passing alone is only worth a mark."""
 from __future__ import annotations
 
+import csv
 import json
 import re
 import sqlite3
@@ -119,17 +120,18 @@ def mark(rows: list[dict], hist_path: str, base) -> list[dict]:
     db.execute("PRAGMA temp_store = FILE")
     db.execute("CREATE TEMP TABLE want (k TEXT PRIMARY KEY)")
     db.executemany("INSERT OR IGNORE INTO want VALUES (?)", [(r["race"],) for r in rows])
-    race = {r: (sort_of_track(c), going_group(g), f) for r, c, g, f in db.execute("SELECT ra.race_id, ra.course, ra.going, ra.dist FROM want JOIN races2 ra ON ra.race_id = want.k")}
+    where = {r: (c, g, f) for r, c, g, f in db.execute("SELECT ra.race_id, ra.course, ra.going, ra.dist FROM want JOIN races2 ra ON ra.race_id = want.k")}
+    race = {r: (sort_of_track(c), going_group(g), f) for r, (c, g, f) in where.items()}
     db.execute("DELETE FROM want")
     db.executemany("INSERT OR IGNORE INTO want VALUES (?)", [(r["horse"],) for r in rows])
-    runs, name, age = defaultdict(list), {}, {}
+    runs, name, age, pos_ = defaultdict(list), {}, {}, {}
     for h, n, a, r, d, t, c, g, f, pos, nf, ovr in db.execute("SELECT ru.horse_id, ru.horse, ru.age, ru.race_id, ra.date, ra.type, ra.course, ra.going, ra.dist, ru.pos, ru.nf, ru.ovr FROM want JOIN runs ru ON ru.horse_id = want.k"
                                                               " JOIN races2 ra USING(race_id)"):
-        name[(r, h)], age[(r, h)] = n, a
+        name[(r, h)], age[(r, h)], pos_[(r, h)] = n, a, None if nf else pos
         runs[h].append(dict(day=str(d)[:10], jumps=code(str(t or "")) in ("H", "C"), track=sort_of_track(c), ground=going_group(g), dist=f, pos=None if nf else pos, ovr=0.0 if pos == 1 else ovr))
     for v in runs.values():
         v.sort(key=lambda x: x["day"])
-    out = [r | dict(name=name.get((r["race"], r["horse"]), "?")) | judge(runs[r["horse"]], r["day"], *race.get(r["race"], ("?", "?", None)), age.get((r["race"], r["horse"]))) for r in rows]
+    out = [r | dict(name=name.get((r["race"], r["horse"]), "?"), course=where.get(r["race"], ("?",))[0], going=where.get(r["race"], ("", ""))[1], age=age.get((r["race"], r["horse"])), pos=pos_.get((r["race"], r["horse"]))) | judge(runs[r["horse"]], r["day"], *race.get(r["race"], ("?", "?", None)), age.get((r["race"], r["horse"]))) for r in rows]
     ask = {r["horse"] for r in out if r["trip"]}
     if ask:
         print(f"  asking the breeding about {len(ask)} horses", flush=True)
@@ -195,9 +197,23 @@ def agree(rows: list[dict], base) -> str:
     return "\n".join(out + [f"  they agree on {same} of {n}"]) if n else f"\nDO THE RULES MATCH HIS 15 CALLS? Can't say: none of them matched ({len(xs)} on the blind list, {len(rows)} bets; number 2 is {xs[1]['horse']} in {xs[1]['race']})"
 
 
-def run(hist_path: str, base) -> str:
+def sheet(rows: list[dict], path) -> None:
+    """Every bet, crossed off or not, with why and how it did, so Harry can check any of them."""
+    with open(path, "w", newline="") as f:
+        o = csv.writer(f)
+        o.writerow(["Crossed off?", "Why", "Horse", "Date", "Course", "Going", "Runners", "Age", "We said", "Price taken", "Paid after Rule 4", "SP", "Beat SP?", "Finished", "Won or lost on 5 pounds"])
+        for r in sorted(rows, key=lambda r: (r["day"], r["course"] or "", r["name"] or "")):
+            why = [lab.split(":")[0].lower() for k, lab in REASONS if r[k]]
+            o.writerow(["yes" if why else "no", ", ".join(why), r["name"], r["day"], r["course"], r["going"], int(r["n"]), r["age"], round(r["ours"], 1), r["took"], round(r["paid"], 2), round(r["bsp"], 2), "yes" if r["paid"] > r["bsp"] else "no",
+                        "WON" if r["won"] else r["pos"] or "didn't finish", round(5 * (r["paid"] - 1) if r["won"] else -5, 2)])
+
+
+def run(hist_path: str, base, send=None) -> str:
     rows = bets(hist_path, base)
     if not rows:
         return "No night-before prices found."
     rows = mark(rows, hist_path, base)
-    return report(rows) + "\n" + agree(rows, base)
+    path = base / "crossed_off_by_the_rules.csv"
+    sheet(rows, path)
+    ok = bool(send and send(str(path), f"All {len(rows)} bets: crossed off or not, why, and how each one did"))
+    return report(rows) + "\n" + agree(rows, base) + ("\n\nEvery bet, with why and how it did, has gone to your Telegram" if ok else "\n\nThe spreadsheet didn't send")
