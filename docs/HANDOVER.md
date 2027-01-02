@@ -282,3 +282,6 @@ Styles mostly look right (Bublik, Cilic, Rinderknech / Brooksby, Navone, Dzumhur
 `tennisclash --dogs` (`tennisdog.py`, 2 Jan 2027, Harry: underdogs whose style counters the favourite, and can we get over/under lines): who counters who from 2016-21 v RATINGS only (1+ point,
 100+ matches), then those underdogs at Betfair 2 hours before on 2022-25. 2026 never read. Bar in the file's first lines; strict, so it needs about 2.5 points on each half. Also games played
 v the usual (look only) and how many Challenger matches have a traded Betfair games line in what's fetched (Oct 2017 - Aug 2018; more = `bftennisdl --type=COMBINED_TOTAL`, all levels).
+`--dogs` RESULT 2 Jan 2027: FAILED. 2,772 countering underdogs +0.4 points (give or take 1.7), profit -2.4%, halves -0.9 / +1.7; every other underdog -0.1, also -2.4%. They don't drag matches out
+either (-0.11 games v the usual). 2026 not read. GAMES LINES: of 5,736 Challenger matches on Betfair Oct 2017 - Aug 2018, 3 had a games market and none a price on both sides, so not worth
+downloading more for Challengers. Pinnacle totals (OddsPapi) would be 2026 only, the locked year. Style clashes from serve stats: two goes, both nothing.
