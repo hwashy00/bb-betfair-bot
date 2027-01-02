@@ -23,7 +23,7 @@ import numpy as np
 
 from .dartself import matches, name_map, norm
 from .dartsmkt import stats
-from .dartsmodus import find
+from .dartsmodus import find, session
 
 LOOKS, KS, START, NEED, EDGE, MAXP, LEAST, PRIOR = (5, 15, 40), (12, 20, 32, 48), 1500.0, 5, 1.10, 21.0, 100, 3
 LOT = ("long", "last5 v long", "today", "week", "against him", "days off", "known", "average")
@@ -82,7 +82,7 @@ def walk(ms: list[dict], avgs: dict, k: float) -> list[dict]:
             f["today"], f["week"] = run(a, 0, 0) - run(b, 0, 0), run(a, 1, 6) - run(b, 1, 6)
             key = tuple(sorted(m["p"]))
             f["against him"] = met[key] / (times[key] + PRIOR) * (1 if key[0] == m["p"][0] else -1)
-            off = [math.log1p(min(_days(x.day, day), 365)) for x in (a, b)]
+            off = [math.log1p(min(max(_days(x.day, day), 0), 365)) for x in (a, b)]
             f["days off"], f["known"] = off[0] - off[1], math.log1p(a.n) - math.log1p(b.n)
             u, v = (avg.get(p) for p in m["p"])
             f["average"] = (u[0] / u[1] - v[0] / v[1]) / 10 if u and v and min(u[1], v[1]) >= PRIOR else 0.0
@@ -148,10 +148,11 @@ def line(lab: str, bs: list[tuple]) -> str:
 def run(db, final: bool = False) -> str:
     year, head = 2026 if final else 2025, ""
     ours = {m["id"]: m for m in find(db)}
-    every = [ours.get(m["id"]) or m for m in matches(db)]
+    at = dict(db.execute("SELECT market_id, COALESCE(inplay_at, sched) FROM dbf WHERE mtype = 'MATCH_ODDS'"))
+    every = matches(db)
     if not ours:
         return "No MODUS matches found in the Betfair files."
-    every = [m | dict(modus=m["id"] in ours, session=m.get("session") or m["day"]) for m in every if m["day"] < f"{year + 1}"]      # matches() gives them oldest first
+    every = [m | dict(modus=m["id"] in ours, session=session(at.get(m["id"]), m["day"])) for m in every if m["day"] < f"{year + 1}"]      # matches() gives them oldest first
     avgs = averages(db, {p for m in every for p in m["p"]})
     of = lambda rows, a, z: [r for r in rows if f"{a}" <= r["session"] < f"{z + 1}"]  # noqa: E731
     won = lambda rows: np.array([r["won"][0] for r in rows], float)  # noqa: E731

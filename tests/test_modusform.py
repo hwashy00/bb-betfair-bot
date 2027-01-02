@@ -86,3 +86,25 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys, sharp):
     assert go().rstrip().endswith("FINISHED") and not d.execute("SELECT 1 FROM sqlite_master WHERE name = 'lock_opens'").fetchone()
     monkeypatch.setenv("BB_FINAL", "1")
     assert "2026 opened for the first time" in go() and "ALREADY OPENED" in go()
+
+
+def test_a_late_night_elsewhere_then_modus_past_midnight(sharp):
+    """2 Jan 2027: fell over on the server. Every match is dated 6am to 6am, not only the MODUS ones."""
+    a = sqlite3.connect(":memory:")
+    sharp.backup(a)
+    p = a.execute("SELECT r.name FROM dbf JOIN dbf_run r USING(market_id) WHERE day = '2024-03-05' GROUP BY 1").fetchall()
+    for k, (t, x, y) in enumerate((("00:05", p[0][0], "Someone Else"), ("00:20", p[0][0], p[1][0]), ("00:40", p[0][0], p[2][0]), ("01:00", p[1][0], p[2][0]))):
+        a.execute("INSERT INTO dbf VALUES (?,?,?,?,?,?,?,?,?,?)", (f"9.{k}", f"9{k}", "MATCH_ODDS", "2024-03-06", f"2024-03-06T{t}+00:00", f"2024-03-06T{t}+00:00", "x", "Match Odds", "GB", 0))
+        a.executemany("INSERT INTO dbf_run VALUES (?,?,?,?,?,?,?,?,?,?,?)", [(f"9.{k}", s, n, 0, 1 - s, 2.0, "", None, 2.0, "", 5) for s, n in enumerate((x, y))])
+    seen, real = [], F.walk
+
+    def spy(ms, avgs, k):
+        s = [m["session"] for m in ms]
+        seen.append(s == sorted(s) and {m["id"]: m["session"] for m in ms if m["id"].startswith("9.")} == {f"9.{i}": "2024-03-05" for i in range(4)})
+        return real(ms, avgs, k)
+    F.walk, keep = spy, F.walk
+    try:
+        assert "VERDICT" in F.run(a)
+    finally:
+        F.walk = keep
+    assert seen and all(seen)
