@@ -5,7 +5,7 @@ Nothing is taken off the list because of this. `✗` = he'd cross it off, `♥` 
 
 | Written | Race | Horse | Call | Why | Price taken | SP | Finished |
 |---|---|---|---|---|---|---|---|
-| 1 Jan 2027 20:29 | 2 Jan 14:33 Ayr | From The Clouds | ✗ | "looks an awful bet" (reason asked for) | 12 | | |
+| 1 Jan 2027 20:29 | 2 Jan 14:33 Ayr | From The Clouds | ✗ | "looks an awful bet". 2 Jan 08:28, before racing: "just can't see it winning, off top weight as well, such a big ask, soft ground" | 12 | | |
 | 1 Jan 2027 20:29 | 2 Jan 14:33 Ayr | Risk It All | ♥ | likes it a lot | 11 | | |
 | 1 Jan 2027 20:29 | 2 Jan 13:35 Cork | Mystical Goddess | | | 21 | | |
 | 1 Jan 2027 20:29 | 2 Jan 15:40 Ayr | Jet Noir | | | 21 | | |
