@@ -279,3 +279,6 @@ Challenger player from his last 365 days (five types, table `cstyle`; `--player=
 `tennisclash` RESULT 2 Jan 2027: NOT SHOWN, both. 58,647 matches with both styles. v ability +0.85 points (give or take 0.90), v Betfair's start price -0.03 (0.90) on 14,289 in 2022-25; about half the
 20 match-ups repeated, i.e. luck. To look at only, found AFTER seeing it: quick returners on CLAY beat Betfair's price in both spells (mostly v big servers and all-rounders). Not tested, 2026 not read.
 Styles mostly look right (Bublik, Cilic, Rinderknech / Brooksby, Navone, Dzumhur); weak spot is minutes a point as rally length (Gaston comes out as SHORT POINTS).
+`tennisclash --dogs` (`tennisdog.py`, 2 Jan 2027, Harry: underdogs whose style counters the favourite, and can we get over/under lines): who counters who from 2016-21 v RATINGS only (1+ point,
+100+ matches), then those underdogs at Betfair 2 hours before on 2022-25. 2026 never read. Bar in the file's first lines; strict, so it needs about 2.5 points on each half. Also games played
+v the usual (look only) and how many Challenger matches have a traded Betfair games line in what's fetched (Oct 2017 - Aug 2018; more = `bftennisdl --type=COMBINED_TOTAL`, all levels).

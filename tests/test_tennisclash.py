@@ -14,7 +14,7 @@ TRUE = {"BIG SERVER": (.13, .68, .31, .62), "GRINDER": (.03, .58, .43, .80), "QU
         "ALL-ROUNDER": (.06, .62, .38, .74)}
 
 
-def _sim(path, clash, priced_in, n=24000, seed=5):
+def _sim(path, clash, priced_in, n=24000, seed=5, size=0.9):
     """Grinders beat big servers on clay and lose to them off it (or there's no such thing); Betfair knows (priced_in) or doesn't."""
     r = random.Random(seed)
     db = tn.connect(str(path))
@@ -31,7 +31,7 @@ def _sim(path, clash, priced_in, n=24000, seed=5):
         clay = k % 2 == 0
         edge = 0.0
         if clash and {typ[a], typ[b]} == {"GRINDER", "BIG SERVER"}:
-            edge = (1 if typ[a] == "GRINDER" else -1) * (1 if clay else -1) * 0.9
+            edge = (1 if typ[a] == "GRINDER" else -1) * (1 if clay else -1) * size
         true = lg(sk[a] - sk[b] + edge)
         price = true if priced_in else lg(sk[a] - sk[b])
         if r.random() > true:

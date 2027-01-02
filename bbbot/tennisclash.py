@@ -47,7 +47,7 @@ SHRINK = 300        # a match-up's figure is pulled towards 0 as if it had this 
 
 def sides(more) -> tuple | None:
     """((ace rate, service won, return won, minutes a point) for the winner, the same for the loser) - None without full stats."""
-    ws, w1, w2, wa, ls, l1, l2, la, mins = more
+    ws, w1, w2, wa, ls, l1, l2, la, mins = more[:9]
     if any(math.isnan(x) for x in more[:8]) or ws < 20 or ls < 20:
         return None
     w, lo, per = (w1 + w2) / ws, (l1 + l2) / ls, mins / (ws + ls)
@@ -109,8 +109,9 @@ class Styles:
             n[4] += two[0][3]
 
 
-def build(ms: list[dict]) -> tuple[list[tuple], list[tuple], dict]:
-    """(a row per Challenger match with both styles known, rows for cstyle, each player's last type). A day is read before it's learnt from."""
+def build(ms: list[dict], also: list | None = None) -> tuple[list[tuple], list[tuple], dict]:
+    """(a row per Challenger match with both styles known, rows for cstyle, each player's last type). A day is read before it's learnt from.
+    also: a list that gets the match itself for every row, in step."""
     st, elo, n = Styles(), defaultdict(float), defaultdict(int)
     out, save, latest = [], [], {}
     for day, g in groupby(ms, key=lambda m: m["day"]):
@@ -128,6 +129,8 @@ def build(ms: list[dict]) -> tuple[list[tuple], list[tuple], dict]:
             s = m["surface"]
             gap = ((elo[(w, "")] - elo[(lo, "")]) + (elo[(w, s)] - elo[(lo, s)])) / 2 / 174
             fair = tennissp._pair(m["mk"][4], m["mk"][5]) if m["mk"] else None
+            if also is not None:
+                also.append(m)
             out.append((int(day[:4]), s == "Clay", a[0], b[0], gap, math.nan if fair is None else fair, f"{re.sub(r'[^a-z]', '', str(m['tourney']).lower())}|{day[:4]}"))
         for m in g:
             w, lo, s = m["w"], m["l"], m["surface"]

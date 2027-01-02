@@ -3642,6 +3642,11 @@ def cmd_dartsleg(cfg: Config) -> None:
 def cmd_tennisclash(cfg: Config) -> None:
     """Harry 2 Jan: every Challenger player's style, and who counters who. 2026 is never read. --player=NAME looks one up."""
     from . import tennisclash
+    if "--dogs" in sys.argv:  # Harry 2 Jan: underdogs whose style counters the favourite, and what over/under lines we hold
+        from . import tennisdog
+        print(tennisdog.run(Path(cfg.db_path).resolve().parent))
+        print("FINISHED")
+        return
     who = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--player=")), None)
     print(tennisclash.run(Path(cfg.db_path).resolve().parent, player=who))
     print("FINISHED")
@@ -3848,6 +3853,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--exact", action="store_true", help="rules --stiffcompare: every exact trip per track")
     ap.add_argument("--similar", action="store_true", help="rules --racetimes: stiff-track runs only")
     ap.add_argument("--racedive", action="store_true", help="rules: a horse's recent races (--horse= --n=)")
+    ap.add_argument("--dogs", action="store_true", help="tennisclash: back underdogs whose style counters the favourite")
     ap.add_argument("--player", help="tennisclash: a player's styles by year")
     ap.add_argument("--horse", help="rules --racedive: horse name")
     ap.add_argument("--n", help="rules --racedive: how many recent races")
