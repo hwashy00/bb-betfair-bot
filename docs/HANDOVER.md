@@ -333,3 +333,6 @@ OLDER PINNACLE TENNIS PRICES, 2 Jan 2027 (Harry: 'I need to go further back then
 anywhere in its docs, CSV exports only on Complete $119, and its terms bar bulk downloading to rebuild the database). `deploy/tennisdb_check.py` (`--key` first) asks the last one, on its free key: is Pinnacle there yesterday, and
 how many matches have prices by year. Nothing bought, no importer built.
 Harry has a 7-day key for Tennis Data API (2 Jan 16:24), so the check also tries one July day in 2010, 2013, 2016, 2019, 2022 and 2025.
+Harry's 7-day key was for SportsAPI365 (sportsapi365.com = Matchstat's own shop), NOT Tennis Data API, which refused it (401). It sits in .env as TENNISDB_KEY. Trial: 10,000 calls, 4 a second, card given, turns into $29 a month
+on about 9 January unless cancelled. `tennisop --old` (`tennisold.py`, 2 Jan 2027): a look, nothing saved: how many matches since 2010 have Pinnacle's old winner price and over/unders, and whether the last stored price is
+the CLOSING one (main tour against `todds`, same within 2% on 70%+ of 30+ matches; Challengers against Betfair in `tbf`, half within 3 points). Their manual says first and last are 'not necessarily' open and close. 2026 counted only.

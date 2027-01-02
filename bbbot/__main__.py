@@ -3672,6 +3672,10 @@ def cmd_tennisitf(cfg: Config) -> None:
 def cmd_tennisop(cfg: Config) -> None:
     """Look only: can OddsPapi give timed Challenger tennis prices, and from which bookies on our plan?"""
     from . import tennisop
+    if "--old" in sys.argv:  # Harry 2 Jan: 'I need to go further back then January' (SportsAPI365 trial, its own key)
+        from . import tennisold
+        print(tennisold.run(Path(cfg.db_path).resolve().parent))
+        return
     if not cfg.oddspapi_key:
         print("no OddsPapi key in .env")
         return
@@ -3836,7 +3840,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--factors", action="store_true", help="histreport: Harry's rules vs BSP (run factorindex first)")
     ap.add_argument("--class", dest="class_", default=None, help="with --factors: only this class of handicap, e.g. 3")
     ap.add_argument("--flat", action="store_true", help="with --factors: Flat/AW instead of jumps")
-    ap.add_argument("--old", action="store_true", help="with --factors: 2016-2023 vs fair SP")
+    ap.add_argument("--old", action="store_true", help="with --factors: 2016-2023 vs fair SP; tennisop: does SportsAPI365 have Pinnacle's old closing prices? (look only)")
     ap.add_argument("--older", action="store_true", help="with --factors: test on seasons before the last 12 months")
     ap.add_argument("--tissue", action="store_true", help="histreport: fit + check own-odds weights (tissue.json)")
     ap.add_argument("--model", action="store_true", help="histreport: market + factors own prices, walk-forward")
