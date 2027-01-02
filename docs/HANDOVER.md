@@ -276,3 +276,6 @@ table `tit`, files remembered in `tit_files`) matched to Betfair's `tbf`, counte
 Challenger player from his last 365 days (five types, table `cstyle`; `--player=NAME` looks one up), then who counters who, v ability (Elo) and v Betfair's price at the start. Map learnt
 2016-21, scored on 2022-25, no picking. 2026 is cut off in the query, never read. No bets counted. Next: talk the map through with Harry, then ONE betting rule at the 2-hour price,
 2026 opened once (its results stop in June).
+`tennisclash` RESULT 2 Jan 2027: NOT SHOWN, both. 58,647 matches with both styles. v ability +0.85 points (give or take 0.90), v Betfair's start price -0.03 (0.90) on 14,289 in 2022-25; about half the
+20 match-ups repeated, i.e. luck. To look at only, found AFTER seeing it: quick returners on CLAY beat Betfair's price in both spells (mostly v big servers and all-rounders). Not tested, 2026 not read.
+Styles mostly look right (Bublik, Cilic, Rinderknech / Brooksby, Navone, Dzumhur); weak spot is minutes a point as rally length (Gaston comes out as SHORT POINTS).
