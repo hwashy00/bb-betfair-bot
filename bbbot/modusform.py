@@ -12,7 +12,7 @@ WRITTEN DOWN BEFORE RUNNING. IT PASSES if, on 2025:
   1. it picks the winner within 1 point in 100 as often as Betfair's favourite does at the last price, on the same matches
   2. backing anyone whose last price is 10%+ bigger than ours (20/1 or shorter) wins more than the price says by more than luck (z 2 or more), 100+ bets, and is ahead in both halves of the year
 Then 2026 is opened once (BB_FINAL=1), same two. To look at only: the same at the first price, and whether it adds anything when it's mixed with the price (mix settled on 2024).
-Betfair is thin on MODUS (2 to 5 trades before the off), so a pass still needs a price you can really get."""
+Betfair looks thin on MODUS (the price changes 2 to 5 times before the off; the free files have no amounts), so a pass still needs a price you can really get."""
 from __future__ import annotations
 
 import math

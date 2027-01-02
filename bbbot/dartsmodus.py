@@ -5,7 +5,7 @@ before it, from 2020). Our Statorium plan doesn't have it and Betfair's files do
   A MODUS MATCH = a Betfair singles match that isn't in Statorium or under a PDC event on Mastercaller (same two players, a day either side), on a day (6am to 6am) when BOTH played 3 or more matches
   that fit, or one that Mastercaller itself files under MODUS or Live League.
 
-What's shown: how many, who, how the days look, which Betfair markets there are, how good the prices are (how long before the off, how many trades), and whether the prices are about right, 2020-25:
+What's shown: how many, who, how the days look, which Betfair markets there are, how good the prices are (how long before the off, how many times the price changed: the free files don't say how much was bet), and whether the prices are about right, 2020-25:
 favourites and outsiders at the first and last price, and by whether it's a player's first match of the day or a later one."""
 from __future__ import annotations
 
@@ -103,10 +103,10 @@ def report(db) -> str:
     ev = {m["event"] for m in ms if m["day"] >= "2022-09"}
     kinds = Counter(k for k, e in db.execute("SELECT mtype, event_id FROM dbf WHERE day >= '2022-09'") if e in ev)
     out += ["\nBETFAIR MARKETS ON THEM since September 2022: " + (" · ".join(f"{k.replace('_', ' ').lower()} {n}" for k, n in kinds.most_common(12)) or "none")]
-    out.append("\nTHE PRICES, by year: first price this long before the off (middle match) · trades on a player before the off (middle) · matches with a price on both sides")
+    out.append("\nTHE PRICES, by year: first price this long before the off (middle match) · price changes on a player before the off (middle; NOT how many bets) · matches with a price on both sides")
     for y, v in sorted(by.items()):
         h, n = [x for m in v for x in m["open_h"] if x is not None], [x for m in v for x in m["ticks"]]
-        out.append(f"  {y}: {median(h):.1f} hours · {median(n):g} trades · {sum(all(m['pre']) for m in v) / len(v):.0%}" if h else f"  {y}: no prices")
+        out.append(f"  {y}: {median(h):.1f} hours · {median(n):g} changes · {sum(all(m['pre']) for m in v) / len(v):.0%}" if h else f"  {y}: no prices")
     old = [m for m in ms if m["day"] < KEPT_BACK]
 
     def row(lab, bets):

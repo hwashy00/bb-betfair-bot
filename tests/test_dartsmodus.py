@@ -54,7 +54,7 @@ def test_2026_isnt_opened(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["bbbot", "dartsmodus"])
     go = lambda: m.cmd_dartsmodus(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite"))) or capsys.readouterr().out  # noqa: E731
     a = go()
-    assert "2026: 331 of 338" in a and "most 180s" in a and "A NORMAL DAY: 12 matches, 4 players, 6 each" in a and "3.3 hours · 12 trades" in a and a.rstrip().endswith("FINISHED") and "nan" not in a, a
+    assert "2026: 331 of 338" in a and "most 180s" in a and "A NORMAL DAY: 12 matches, 4 players, 6 each" in a and "3.3 hours · 12 changes" in a and a.rstrip().endswith("FINISHED") and "nan" not in a, a
     db.execute("UPDATE dbf_run SET won = 1 - won WHERE market_id IN (SELECT market_id FROM dbf WHERE day LIKE '2026%')")
     db.commit()
     assert go() == a
