@@ -3698,7 +3698,8 @@ def cmd_dartsall(cfg: Config) -> None:
     """Everything Statorium has, raw first and then clean tables (Harry 2 Jan). --fetch downloads (resumes), without it only tidies and reports."""
     from . import darts, dartsall
 
-    print(dartsall.run(darts.connect(darts.db_file(cfg)), "--fetch" in sys.argv) + "\nFINISHED")
+    db = darts.connect(darts.db_file(cfg))
+    print((dartsall.look(db) if "--look" in sys.argv else dartsall.run(db, "--fetch" in sys.argv)) + "\nFINISHED")
 
 
 def cmd_dartsworlds(cfg: Config) -> None:
@@ -4105,6 +4106,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--find", default=None, help="dartsprobe --mc: text to show the HTML around")
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
+    ap.add_argument("--look", action="store_true", help="dartsall: a few calls to see what the live API has in a match that we haven't kept (saves nothing)")
     ap.add_argument("--fetch", action="store_true", help="dartsall: download everything Statorium has that we haven't (resumes)")
     ap.add_argument("--first", default=None, help="dartsstat --download: first season year")
     ap.add_argument("--last", default=None, help="dartsstat --download: last season year")

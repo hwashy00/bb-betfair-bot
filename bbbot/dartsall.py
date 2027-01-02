@@ -561,6 +561,63 @@ def report(db) -> str:
     return "\n".join(out + shape(db))
 
 
+def holds(m: dict | None) -> str:
+    """What's in one match record, in a line."""
+    if not m:
+        return "nothing"
+    th, st = S._dicts(m.get("score") or {}, "attempts"), {str(s.get("fieldName")).strip().lower(): s for s in m.get("statistic") or []}
+    filled = [k for k in STATS if k in st and S._num(st[k].get("homeValue")) is not None]
+    darts = sum(len(t.get("bythrow") or []) for t in th)
+    return f"{len(filled)} of the 19 stats · {len(th)} visits · {darts} single darts"
+
+
+def look(db, getter=None, sleep=time.sleep) -> str:
+    """A handful of calls, nothing saved: does the live API have more in a match than we kept (2 Jan: no darts and only 7 of 19 stats in any stored match)?"""
+    api, out = Api(getter, sleep), ["WHAT THE LIVE API GIVES US NOW, against what we kept (nothing saved)"]
+    try:
+        r = db.execute("SELECT league_id, league FROM st_match WHERE league LIKE '%World%Championship%' AND league NOT LIKE '%outh%' ORDER BY day DESC LIMIT 1").fetchone()
+        new = None
+        if r:
+            ss = sorted(S._items(api(f"leagues/{r[0]}/") or {}, "seasonID"), key=lambda s: -(S._year(S._name(s, "seasonName")) or 0))
+            for s in ss[:2]:
+                ms = [m for m in S._items(api("matches/", season_id=S._id(s, "seasonID")) or {}, "matchID") if S._played(m)]
+                if ms:
+                    new = max(ms, key=lambda m: str(m.get("matchDate")))
+                    out.append(f"  newest Worlds season: {S._name(s, 'seasonName')}, {len(ms)} played, up to {str(new.get('matchDate'))[:10]}")
+                    break
+        todo = [("newest Worlds match", _int(S._id(new, "matchID")))] if new else []
+        for lab, q in (("newest we hold with legs", "visits > 0 ORDER BY day DESC"), ("a floor match we hold", "visits > 0 AND league LIKE '%Players Championships%' ORDER BY day DESC"), ("2024, no legs kept", "day LIKE '2024%' AND COALESCE(visits, 0) = 0 AND s180_h > 0 ORDER BY day DESC")):
+            x = db.execute(f"SELECT match_id FROM st_match WHERE {q} LIMIT 1").fetchone()
+            if x:
+                todo.append((lab, x[0]))
+        for lab, k in todo:
+            m = match_of(api(f"matches/{k}/"))
+            who = f"{S._name(m.get('homeParticipant') or {}, 'participantName')} v {S._name(m.get('awayParticipant') or {}, 'participantName')}, {str(m.get('matchDate'))[:10]}" if m else "no answer"
+            out += [f"\n  {lab} ({who})", f"     live: {holds(m)}", f"     kept: {holds(raw_match(db, k))}"]
+            th = S._dicts((m or {}).get("score") or {}, "attempts")
+            if m is not None:
+                out.append("     stats named: " + (", ".join(f"{s.get('fieldName')} {s.get('homeValue')}/{s.get('awayValue')}" for s in m.get("statistic") or []) or "none") + (f" · a visit holds: {', '.join(th[0])}" if th else ""))
+        x = api("ranking/")
+        out.append(f"\n  Order of Merit: {len(S._dicts(x or {}, 'rank'))} players")
+        p = db.execute("SELECT raw FROM st_match WHERE visits > 0 ORDER BY day DESC LIMIT 1").fetchone()
+        pid = _int((unpack(p[0]).get("homeParticipant") or {}).get("participantID")) if p else None
+        if pid:
+            x = api(f"players/{pid}/", showstat="true", include="titles")
+            d = next(iter(S._dicts(x or {}, "playerID")), {})
+            out.append(f"  a player's record holds: {', '.join(d) or 'nothing'}" + (f" · and beside it: {', '.join(k for k in x if k not in ('gmtUpdated', 'player')) or 'nothing'}" if isinstance(x, dict) else ""))
+        u = S._dicts(api(f"updates/{int(datetime.fromisoformat(FIRST_TAKEN + 'T00:00:00+00:00').timestamp())}") or [], "elementID")
+        out.append(f"  changed since {FIRST_TAKEN}: " + (" · ".join(f"{k} {n}" for k, n in Counter(str(x.get("elementName")) for x in u).most_common()) or "nothing"))
+    except Refused as e:
+        out.append(f"  {e}")
+    # why does our own average only match theirs in 71% of matches?
+    last = db.execute("SELECT darts, COUNT(*) FROM sd_visit WHERE score = before AND score > 0 GROUP BY 1 ORDER BY 1").fetchall()
+    out.append("\n  darts used in the winning visit: " + (" · ".join(f"{d}: {n}" for d, n in last) or "none kept"))
+    gap = db.execute("SELECT m.league, COUNT(*), AVG(v.x - t.h), SUM(ABS(v.x - t.h) < 0.6) FROM sd_match m JOIN sd_stat t ON t.match_id = m.match_id AND t.field = 'avg' JOIN (SELECT match_id, 3.0 * SUM(score) / SUM(darts) x FROM sd_visit"
+                     " WHERE home = 1 GROUP BY 1) v ON v.match_id = m.match_id WHERE m.legs_ok GROUP BY 1 ORDER BY 2 DESC LIMIT 8").fetchall()
+    out += [f"  our average v theirs, {lg}: {ok} of {n} match, ours {d:+.2f} on average" for lg, n, d, ok in gap]
+    return "\n".join(out + [f"  refused: {e}" for e in api.errors[:5]])
+
+
 def our_turn(db, tries: int = 10, each: int = 30) -> bool:
     """Can we write? Says so out loud while it waits for whatever else has the darts database (2 Jan: five silent minutes, then an error)."""
     for i in range(tries):

@@ -185,3 +185,18 @@ def test_it_says_when_the_database_is_busy(tmp_path, capsys):
     assert not D.our_turn(b, 2, 0) and "waiting (2/2)" in capsys.readouterr().out
     a.commit()
     assert D.our_turn(b, 1, 0) and "EVERYTHING WE HOLD" in D.run(b)
+
+
+def test_look_shows_whats_new_and_saves_nothing(monkeypatch):
+    monkeypatch.setenv("STATORIUM_KEY", "SECRET")
+    db, w = sqlite3.connect(":memory:"), World()
+    D.ensure(db)
+    old = _match(1)
+    old["statistic"] = old["statistic"][:2]
+    for t in S._dicts(old["score"], "bythrow"):
+        del t["bythrow"]
+    D.save_match(db, 1, old, dict(id=1, name="World Championship"), dict(id=10, name="2026"))
+    before = db.total_changes
+    t = D.look(db, w, lambda s: None)
+    assert "newest Worlds season: 2026, 2 played, up to 2026-12-20" in t and "live: 6 of the 19 stats · 21 visits · 60 single darts" in t and "kept: 2 of the 19 stats · 21 visits · 0 single darts" in t, t
+    assert "Order of Merit: 1 players" in t and "a player's record holds: playerID" in t and "SECRET" not in t and db.total_changes == before
