@@ -38,7 +38,8 @@ from . import dartsstat as S
 from .dartself import norm
 
 log = logging.getLogger(__name__)
-VERSION = 1
+VERSION = 2
+EXTRA = ("holds", "not_held", "nine", "co_made", "co_tried", "b0_40", "b41_56", "b57_80", "b81_90", "b91_130", "b131_170", "b171_177")       # worked out by them from the legs: all 0 when there are none
 FIRST_TAKEN = "2026-12-13"            # the first big download; anything changed since is taken again
 RECENT, GIVE_UP = 120, 20
 STATS = {"average 3 darts": "avg", "thrown 180": "t180", "thrown over 140": "t140", "thrown over 100": "t100", "highest checkout": "hco", "checkouts over 100": "co100", "checkouts accuracy": "co_pct",
@@ -50,7 +51,7 @@ SCHEMA = (
     "CREATE TABLE IF NOT EXISTS sd_done (match_id INTEGER PRIMARY KEY, sig INTEGER)",
     "CREATE TABLE IF NOT EXISTS sd_match (match_id INTEGER PRIMARY KEY, day TEXT, time TEXT, league_id INTEGER, league TEXT, season_id INTEGER, season TEXT, women INTEGER, round TEXT, home_id INTEGER, home TEXT,"
     " away_id INTEGER, away TEXT, score_h INTEGER, score_a INTEGER, best_sets INTEGER, best_legs INTEGER, start INTEGER, venue_id INTEGER, legs INTEGER, visits INTEGER, darts INTEGER,"
-    " stats_ok INTEGER, legs_ok INTEGER, darts_ok INTEGER, why TEXT, twin INTEGER)",
+    " stats_ok INTEGER, legs_ok INTEGER, darts_ok INTEGER, why TEXT, twin INTEGER, avg_h REAL, avg_a REAL, avg_from TEXT)",
     "CREATE INDEX IF NOT EXISTS sd_match_day ON sd_match (day)",
     "CREATE INDEX IF NOT EXISTS sd_match_season ON sd_match (season_id)",
     "CREATE TABLE IF NOT EXISTS sd_stat (match_id INTEGER, field TEXT, h REAL, a REAL, made_h REAL, made_a REAL, tried_h REAL, tried_a REAL, PRIMARY KEY (match_id, field)) WITHOUT ROWID",
@@ -67,6 +68,10 @@ SCHEMA = (
 
 def ensure(db) -> None:
     S.ensure(db)
+    cols = [r[1] for r in db.execute("PRAGMA table_info(sd_match)")]
+    if cols and "avg_from" not in cols:          # older layout: the clean tables are only ever rebuilt from the raw answers, so start them again
+        for t in ("sd_done", "sd_match", "sd_stat", "sd_leg", "sd_visit", "sd_dart"):
+            db.execute(f"DROP TABLE IF EXISTS {t}")
     for s in SCHEMA:
         db.execute(s)
     db.commit()
@@ -235,8 +240,10 @@ def fetch(db, getter=None, sleep=time.sleep, pause: float = S.PAUSE, today: date
         taken, touched = dict(db.execute("SELECT match_id, fetched FROM st_taken")), changed(api, since)
         again = {k for k, when in touched.items() if k in have and k in where and when.replace(" ", "T") > taken.get(k, FIRST_TAKEN)}
         bare = [r[0] for r in db.execute("SELECT match_id FROM st_match WHERE day >= ? AND (COALESCE(visits, 0) = 0 OR avg_h IS NULL)", ((today - timedelta(days=RECENT)).isoformat(),))]
+        # 2 Jan 2027: they've added 12 stats (doubles tried, holds, scoring bands) since December to every match with legs, and not listed it as a change
+        again |= {r[0] for r in db.execute("SELECT match_id FROM st_match m WHERE visits > 0 AND NOT EXISTS (SELECT 1 FROM sd_stat t WHERE t.match_id = m.match_id AND t.field = 'holds')") if r[0] in where and r[0] not in taken}
         again |= {k for k in bare if k in where and taken.get(k, FIRST_TAKEN)[:10] < (today - timedelta(days=7)).isoformat()}
-        print(f"  {len(again)} matches to take again (changed since, or came without their legs)", flush=True)
+        print(f"  {len(again)} matches to take again (changed since, or came short)", flush=True)
         for i, k in enumerate(sorted(again, reverse=True), 1):
             full = match_of(api(f"matches/{k}/"))
             if full and fuller(full, raw_match(db, k)):
@@ -304,9 +311,15 @@ def stats_of(m: dict) -> tuple[dict, bool, list]:
     avg = out.get("avg")
     if not avg or not all(avg[:2]) or not all(20 <= v <= 180 for v in avg[:2]):
         return {}, False, ["no averages"] if not out else ["average of 0 or nonsense"]
+    if not any(out[k][i] for k in EXTRA if k in out for i in (0, 1)):
+        for k in EXTRA:
+            out.pop(k, None)
     won = [_int((m.get(s) or {}).get("score")) or 0 for s in ("homeParticipant", "awayParticipant")]
     for i in (0, 1):
         get = lambda k: (out.get(k) or [None] * 6)[i]  # noqa: E731
+        made, tried = get("co_made"), get("co_tried")
+        if made and tried and made <= tried and "co_pct" in out:             # the floor has the darts but a % of 0
+            out["co_pct"][i] = round(100 * made / tried, 2)
         if "co_pct" in out and (get("co_pct") == 0 and won[i] > 0 or (get("co_pct") or 0) > 100):
             out["co_pct"][i] = None
             why.append("checkout % of 0 for a winner of legs")
@@ -318,10 +331,10 @@ def stats_of(m: dict) -> tuple[dict, bool, list]:
                 if k in out:
                     out[k][i] = None
             why.append("no 180s, 140s or 100s counted")
-        for k in ("co_made", "co_tried"):
-            if won[i] > 0 and get(k) == 0:
-                out[k][i] = None
-                why.append("checkouts made or tried of 0 for a winner of legs")
+        pct, tried = get("co_pct"), get("co_tried")
+        if pct and pct < 8 and pct == int(pct) and not tried:              # 4 and 9 in a match with plenty of legs: checkouts hit, not a %
+            out["co_pct"][i] = None
+            why.append("checkout % that looks like a count")
     return out, True, why
 
 
@@ -379,6 +392,18 @@ def whole(m: dict, legs: list, sets: bool) -> bool:
     return [sum(h > a for h, a in by.values()), sum(a > h for h, a in by.values())] == won
 
 
+def average(st: dict, visits: list, lok: bool) -> tuple:
+    """The true 3-dart average where every leg is there: points over darts. Otherwise theirs, which on TV events leaves the winning visit at 3 darts (see report)."""
+    if lok:
+        out = []
+        for home in (1, 0):
+            sc, n = sum(v[5] for v in visits if v[4] == home), sum(v[6] for v in visits if v[4] == home)
+            out.append(round(3 * sc / n, 2) if n else None)
+        if None not in out:
+            return (*out, "legs")
+    return (*st["avg"][:2], "theirs") if "avg" in st else (None, None, None)
+
+
 def rounds(db) -> dict[int, tuple]:
     """{match: (round, league id, league, season id, season)} from the calendars."""
     out = {}
@@ -404,11 +429,11 @@ def one(db, mid: int, m: dict, at: dict, rnd: str | None) -> Counter:
     for t in ("sd_stat", "sd_leg", "sd_visit", "sd_dart"):
         db.execute(f"DELETE FROM {t} WHERE match_id = ?", (mid,))
     h, a = m.get("homeParticipant") or {}, m.get("awayParticipant") or {}
-    db.execute("INSERT OR REPLACE INTO sd_match VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)", (
+    db.execute("INSERT OR REPLACE INTO sd_match VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?)", (
         mid, str(m.get("matchDate") or "")[:10], str(m.get("matchTime") or "")[:5], at["league_id"], at["league"], at["season_id"], at["season"], int(women(at["league"])), rnd,
         _int(h.get("participantID")), S._name(h, "participantName").strip(), _int(a.get("participantID")), S._name(a, "participantName").strip(), _int(h.get("score")), _int(a.get("score")),
         best, _int(m.get("bestOfLegs")), _int(m.get("startScore")), _venue(m), len(g["legs"]), len(g["visits"]), len(g["darts"]),
-        int(sok), int(lok), int(dok), "; ".join(sorted(set(why + g["why"]))) or None))
+        int(sok), int(lok), int(dok), "; ".join(sorted(set(why + g["why"]))) or None, *average(st, g["visits"], lok)))
     db.executemany("INSERT INTO sd_stat VALUES (?,?,?,?,?,?,?,?)", [(mid, k, *v) for k, v in st.items()])
     db.executemany("INSERT OR REPLACE INTO sd_leg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [x[:13] for x in g["legs"]])
     db.executemany("INSERT OR REPLACE INTO sd_visit VALUES (?,?,?,?,?,?,?,?)", g["visits"])
@@ -526,6 +551,42 @@ def shape(db) -> list[str]:
             f"  score holds: {', '.join((m.get('score') or {}).keys())} · a visit holds: {', '.join(th[0].keys()) if th else '-'} · a dart holds: {', '.join((th[0].get('bythrow') or [{}])[0].keys()) if th else '-'}"]
 
 
+def averages(db) -> list[str]:
+    """Are their averages right? Floor and TV apart: against the legs (by darts, and with every visit counted as three), and against Mastercaller."""
+    out = ["\nTHEIR AVERAGES, floor and TV apart (how far theirs is from each, on average)"]
+    tv = lambda lg: "floor" if "players championships" in (lg or "").lower() else "TV"  # noqa: E731
+    rows = defaultdict(list)
+    for lg, t, x, y in db.execute("SELECT m.league, t.h, 3.0 * SUM(v.score) / SUM(v.darts), 1.0 * SUM(v.score) / COUNT(*) FROM sd_match m JOIN sd_stat t ON t.match_id = m.match_id AND t.field = 'avg'"
+                                  " JOIN sd_visit v ON v.match_id = m.match_id AND v.home = 1 WHERE m.legs_ok AND m.twin IS NULL GROUP BY m.match_id"):
+        rows[tv(lg)].append((t - x, t - y))
+    for k, v in rows.items():
+        out.append(f"  {k}, {len(v)} matches with every leg: {sum(a for a, _b in v) / len(v):+.2f} from points over darts · {sum(b for _a, b in v) / len(v):+.2f} from points a visit (winning visit counted as 3 darts)")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'mc_match'").fetchone():
+        return out
+    mc = defaultdict(list)
+    for d, a, x, s, b, y, r in db.execute("SELECT day, p1_name, p1_avg, p1_score, p2_name, p2_avg, p2_score FROM mc_match WHERE p1_avg > 20 AND p2_avg > 20"):
+        mc[tuple(sorted((norm(a), norm(b))))].append((d, {norm(a): (x, s), norm(b): (y, r)}))
+    gap = defaultdict(list)
+    for d, lg, h, a, sh, sa, x, y in db.execute("SELECT m.day, m.league, m.home, m.away, m.score_h, m.score_a, t.h, t.a FROM sd_match m JOIN sd_stat t ON t.match_id = m.match_id AND t.field = 'avg' WHERE m.twin IS NULL AND m.day >= '2019'"):
+        h, a = norm(h), norm(a)
+        for e, who in mc.get(tuple(sorted((h, a))), ()):
+            if h != a and abs(_days(d) - _days(e)) <= 1 and (who[h][1], who[a][1]) == (sh, sa):
+                gap[(tv(lg), d[:4])] += [x - who[h][0], y - who[a][0]]
+                break
+    for k in ("floor", "TV"):
+        ys = sorted(y for t, y in gap if t == k)
+        if ys:
+            out.append(f"  {k} against Mastercaller: " + " · ".join(f"{y} {sum(gap[(k, y)]) / len(gap[(k, y)]):+.2f} (n{len(gap[(k, y)]) // 2})" for y in ys))
+    return out
+
+
+def _days(d: str) -> int:
+    try:
+        return date.fromisoformat(d).toordinal()
+    except ValueError:
+        return 0
+
+
 def report(db) -> str:
     q = lambda s, *a: db.execute(s, a).fetchall()  # noqa: E731
     out = ["EVERYTHING WE HOLD FROM STATORIUM (sd_ tables in darts.sqlite), twins left out", "", "BY YEAR: matches · good stats · checkouts made and tried · every leg · every dart"]
@@ -549,12 +610,13 @@ def report(db) -> str:
             why[p] += n
     out += ["\nTHROWN OUT OR FLAGGED (matches)", *(f"  {p}: {n}" for p, n in why.most_common()), f"  the same match twice: {q('SELECT COUNT(*) FROM sd_match WHERE twin IS NOT NULL')[0][0]}"]
     # two ways of counting the same thing
+    out += averages(db)
     same = q("SELECT COUNT(*), SUM(ABS(v.n - t.h) < 0.5) FROM sd_match m JOIN sd_stat t ON t.match_id = m.match_id AND t.field = 't180' JOIN (SELECT match_id, SUM(score = 180) n FROM sd_visit WHERE home = 1 GROUP BY 1) v"
              " ON v.match_id = m.match_id WHERE m.legs_ok AND t.h IS NOT NULL")[0]
-    avg = q("SELECT COUNT(*), SUM(ABS(v.x - t.h) < 0.6) FROM sd_match m JOIN sd_stat t ON t.match_id = m.match_id AND t.field = 'avg' JOIN (SELECT match_id, 3.0 * SUM(score) / SUM(darts) x FROM sd_visit WHERE home = 1 GROUP BY 1) v"
-            " ON v.match_id = m.match_id WHERE m.legs_ok")[0]
+    hit = q("SELECT COUNT(*), SUM(t.h = v.n) FROM sd_match m JOIN sd_stat t ON t.match_id = m.match_id AND t.field = 'co_made' JOIN (SELECT match_id, SUM(winner = 1) n FROM sd_leg GROUP BY 1) v ON v.match_id = m.match_id"
+            " WHERE m.legs_ok AND t.h IS NOT NULL")[0]
     say = lambda r: f"{(r[1] or 0) / r[0]:.0%} of {r[0]}" if r[0] else "nothing to compare"  # noqa: E731
-    out += ["\nDO THE LEGS AGREE WITH THE STATS", f"  180s counted from the visits match the 180s stat: {say(same)}", f"  average worked out from the visits matches theirs: {say(avg)}"]
+    out += ["\nDO THE LEGS AGREE WITH THE STATS", f"  180s counted from the visits match the 180s stat: {say(same)}", f"  checkouts made match the legs won: {say(hit)}"]
     gap = q("SELECT league, name, played, (SELECT COUNT(*) FROM sd_match m WHERE m.season_id = s.season_id) n FROM sd_season s WHERE played > n ORDER BY played - n DESC")
     out += ["\nSTILL MISSING: " + (f"{sum(r[2] - r[3] for r in gap)} played matches in {len(gap)} seasons, most in " + ", ".join(f"{r[1]} ({r[2] - r[3]})" for r in gap[:5]) if gap
                                   else "nothing, every played match they list is here" if size["sd_season"] else "can't say until --fetch has run")]

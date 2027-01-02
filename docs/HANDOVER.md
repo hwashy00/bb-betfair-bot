@@ -306,3 +306,8 @@ in a test; now commits after every pass and logs the full error). It runs from 0
 `dartsall` FIRST RESULT 2 Jan 13:41 (only what was downloaded in December): 61,130 matches, 2011-12-15 to 2026-12-13. NOT ONE SINGLE DART and only 7 of the 19 stats in any stored record, though the docs show both.
 Averages on 42,370, 180s on 14,846, checkout % on 12,036. Every leg, visit by visit: 116 matches in 2024, 603 in 2025, 4,978 in 2026 (57,166 legs, 586,597 visits). 180s from the visits match their stat 100%;
 averages only 71%, not looked into. `dartsall --look` asks the live API for a few matches, to see whether the extras exist on this plan (the site says throw by throw is there on request).
+`dartsall --look` RESULT 2 Jan 13:44. ALL 19 STATS ARE THERE NOW on matches with legs (they've been added since December and aren't in the updates list), so `--fetch` takes those ~5,700 again once. On matches without legs
+(2024 and before) the 12 new ones are all 0 = missing. NO SINGLE DARTS on this plan (0 in every match looked at). Worlds 2027: 124 played, all with legs. Old checkout % can be a COUNT, not a % (Burton v Merkx 4 / 9).
+AVERAGES: floor (Players Championships) 3,813 of 3,813 match points over darts; TV events theirs is about 2.2 to 3.3 LOWER, most likely because the winning visit is counted as 3 darts. `sd_match.avg_h/avg_a` is the true one
+where every leg is there (`avg_from` = legs / theirs), and the report checks theirs against Mastercaller by year. OLD RESULTS THAT MIX THEIR FLOOR AND TV AVERAGES ARE SUSPECT UNTIL RUN AGAIN: Worlds 'shrinkers'
+(dartsworlds), stage v floor form (dartsodd, dartssheet, dartsmine), padded averages (dartspress), dartsleg, and the live stats card.

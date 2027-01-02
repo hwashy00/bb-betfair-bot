@@ -200,3 +200,60 @@ def test_look_shows_whats_new_and_saves_nothing(monkeypatch):
     t = D.look(db, w, lambda s: None)
     assert "newest Worlds season: 2026, 2 played, up to 2026-12-20" in t and "live: 6 of the 19 stats · 21 visits · 60 single darts" in t and "kept: 2 of the 19 stats · 21 visits · 0 single darts" in t, t
     assert "Order of Merit: 1 players" in t and "a player's record holds: playerID" in t and "SECRET" not in t and db.total_changes == before
+
+
+def _full(**v):
+    m = _match(1, score=(5, 6))
+    m["statistic"] = [dict(fieldName=k.capitalize(), homeValue=str(v.get(f, (9, 9))[0]), awayValue=str(v.get(f, (9, 9))[1])) for k, f in D.STATS.items()]
+    return m
+
+
+def test_the_new_stats():
+    fl = dict(avg=(94.8, 93.7), co_pct=("0.00", "0.00"), co_made=(5, 6), co_tried=(20, 15), hco=(108, 58))                     # Heta v Owen, as it came on 2 Jan
+    st, ok, why = D.stats_of(_full(**fl))
+    assert ok and st["co_pct"][:2] == [25.0, 40.0] and st["holds"][:2] == [9, 9] and not why
+    st, ok, why = D.stats_of(_full(avg=(75.6, 78.4), co_pct=("4.00", "9.00"), hco=(100, 72), **{k: (0, 0) for k in D.EXTRA}))          # Burton v Merkx, 2024: no legs
+    assert ok and not set(D.EXTRA) & set(st) and st["co_pct"][:2] == [None, 9.0] and why == ["checkout % that looks like a count"]
+
+
+def test_short_records_are_taken_again_once(monkeypatch):
+    monkeypatch.setenv("STATORIUM_KEY", "SECRET")
+    db, w = sqlite3.connect(":memory:"), World()
+    D.fetch(db, w, lambda s: None, today=date(2026, 12, 22))
+    m = _match(1)
+    m["statistic"] = m["statistic"][:2]
+    db.execute("UPDATE st_match SET raw = ? WHERE match_id = 1", (D.pack(m),))
+    db.execute("DELETE FROM st_taken")                                          # as December's download left it
+    db.commit()
+    D.tidy(db)
+    assert D.fetch(db, w, lambda s: None, today=date(2026, 12, 22))["n"]["matches taken again"] == 2            # and number 3, which never had its legs
+    assert D.tidy(db)["tidied"] == 1 and db.execute("SELECT h FROM sd_stat WHERE match_id = 1 AND field = 'holds'").fetchone() == (2,)
+    assert "matches taken again" not in D.fetch(db, w, lambda s: None, today=date(2026, 12, 22))["n"]
+
+
+def test_their_tv_averages_are_shown_up_and_ours_used():
+    db = sqlite3.connect(":memory:")
+    D.ensure(db)
+    db.execute("CREATE TABLE mc_match (day, p1_name, p1_avg, p1_score, p2_name, p2_avg, p2_score)")
+    g = D.legs_of(1, _match(1))
+    true = [D.average({}, g["visits"], True)[i] for i in (0, 1)]
+    per = [sum(v[5] for v in g["visits"] if v[4] == h) / sum(v[4] == h for v in g["visits"]) for h in (1, 0)]
+    for k, lg, (x, y) in ((1, "Players Championships", true), (2, "PDC Premier League Darts", per), (3, "PDC Premier League Darts", (90.0, 91.0))):
+        m = _match(k, day=f"2026-11-0{k}", legs=k < 3)
+        m["statistic"][0].update(homeValue=str(x), awayValue=str(y))
+        D.one(db, k, m, dict(league_id=1, league=lg, season_id=1, season="2026"), None)
+        db.execute("INSERT INTO mc_match VALUES (?,?,?,?,?,?,?)", (f"2026-11-0{k}", "Ryan Searle", true[1], 1, "Luke Littler", true[0], 2))
+    t = "\n".join(D.averages(db))
+    assert "floor, 1 matches with every leg: +0.00 from points over darts" in t and "TV, 1 matches" in t and "+0.00 from points a visit" in t.split("TV, 1")[1].split("\n")[0], t
+    assert "floor against Mastercaller: 2026 +0.00 (n1)" in t and "TV against Mastercaller: 2026 -" in t
+    assert db.execute("SELECT avg_h, avg_from FROM sd_match ORDER BY match_id").fetchall() == [(true[0], "legs"), (true[0], "legs"), (90.0, "theirs")]
+
+
+def test_an_older_layout_is_rebuilt():
+    db = sqlite3.connect(":memory:")
+    D.S.ensure(db)
+    db.execute("CREATE TABLE sd_match (match_id INTEGER PRIMARY KEY, day TEXT)")
+    db.execute("CREATE TABLE sd_done (match_id INTEGER PRIMARY KEY, sig INTEGER)")
+    db.execute("INSERT INTO sd_done VALUES (1, 5)")
+    D.ensure(db)
+    assert "avg_from" in [r[1] for r in db.execute("PRAGMA table_info(sd_match)")] and not db.execute("SELECT 1 FROM sd_done").fetchone()
