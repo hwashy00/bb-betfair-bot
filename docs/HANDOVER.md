@@ -285,3 +285,6 @@ v the usual (look only) and how many Challenger matches have a traded Betfair ga
 `--dogs` RESULT 2 Jan 2027: FAILED. 2,772 countering underdogs +0.4 points (give or take 1.7), profit -2.4%, halves -0.9 / +1.7; every other underdog -0.1, also -2.4%. They don't drag matches out
 either (-0.11 games v the usual). 2026 not read. GAMES LINES: of 5,736 Challenger matches on Betfair Oct 2017 - Aug 2018, 3 had a games market and none a price on both sides, so not worth
 downloading more for Challengers. Pinnacle totals (OddsPapi) would be 2026 only, the locked year. Style clashes from serve stats: two goes, both nothing.
+`tennisop --lines` (2 Jan 2027, Harry: 'I want to test over unders though'): a look only - does OddsPapi's history hold Pinnacle's total games lines for 12 Challenger matches (Jan-Aug 2026), how early,
+can it give final scores (our results stop June 2026), and how many Betfair games markets at any level had both sides priced. Prints no price or result. If yes: the lines need their own download
+(`tennisopdl` kept only match winner), and since they only exist from Jan 2026 Harry must agree how 2026 is split before any price is read.

@@ -7,6 +7,7 @@ OddsPapi keeps timed prices from January 2026 (/historical-odds, outside the mon
 The API key is never printed."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date, datetime, timezone
 
@@ -142,4 +143,107 @@ def probe(key: str, c=None) -> str:
             out.append(f"  {bk}: YES" + (f" · first up {ps[0][0][0]:.0f}h before, {len(ps[0])} prices" if ps and ps[0] else " · but no prices for this match"))
         except Exception as e:  # noqa: BLE001
             out.append(f"  {bk}: no - {e}")
+    return "\n".join(out + ["FINISHED"])
+
+
+# ------------------------------------------------------------------ over/under games lines (Harry 2 Jan: 'I want to test over unders though')
+
+def total_ids(mk: list) -> dict:
+    """{market id: line} for whole-match total games, from OddsPapi's own list of markets."""
+    out = {}
+    for x in mk:
+        name = str(x.get("marketName") or x.get("name") or "").lower()
+        if "total games" in name and "participant" not in name and "set" not in name and str(x.get("period") or "result").lower() in ("result", "fulltime"):
+            try:
+                out[str(x.get("marketId") or x.get("id"))] = float(x.get("handicap"))
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def line_paths(hist: dict, ids: dict, start: datetime) -> dict:
+    """{line: [hours before the start each side's first price went up, number of prices]} for lines with BOTH sides priced before the start."""
+    books = (hist.get("bookmakers") if isinstance(hist, dict) else None) or {}
+    one = books.get(PIN) or (next(iter(books.values())) if len(books) == 1 else None) or {}
+    out = {}
+    for k, m in (one.get("markets") or {}).items():
+        if str(k) not in ids:
+            continue
+        ups, n = [], 0
+        for od in (m.get("outcomes") or {}).values():
+            hrs = [(start - t).total_seconds() / 3600 for pl in (od.get("players") or {}).values() for x in (pl if isinstance(pl, list) else [pl])
+                   if isinstance(x, dict) and x.get("price") and x.get("active", True) and (t := _when(x.get("createdAt"))) and t < start]
+            if hrs:
+                ups.append(max(hrs))
+                n += len(hrs)
+        if len(ups) == 2:
+            out[ids[str(k)]] = (min(ups), n)
+    return out
+
+
+def lines(key: str, base, c=None, each: int = 12) -> str:
+    """A look only: does the price history hold Pinnacle's over/under games lines for Challengers, how early, and can we get the final score?
+    No price and no result is printed (2026 is the locked year) and nothing is saved. About 6 of the month's requests."""
+    import json
+    import sqlite3
+
+    from .tennis import connect as tconnect
+    from .tennisdog import both_sides
+    c = c or Client(key)
+    out = ["OVER/UNDER GAMES LINES - can we get them? A look only: no prices, no results, nothing saved", "\n1. PINNACLE, men's Challengers"]
+    f = base / "tennisop.sqlite"
+    if not f.exists():
+        return "No Challenger match list here yet - run tennisop --download first."
+    db = sqlite3.connect(f"file:{f}?mode=ro", uri=True, timeout=60)
+    fx = db.execute("SELECT fid, start, p1, p2, raw FROM fx JOIN px USING (fid) WHERE n > 0 AND start < '2026-09-01' ORDER BY start").fetchall()
+    db.close()
+    if not fx:
+        return "No Challenger matches with Pinnacle prices on file."
+    try:
+        mk = _list(c.get("/markets", sportId=TENNIS))
+    except Exception as e:  # noqa: BLE001
+        return "\n".join(out + [f"  the list of markets: {e}", "FINISHED"])
+    ids = total_ids(mk)
+    if not ids:
+        names = Counter(str(x.get("marketName") or x.get("name")) for x in mk if isinstance(x, dict))
+        return "\n".join(out + ["  no total games markets by that name. They have: " + ", ".join(k for k, _n in names.most_common(40)), "FINISHED"])
+    out.append(f"  OddsPapi lists {len(ids)} total games lines ({min(ids.values()):g} to {max(ids.values()):g})")
+    pick = [fx[int(i)] for i in sorted({int(i) for i in np.linspace(0, len(fx) - 1, min(each, len(fx)))})]
+    got, first = 0, []
+    for fid, start, p1, p2, _raw in pick:
+        t = _when(start)
+        try:
+            ls = line_paths(c.get("/historical-odds", gap=5.2, fixtureId=fid, bookmakers=PIN), ids, t)
+        except Exception as e:  # noqa: BLE001
+            out.append(f"  {start[:10]} {p1} v {p2}: {e}")
+            if "403" in str(e) or "401" in str(e):
+                break
+            continue
+        if not ls:
+            out.append(f"  {start[:10]} {p1} v {p2}: no games lines")
+            continue
+        got += 1
+        up = max(h for h, _n in ls.values())
+        first.append(up)
+        out.append(f"  {start[:10]} {p1} v {p2}: {len(ls)} lines with both sides, first up {up:.0f}h before, {sum(n for _h, n in ls.values())} prices")
+    out.append(f"  IN ALL: {got} of {len(pick)} matches have games lines" + (f", typically first up {np.median(first):.0f} hours before" if first else ""))
+    out.append("\n2. THE FINAL SCORE (our results file stops in June 2026). Field names only, never the values")
+    fid, _s, _a, _b, raw = pick[len(pick) // 2]
+    out.append("  on the match itself: " + (", ".join(k for k in json.loads(raw) if re.search("score|result|settle|winner", k, re.I)) or "nothing"))
+    for path_ in ("/scores", "/settlements"):
+        try:
+            x = c.get(path_, fixtureId=fid)
+            x = x[0] if isinstance(x, list) and x else x
+            out.append(f"  {path_}: " + ("answers, with " + ", ".join(list(x)[:12]) if isinstance(x, dict) and x else "nothing there"))
+        except Exception as e:  # noqa: BLE001
+            out.append(f"  {path_}: no - {str(e)[:120]}")
+    out.append("\n3. BETFAIR, every level, in the months we've fetched (before 2026)")
+    p = base / "tennis.sqlite"
+    rows = tconnect(str(p)).execute("SELECT day, defn, early, pre, ticks FROM tbf_mkt WHERE mtype='COMBINED_TOTAL' AND day < '2026'").fetchall() if p.exists() else []
+    if rows:
+        a, b = sum(both_sides(r[1], r[2]) for r in rows), sum(both_sides(r[1], r[3]) for r in rows)
+        out.append(f"  {len(rows)} games markets, {min(r[0] for r in rows)} to {max(r[0] for r in rows)} · both sides priced: 2 hours before {a}, at the start {b} · "
+                   f"20+ trades before the start {sum((r[4] or 0) >= 20 for r in rows)}")
+    else:
+        out.append("  none fetched")
     return "\n".join(out + ["FINISHED"])

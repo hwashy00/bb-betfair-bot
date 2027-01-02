@@ -46,6 +46,16 @@ def counters(rows: list[tuple]) -> dict:
     return {c: (float(np.mean(v)), len(v)) for c, v in got.items() if len(v) >= MIN_CELL and np.mean(v) >= EDGE}
 
 
+def both_sides(defn: str, raw: str) -> bool:
+    """Is there a line with a believable price on over AND under?"""
+    side = {str(r.get("id")): str(r.get("name") or "").lower() for r in json.loads(defn).get("runners") or []}
+    at = defaultdict(dict)
+    for key, p in json.loads(raw).items():
+        rid, hc = key.split("|")
+        at[hc]["over" if "over" in side.get(rid, "") else "under"] = p
+    return any(len(v) == 2 and min(v.values()) > 1 and 0.9 <= sum(1 / p for p in v.values()) <= 1.12 for v in at.values())
+
+
 def lines_held(db, ms: list[dict]) -> str:
     """Over/under games markets already in tbf_mkt, for Challenger matches: how many have both sides priced."""
     n_all, lo, hi = db.execute("SELECT COUNT(*), MIN(day), MAX(day) FROM tbf_mkt WHERE mtype='COMBINED_TOTAL' AND day < ?", (LOCK,)).fetchone()
@@ -63,16 +73,8 @@ def lines_held(db, ms: list[dict]) -> str:
             continue
         held += 1
         ticks.append(tk or 0)
-        side = {str(r.get("id")): str(r.get("name") or "").lower() for r in json.loads(defn).get("runners") or []}
-
-        def priced(raw):
-            at = defaultdict(dict)
-            for key, p in json.loads(raw).items():
-                rid, hc = key.split("|")
-                at[hc]["over" if "over" in side.get(rid, "") else "under"] = p  # noqa: B023
-            return any(len(v) == 2 and min(v.values()) > 1 and 0.9 <= sum(1 / p for p in v.values()) <= 1.12 for v in at.values())
-        two_h += priced(early)
-        start += priced(pre)
+        two_h += both_sides(defn, early)
+        start += both_sides(defn, pre)
     s = f"  {n_all} markets, all levels, {lo} to {hi} · {len(chall)} Challenger matches on Betfair in that time, {held} with a games market"
     return s + (f"\n  both sides of a line priced: 2 hours before {two_h}, at the start {start} · trades before the start: typically {np.median(ticks):.0f}" if held else "")
 

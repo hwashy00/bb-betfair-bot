@@ -3668,6 +3668,9 @@ def cmd_tennisop(cfg: Config) -> None:
         from . import tennisopdl
         print(tennisopdl.run(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent))
         return
+    if "--lines" in sys.argv:  # Harry 2 Jan: 'I want to test over unders though'
+        print(tennisop.lines(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent))
+        return
     print(tennisop.probe(cfg.oddspapi_key))
 
 
