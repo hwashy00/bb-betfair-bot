@@ -3698,6 +3698,10 @@ def cmd_dartsmodus(cfg: Config) -> None:
     """MODUS Super Series: what we hold on it, a first look (Harry 2 Jan). Read-only on darts.sqlite."""
     from . import darts, dartsmodus
 
+    if "--model" in sys.argv:  # Harry 2 Jan: who wins without looking at a price, look backs of 5, 15 and 40 matches
+        from . import modusform
+        print(modusform.run(darts.connect(darts.db_file(cfg)), os.environ.get("BB_FINAL") == "1") + "\nFINISHED")
+        return
     print(dartsmodus.report(darts.connect(darts.db_file(cfg))) + "\nFINISHED")
 
 

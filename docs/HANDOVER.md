@@ -316,3 +316,5 @@ that day, not in Statorium / a PDC event on Mastercaller). Shows how many, who, 
 `dartsmodus` RESULT 2 Jan 13:55: picked out right (Duff, Thornton, Coulson, West the busiest). 27,436 matches 2020-26, 23,286 to the end of 2025; 15 a day, 6 players, 5 each; the same two never meet twice in a day.
 ONLY MATCH ODDS on Betfair (no 180s, handicaps, totals), and THIN: 2 to 5 trades on a player before the off, so the price may not be there to take. To the end of 2025 the last price is right everywhere: 0.97-0.99 in every
 band, and 0.98 / 0.99 / 0.98 by first / second-third / later match of the day, so TIREDNESS IS NOT A THING. Short ones at the first price -3.4% (z -4.4). 2026 not opened.
+`dartsmodus --model` (`modusform.py`, 2 Jan 2027, Harry: 'a prediction model that doesn't look at prices', 'introduce look back of 5 matches'): who wins a MODUS match from results only. Look backs of 5, 15 and 40
+against a long Elo rating and everything together; learnt 2020-23, picked on 2024, tried on 2025, 2026 once with BB_FINAL=1 only if both marks in the module are met. No scores or averages exist for MODUS here.
