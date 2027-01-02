@@ -1768,6 +1768,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--winlearn" in sys.argv:  # Harry 2 Jan: 'let's go learning from winners' - rule L's bot taught who won instead of SP. The live model isn't touched
+        from . import winlearn
+        print(winlearn.run(str(base / "history.sqlite"), base, os.environ.get("BB_FINAL") == "1"))
+        print("FINISHED")
+        return
     if "--nochance" in sys.argv:  # Harry 2 Jan: 'one rule to just flush out no chancers'
         from . import deepdive, nochance
         print(nochance.run(str(base / "history.sqlite"), base, lambda f, c: deepdive.send(cfg.telegram_token, cfg.telegram_chat_id, Path(f), c, "text/csv")))
@@ -3917,6 +3922,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--winlearn", action="store_true", help="rules: rule L's bot taught who won instead of Betfair SP, against the one we have (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--nochance", action="store_true", help="rules: one rule to flush out the no-chancers on rule L's list: two shockers in its last three, no excuse (2025 and 2026)")
     ap.add_argument("--eyerules", action="store_true", help="rules: Harry's reasons for crossing a horse off, as rules, on every rule L bet in 2025 and 2026")
     ap.add_argument("--clouds", action="store_true", help="rules: every rule L bet like From The Clouds, results hidden (--cross=3,17,40-42 scores the ones Harry would cross off; --answers shows the lot)")
