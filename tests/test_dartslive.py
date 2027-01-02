@@ -178,3 +178,25 @@ def test_180_rate_weighted_and_needs_ten_matches():
     db2.executemany("INSERT INTO st_match (match_id, day, home, away, s180_h, s180_a, score_h, score_a, legs) "
                     "VALUES (?,?,?,?,?,?,?,?,?)", rows[:darts180.RATE_MIN - 1])
     assert L.player_stats(db2)["anna smith"]["s180_leg"] is None  # too few matches: no rate, no pick
+
+
+def test_a_pass_that_trips_mid_write_lets_go_of_the_database(tmp_path, monkeypatch):
+    """2 Jan 2027: every other darts job got 'database is locked'."""
+    db, other = sqlite3.connect(tmp_path / "darts.sqlite"), sqlite3.connect(tmp_path / "darts.sqlite", timeout=0)
+    side = mock.Mock()
+    side.step.side_effect = lambda *_a: db.execute("UPDATE dl_alert SET pre_back = 1") and 1 / 0
+    live = L.Live(mock.Mock(), db, Note(), _model(), markets_fn=lambda now: MARKETS[:1], books_fn=lambda ids: {"1.1": _book()}, side=side)
+    monkeypatch.setattr(live, "_settle", lambda: None)
+    free = []
+
+    def nap(_s):
+        other.execute("CREATE TABLE IF NOT EXISTS free (x)")
+        other.commit()
+        free.append(1)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(L.time, "sleep", nap)
+    try:
+        live.run(stop_hour_utc=25)
+    except KeyboardInterrupt:
+        pass
+    assert free == [1] and side.step.called

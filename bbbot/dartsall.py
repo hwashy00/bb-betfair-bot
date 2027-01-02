@@ -561,8 +561,26 @@ def report(db) -> str:
     return "\n".join(out + shape(db))
 
 
+def our_turn(db, tries: int = 10, each: int = 30) -> bool:
+    """Can we write? Says so out loud while it waits for whatever else has the darts database (2 Jan: five silent minutes, then an error)."""
+    for i in range(tries):
+        try:
+            db.execute(f"PRAGMA busy_timeout = {each * 1000}")
+            db.execute("BEGIN IMMEDIATE")
+            db.commit()
+            db.execute("PRAGMA busy_timeout = 300000")
+            return True
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            print(f"  something else has the darts database, waiting ({i + 1}/{tries})", flush=True)
+    return False
+
+
 def run(db, go: bool = False, getter=None, sleep=time.sleep) -> str:
     head = ""
+    if not our_turn(db):
+        return "STOPPED: something else still has the darts database. Nothing was changed."
     if go:
         f = fetch(db, getter, sleep)
         head = "FETCHED: " + (" · ".join(f"{k} {v}" for k, v in f["n"].items()) or "nothing") + f" · {f['calls']} calls" + (f"\n  {len(f['errors'])} refused, e.g. {f['errors'][0]}" if f["errors"] else "") + (f"\n  {f['stop']}" if f["stop"] else "") + "\n\n"

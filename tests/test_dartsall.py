@@ -175,3 +175,13 @@ def test_one_odd_record_doesnt_lose_the_rest(capsys):
         db.execute("INSERT INTO st_match (match_id, league, season, raw) VALUES (?,?,?,?)", (k, "L", "2026", D.pack(m)))
     n = D.tidy(db)
     assert n["tidied"] == 2 and n["odd"] == 1 and "didn't fit" in capsys.readouterr().out and "EVERYTHING WE HOLD" in D.report(db)
+
+
+def test_it_says_when_the_database_is_busy(tmp_path, capsys):
+    a, b = (sqlite3.connect(tmp_path / "darts.sqlite") for _ in range(2))
+    a.execute("CREATE TABLE x (y)")
+    a.commit()
+    a.execute("INSERT INTO x VALUES (1)")                      # never finished off
+    assert not D.our_turn(b, 2, 0) and "waiting (2/2)" in capsys.readouterr().out
+    a.commit()
+    assert D.our_turn(b, 1, 0) and "EVERYTHING WE HOLD" in D.run(b)

@@ -180,12 +180,12 @@ class Live:
             try:
                 new += self.hcap.step(now, self.watch, books)
             except Exception as e:  # noqa: BLE001
-                log.warning("darts handicap pass failed: %s", e)
+                log.warning("darts handicap pass failed: %s", e, exc_info=True)
         if self.side:
             try:
                 new += self.side.step(now, self.watch, books, self.model)
             except Exception as e:  # noqa: BLE001
-                log.warning("darts side-market pass failed: %s", e)
+                log.warning("darts side-market pass failed: %s", e, exc_info=True)
         self._settle()
         return new
 
@@ -269,6 +269,8 @@ class Live:
                     log.info("darts: %d new paper alerts", n)
             except Exception as e:  # noqa: BLE001
                 log.warning("darts live pass failed: %s", e)
+            finally:  # 2 Jan: a pass that trips halfway through a write kept the whole database locked while it slept
+                self.db.commit()
             time.sleep(poll)
         self._settle()
 
