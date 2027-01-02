@@ -313,3 +313,6 @@ where every leg is there (`avg_from` = legs / theirs), and the report checks the
 (dartsworlds), stage v floor form (dartsodd, dartssheet, dartsmine), padded averages (dartspress), dartsleg, and the live stats card.
 `dartsmodus` (2 Jan 2027, Harry: 'let's start with modus super series'): a LOOK, no rules. Our Statorium plan has no MODUS and Betfair's files don't name the tournament, so matches are picked out (both players 3+ matches
 that day, not in Statorium / a PDC event on Mastercaller). Shows how many, who, which markets, how good the prices are, and whether they're right to the end of 2025. 2026 counted only, kept back. Next: Harry's angle.
+`dartsmodus` RESULT 2 Jan 13:55: picked out right (Duff, Thornton, Coulson, West the busiest). 27,436 matches 2020-26, 23,286 to the end of 2025; 15 a day, 6 players, 5 each; the same two never meet twice in a day.
+ONLY MATCH ODDS on Betfair (no 180s, handicaps, totals), and THIN: 2 to 5 trades on a player before the off, so the price may not be there to take. To the end of 2025 the last price is right everywhere: 0.97-0.99 in every
+band, and 0.98 / 0.99 / 0.98 by first / second-third / later match of the day, so TIREDNESS IS NOT A THING. Short ones at the first price -3.4% (z -4.4). 2026 not opened.
