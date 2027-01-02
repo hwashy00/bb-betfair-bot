@@ -318,3 +318,6 @@ ONLY MATCH ODDS on Betfair (no 180s, handicaps, totals), and THIN: 2 to 5 trades
 band, and 0.98 / 0.99 / 0.98 by first / second-third / later match of the day, so TIREDNESS IS NOT A THING. Short ones at the first price -3.4% (z -4.4). 2026 not opened.
 `dartsmodus --model` (`modusform.py`, 2 Jan 2027, Harry: 'a prediction model that doesn't look at prices', 'introduce look back of 5 matches'): who wins a MODUS match from results only. Look backs of 5, 15 and 40
 against a long Elo rating and everything together; learnt 2020-23, picked on 2024, tried on 2025, 2026 once with BB_FINAL=1 only if both marks in the module are met. No scores or averages exist for MODUS here.
+`dartsmodus --model` RESULT 2 Jan 14:56: NOT GOOD ENOUGH YET, 2026 stays shut. 2025, right about the winner: last 5 57.9%, last 15 60.3%, last 40 60.6%, long rating 62.1%, the lot 62.7%, Betfair's last price 63.3%. Mark 1 met,
+mark 2 not: 1,860 bets won 1.01 times the price, z +0.3, ROI +0.4%. SHORT FORM COUNTS FOR NOTHING once the long rating is in (last 5 -0.05, today +0.07, past week +0.01), so THE HOT HAND IS DEAD on MODUS; what counts is long-run
+class (+1.15), average elsewhere (+0.36) and the record against him (+0.20). Mixed with the price it helps by 0.0008, next to nothing. Missing: scores and averages. Bigger problem: 2-5 trades before the off on Betfair.
