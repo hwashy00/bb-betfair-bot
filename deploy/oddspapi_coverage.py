@@ -21,6 +21,7 @@ except ImportError:
 
 KEY = os.getenv("ODDSPAPI_KEY", "").strip() or sys.exit("ODDSPAPI_KEY not set")
 BASE = "https://api.oddspapi.io/v4"
+BOOK = os.getenv("ODDSPAPI_BOOK", "").strip() or "pinnacle+30"      # the name our plan goes by; the answer may come back as plain pinnacle
 SPORTS = {"soccer": 10, "basketball": 11, "ice hockey": 15, "tennis": 12}
 if len(sys.argv) > 1:  # e.g.  oddspapi_coverage.py handball snooker mma
     want = [a.lower().replace("_", " ") for a in sys.argv[1:]]
@@ -71,7 +72,7 @@ for name, sid in SPORTS.items():
     tours = Counter(f.get("tournamentId") for f in up)
     top = [t for t, _ in tours.most_common(5)]  # API max 5 per call
     names = {f.get("tournamentId"): f"{f.get('categoryName')} / {f.get('tournamentName')}" for f in up}
-    data = get("/odds-by-tournaments", tournamentIds=",".join(str(t) for t in top), bookmakers="pinnacle")
+    data = get("/odds-by-tournaments", tournamentIds=",".join(str(t) for t in top), bookmakers=BOOK)
     fx = lst(data)
     if isinstance(data, dict) and data.get("_error") == 404:
         print("   Pinnacle prices none of the 5 busiest competitions")
@@ -83,7 +84,7 @@ for name, sid in SPORTS.items():
     with_pin = {}
     mk_ids = Counter()
     for f in fx:
-        mk = ((f.get("bookmakerOdds") or {}).get("pinnacle") or {}).get("markets") or {}
+        mk = next((v for k, v in (f.get("bookmakerOdds") or {}).items() if k.startswith("pinnacle")), {}).get("markets") or {}
         if mk:
             with_pin[f.get("fixtureId")] = f.get("tournamentId")
             for k, m in mk.items():
