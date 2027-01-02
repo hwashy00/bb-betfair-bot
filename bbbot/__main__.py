@@ -3675,6 +3675,10 @@ def cmd_tennisop(cfg: Config) -> None:
     if not cfg.oddspapi_key:
         print("no OddsPapi key in .env")
         return
+    if "--closing" in sys.argv:  # Harry 2 Jan: 'I need all Pinnacle closing lines'
+        from . import tennispin
+        print(tennispin.run(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent, download="--count" not in sys.argv))
+        return
     if "--download" in sys.argv:
         from . import tennisopdl
         print(tennisopdl.run(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent, every="--lines" in sys.argv))
@@ -4124,6 +4128,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
     ap.add_argument("--look", action="store_true", help="dartsall: a few calls to see what the live API has in a match that we haven't kept (saves nothing)")
     ap.add_argument("--money", action="store_true", help="dartsmodus: how much money was there before the off, from what the paper bot has written down")
+    ap.add_argument("--closing", action="store_true", help="tennisop: every Pinnacle closing line for 2026 singles (waits for the Challenger download)")
+    ap.add_argument("--count", action="store_true", help="tennisop --closing: no downloading, just how many closing lines there are")
     ap.add_argument("--fetch", action="store_true", help="dartsall: download everything Statorium has that we haven't (resumes)")
     ap.add_argument("--first", default=None, help="dartsstat --download: first season year")
     ap.add_argument("--last", default=None, help="dartsstat --download: last season year")
