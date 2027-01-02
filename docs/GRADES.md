@@ -1,4 +1,4 @@
-# Our own grade for every run (PLAN, nothing built)
+# Our own grade for every run (DROPPED 2 Jan 2027 after the count: see `--gradecount` in HANDOVER.md. Only runs beaten 30+ and non-finishers lack a rating)
 
 Harry 2 Jan 2027, from a rugby player-rating video: liked the idea of a score for every run, then "we need to make sure we get nuances right, making sure one result can't skew it".
 Order: wait for `rules --winlearn`; agree this page with him; count how many runs have no RPR (56-60% had one in the 30 Dec sample, recent weeks and last winter only); then build.
