@@ -296,3 +296,8 @@ can it give final scores (our results stop June 2026), and how many Betfair game
 levels: 3,300 games markets, 517 priced on both sides at 2 hours, 61 with 20+ trades - no good. So `tennisop --download --lines` (about 16 hours, resumes): EVERY Pinnacle market, pre-match, into
 `pxall` in tennisop.sqlite, market names in `mkts` (read which side is over from there). Only counts printed. Judge over/unders on BEATING THE CLOSE (early line v last line), not ROI.
 DON'T READ A PRICE in it until Harry has agreed how 2026 is split. The `--dogs` and clash tests were judged on winners/ROI, not on the price shortening; Harry asked, not rerun yet.
+DARTS, 2 Jan 2027 (Harry: 'focus on darts while I have the api ... extract every data set possible as cleanly as possible'). `dartsall` (`dartsall.py`). FOUND: the Statorium download kept 7 of the 19 match stats,
+never put the DART BY DART data into a table (each visit has `bythrow`: number, treble/double/single, points), skipped women's leagues and seasons with no year in the name, and had NO daily top-up (nothing since
+about 14 Dec, so the Worlds were missing). `dartsall --fetch` = raw answers to everything into `st_raw` / `st_match` (resumes; 1 call a second): all seasons and calendars, missing matches, matches changed since
+13 Dec (`updates/{unix time}`), players, venues, Order of Merit. `dartsall` = rebuild clean `sd_` tables from the raw, offline, plus a report. Cron 06:40 UTC daily. Old `st_` tables keep the same matches (men's, year
+known), so older tests are unchanged. Use `sd_match.stats_ok / legs_ok / darts_ok` and `twin IS NULL`. Key paid by the month from about 14 Dec 2026. API docs: statorium.com/darts-api-documentation.

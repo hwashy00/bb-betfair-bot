@@ -28,6 +28,8 @@ echo '*/10 11-20 * * * bbbot cd /opt/bbbot && flock -n /tmp/livewatch.lock .venv
 # DARTS (own database darts.sqlite - never touches history.sqlite; all light jobs):
 # 08:30 UTC top up Mastercaller results/averages (new days + recent tournaments' full results)
 echo '30 8 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartsmc.lock sh -c ".venv/bin/python -m bbbot dartsmcdl && .venv/bin/python -m bbbot dartsmcdl --events" >> /tmp/dartsmcdaily.log 2>&1' >> /etc/cron.d/bbbot-nightly
+# 06:40 UTC Statorium: yesterday's matches and today's Order of Merit, then the clean tables (Harry 2 Jan; harmless once the key is cancelled, it gives up after 20 refusals)
+echo '40 6 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartsall.lock .venv/bin/python -m bbbot dartsall --fetch > /tmp/dartsall_daily.log 2>&1' >> /etc/cron.d/bbbot-nightly
 # 09:30 UTC live paper test (test mode, never bets) until 23:00 UTC; Monday 09:15 UTC weekly summary to Telegram
 echo '30 9 * * * bbbot cd /opt/bbbot && flock -n /tmp/dartslive.lock .venv/bin/python -m bbbot dartslive >> /tmp/dartslive.log 2>&1' >> /etc/cron.d/bbbot-nightly
 echo '15 9 * * 1 bbbot cd /opt/bbbot && .venv/bin/python -m bbbot dartslive --report >> /tmp/dartslive.log 2>&1' >> /etc/cron.d/bbbot-nightly
