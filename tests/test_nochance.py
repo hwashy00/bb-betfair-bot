@@ -9,6 +9,7 @@ import numpy as np
 
 from bbbot import eyerules as er
 from bbbot import nochance as nc
+from bbbot.careers import pack
 from bbbot.factors import SCHEMA
 
 
@@ -64,18 +65,22 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
         h.execute(s)
     h.execute("CREATE TABLE races (race_id TEXT PRIMARY KEY, day TEXT, raw TEXT)")
     h.execute("CREATE TABLE oldraces (race_id TEXT PRIMARY KEY, date TEXT, raw BLOB)")
+    h.execute("CREATE TABLE careers (horse_id TEXT PRIMARY KEY, fetched TEXT, n INTEGER, raw TEXT)")
     bets = [{k: v for k, v in r.items() if k not in ("name", "s1", "s2", "top")} for r in _rows(4, n=1600)]
     want = set()
     for i, b in enumerate(bets):
         h.execute("INSERT INTO races2 (race_id, date, course, type, going, dist, field, wmax, wmin) VALUES (?,?,'Ayr','Chase','Soft',16,8,166,150)", (b["race"], b["day"]))
         h.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr, wt) VALUES (?,?,?,3,0,2,?)", (b["race"], b["horse"], b["horse"].upper(), 166 if i % 6 == 0 else 155))
-        kind = i // 2 % 4          # 0 = two pulled up, 1 = one pulled up and a fall, 2 = two pulled up on good, 3 = fine
+        own, kind = [], i // 2 % 4          # 0 = two pulled up, 1 = one pulled up and a fall, 2 = two pulled up on good, 3 = fine
         for j, d in enumerate(("2025-07-20", "2025-08-20", "2025-09-20", "2025-10-20")):
             rid, end = f"p{i}_{j}", {0: ("PU", "PU"), 1: ("PU", "F"), 2: ("PU", "PU"), 3: ("3", "3")}[kind][j - 2] if j > 1 else "3"
             h.execute("INSERT INTO races2 (race_id, date, course, type, going, dist, field) VALUES (?,?,'Ayr','Chase',?,16,8)", (rid, d, "Good" if kind == 2 and j > 1 else "Heavy"))
             h.execute("INSERT INTO runs (race_id, horse_id, horse, pos, nf, ovr) VALUES (?,?,?,?,?,?)", (rid, b["horse"], b["horse"].upper(), None if end.isalpha() else 3, int(end.isalpha()), None if end.isalpha() else 12.0))
             raw = json.dumps(dict(runners=[dict(horse_id=b["horse"], position=end)]))
-            h.execute(*(("INSERT INTO races VALUES (?,?,?)", (rid, d, raw)) if i % 3 else ("INSERT INTO oldraces VALUES (?,?,?)", (rid, d, zlib.compress(raw.encode())))))
+            if i % 3:          # the other third of horses only have their own career record
+                h.execute(*(("INSERT INTO races VALUES (?,?,?)", (rid, d, raw)) if j % 2 else ("INSERT INTO oldraces VALUES (?,?,?)", (rid, d, zlib.compress(raw.encode())))))
+            own.append(dict(json.loads(raw), race_id=rid))
+        h.execute("INSERT INTO careers VALUES (?,?,?,?)", (b["horse"], "", 4, pack(own)))
         if kind == 0:
             want.add(b["horse"].upper())
     h.commit()
@@ -87,6 +92,6 @@ def test_the_command_itself(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["bbbot", "rules", "--nochance"])
     m.cmd_rules(SimpleNamespace(db_path=str(tmp_path / "bbbot.sqlite"), telegram_token="x", telegram_chat_id="y"))
     t = capsys.readouterr().out
-    assert "NO-CHANCERS, ON RULE L'S LIST" in t and "VERDICT" in t and "nan" not in t and t.rstrip().endswith("FINISHED") and "AGAINST HIS 15 CALLS" in t and "400 skipped" in t and "2000 counted as bad" in t and "can't tell" not in t, t
+    assert "NO-CHANCERS, ON RULE L'S LIST" in t and "VERDICT" in t and "nan" not in t and t.rstrip().endswith("FINISHED") and "AGAINST HIS 15 CALLS" in t and "PU 2000 · F 400\n" in t and "cannot tell" not in t, t
     s = list(csv.reader(open(tmp_path / "no_chancers.csv")))
     assert sent == ["no_chancers.csv"] and {r[0] for r in s[1:]} == want and "2025-10-20 Ayr soft PU" in s[1][4]

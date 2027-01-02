@@ -26,6 +26,7 @@ from collections import defaultdict
 import numpy as np
 
 from .bspguess import CAP
+from .careers import unpack
 from .crossbar import like
 from .eyerules import CHANCE, CROSSED, bets, well
 from .factors import code
@@ -35,7 +36,7 @@ from .rules import going_group
 from .samespot import sort_of_track
 
 LEAST, MILES, CLOSE, LOOK, BAD = 100, 30.0, 5.0, 3, 2
-SKIP = {"F", "UR", "BD", "SU", "CO", "?"}
+SKIP = {"F", "UR", "BD", "SU", "CO", "NR", "DSQ", "VOI", "?"}
 STEPS = ("a shocker counts only on a like track AND like ground", "a shocker counts unless the track or ground was different and it had never run well on that sort")
 
 
@@ -64,7 +65,8 @@ def no_chance(runs: list[dict], day: str, track: str, ground: str, step: int) ->
 
 
 def how_it_ended(db, want: list[tuple]) -> dict:
-    """{(race, horse): 'PU', 'F', 'UR'...} for the runs that didn't finish, '?' if the result doesn't say. A race at a time: the server has 1GB."""
+    """{(race, horse): 'PU', 'F', 'UR'...} for the runs that didn't finish, '?' if the result doesn't say. A race at a time: the server has 1GB.
+    Three places: `races` (the last 12 months and since), `oldraces` (2016-23), and each horse's own `careers` record, the only one with 2024-25."""
     by, out = defaultdict(list), {}
     for r, h in want:
         by[r].append(h)
@@ -82,6 +84,21 @@ def how_it_ended(db, want: list[tuple]) -> dict:
                 break
         for h in hs:
             out[(r, h)] = pos.get(h) or "?"
+    left = defaultdict(set)
+    for (r, h), v in out.items():
+        if v == "?":
+            left[h].add(r)
+    if left and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='careers'").fetchone():
+        for h, rs in left.items():
+            got = db.execute("SELECT raw FROM careers WHERE horse_id = ?", (h,)).fetchone()
+            try:
+                mine = unpack(got[0]) if got else []
+            except (ValueError, zlib.error):
+                continue
+            for rc in mine:
+                if rc.get("race_id") in rs:
+                    me = next((x for x in rc.get("runners") or [] if x.get("horse_id") == h), {})
+                    out[(rc["race_id"], h)] = str(me.get("position") or "").strip().upper() or "?"
     return out
 
 
@@ -108,7 +125,7 @@ def mark(rows: list[dict], hist_path: str) -> tuple[list[dict], dict]:
         for x in v:
             if (x["race"], h) in how:
                 x["how"] = how[(x["race"], h)]
-                split["can't tell" if x["how"] == "?" else "skipped" if x["how"] in SKIP else "counted as bad"] += 1
+                split[x["how"]] += 1
     out = []
     for r in rows:
         c, g, mx, mn = race.get(r["race"], ("?", "", None, None))
@@ -176,7 +193,7 @@ def run(hist_path: str, base, send=None) -> str:
         return "No night-before prices found."
     rows, split = mark(rows, hist_path)
     txt, step = report(rows)
-    txt += agree(rows, base, step) + "\n  non-finishes over their careers: " + " · ".join(f"{n} {k}" for k, n in sorted(split.items()))
+    txt += agree(rows, base, step) + "\n  non-finishes over their careers: " + " · ".join(f"{k.replace('?', 'cannot tell')} {n}" for k, n in sorted(split.items(), key=lambda s: -s[1]))
     if step and send:
         path = base / "no_chancers.csv"
         n = sheet(rows, path, step)
