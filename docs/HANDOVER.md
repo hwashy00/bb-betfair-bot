@@ -328,3 +328,7 @@ back and lay. `dartslive` writes the same down every 2 minutes from 45 minutes b
 TENNIS, 2 Jan 2027 15:40 (from the darts/racing chat; Harry: 'I want to go for tennis but I need all pinnacle closing lines'): `tennisop --closing` (`tennispin.py`). Every finished 2026 singles match that isn't a Challenger (main
 tour, WTA 125, ITF, in that order) into `fxall` / `pxall`, after the Challenger `--download --lines` finishes (same lock, same one call per 5 s), then `pinclose` = first and CLOSING price per match, market and side, Challengers
 included. Closing = last price on offer at or before the REAL start. `--closing --count` = counts only, no download. OddsPapi's docs: nothing before January 2026. Only counts printed; 2026 still not to be read until Harry agrees the split.
+OLDER PINNACLE TENNIS PRICES, 2 Jan 2027 (Harry: 'I need to go further back then January'). OddsPapi starts Jan 2026. Looked at: minmaxxxer.dev ($149 file, ATP/WTA 2009-Jan 2026 with totals; Challengers by the match on Apify
+`sports-odds-lab/tennis-odds-results`, ~$5 per 1,000), Matchstat (2010+, can't tell which price is the closing one), Cito (2021+, $299/mo), Tennis Data API (tennisdatabaseapi.com; games markets from 2009, but PINNACLE NOT NAMED
+anywhere in its docs, CSV exports only on Complete $119, and its terms bar bulk downloading to rebuild the database). `deploy/tennisdb_check.py` (`--key` first) asks the last one, on its free key: is Pinnacle there yesterday, and
+how many matches have prices by year. Nothing bought, no importer built.
