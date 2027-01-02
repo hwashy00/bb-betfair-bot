@@ -200,3 +200,14 @@ def test_a_pass_that_trips_mid_write_lets_go_of_the_database(tmp_path, monkeypat
     except KeyboardInterrupt:
         pass
     assert free == [1] and side.step.called
+
+
+def test_settles_when_the_book_has_lines_in_it():
+    """2 Jan 2027: a (runner, line) key tripped the settling, every pass, so no result went in."""
+    db, books = sqlite3.connect(":memory:"), {"1.1": _book()}
+    live = L.Live(None, db, Note(), _model(), markets_fn=lambda now: MARKETS[:1], books_fn=lambda ids: {i: books[i] for i in ids if i in books})
+    assert live.step(NOW) == 1
+    books["1.1"] = _book(status="CLOSED", res=("WINNER", "LOSER"))
+    books["1.1"]["runners"][(11, 0.0)] = dict(books["1.1"]["runners"][11])
+    live.step(NOW)
+    assert db.execute("SELECT result FROM dl_alert").fetchone() == (1,)

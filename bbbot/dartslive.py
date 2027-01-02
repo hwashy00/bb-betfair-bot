@@ -253,6 +253,8 @@ class Live:
             if b["status"] != "CLOSED":
                 continue
             for sel, r in b["runners"].items():
+                if isinstance(sel, tuple):  # (runner, line) copies, for the handicap markets: match odds go by the runner
+                    continue
                 res = 1 if r["status"] == "WINNER" else 0 if r["status"] == "LOSER" else -1
                 self.db.execute("UPDATE dl_alert SET result = ?, settled_at = datetime('now') "
                                 "WHERE market_id = ? AND sel = ? AND result IS NULL", (res, mid, sel))
