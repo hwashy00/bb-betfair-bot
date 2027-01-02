@@ -1768,6 +1768,11 @@ def cmd_rules(cfg: Config) -> None:
         print(sharper.run(History(str(base / "history.sqlite")), str(base / "history.sqlite"), base))
         print("FINISHED")
         return
+    if "--gradecount" in sys.argv:  # Harry 2 Jan: 'do it' - how many runs have no rating, does it cost us, and how much of a jump a horse keeps (docs/GRADES.md)
+        from . import gradecount
+        print(gradecount.run(str(base / "history.sqlite"), base))
+        print("FINISHED")
+        return
     if "--winlearn" in sys.argv:  # Harry 2 Jan: 'let's go learning from winners' - rule L's bot taught who won instead of SP. The live model isn't touched
         from . import winlearn
         print(winlearn.run(str(base / "history.sqlite"), base, os.environ.get("BB_FINAL") == "1"))
@@ -3922,6 +3927,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--inputs", action="store_true", help="ownlive: has anything going into our price gone missing or changed (nothing saved)")
     ap.add_argument("--reteach", action="store_true", help="rules: rule L's price taught again with newer races, against the one we have")
     ap.add_argument("--sharper", action="store_true", help="rules: are the bookies' night-before prices getting nearer to SP, month by month (a look)")
+    ap.add_argument("--gradecount", action="store_true", help="rules: who has no Racing Post rating, does it cost our price, and how much of a jump in rating a horse keeps (a count, no bets)")
     ap.add_argument("--winlearn", action="store_true", help="rules: rule L's bot taught who won instead of Betfair SP, against the one we have (2025; BB_FINAL=1 = 2026, once)")
     ap.add_argument("--nochance", action="store_true", help="rules: one rule to flush out the no-chancers on rule L's list: two shockers in its last three, no excuse (2025 and 2026)")
     ap.add_argument("--eyerules", action="store_true", help="rules: Harry's reasons for crossing a horse off, as rules, on every rule L bet in 2025 and 2026")
