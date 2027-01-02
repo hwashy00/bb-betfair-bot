@@ -3666,7 +3666,7 @@ def cmd_tennisop(cfg: Config) -> None:
         return
     if "--download" in sys.argv:
         from . import tennisopdl
-        print(tennisopdl.run(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent))
+        print(tennisopdl.run(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent, every="--lines" in sys.argv))
         return
     if "--lines" in sys.argv:  # Harry 2 Jan: 'I want to test over unders though'
         print(tennisop.lines(cfg.oddspapi_key, Path(cfg.db_path).resolve().parent))

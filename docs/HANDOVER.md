@@ -288,3 +288,7 @@ downloading more for Challengers. Pinnacle totals (OddsPapi) would be 2026 only,
 `tennisop --lines` (2 Jan 2027, Harry: 'I want to test over unders though'): a look only - does OddsPapi's history hold Pinnacle's total games lines for 12 Challenger matches (Jan-Aug 2026), how early,
 can it give final scores (our results stop June 2026), and how many Betfair games markets at any level had both sides priced. Prints no price or result. If yes: the lines need their own download
 (`tennisopdl` kept only match winner), and since they only exist from Jan 2026 Harry must agree how 2026 is split before any price is read.
+`tennisop --lines` RESULT 2 Jan 2027: YES. 10 of 12 Challenger matches have Pinnacle games lines (2 to 7 each), typically first up 16h before; `/scores` answers. Betfair Oct 2017 - Aug 2018, all
+levels: 3,300 games markets, 517 priced on both sides at 2 hours, 61 with 20+ trades - no good. So `tennisop --download --lines` (about 16 hours, resumes): EVERY Pinnacle market, pre-match, into
+`pxall` in tennisop.sqlite, market names in `mkts` (read which side is over from there). Only counts printed. Judge over/unders on BEATING THE CLOSE (early line v last line), not ROI.
+DON'T READ A PRICE in it until Harry has agreed how 2026 is split. The `--dogs` and clash tests were judged on winners/ROI, not on the price shortening; Harry asked, not rerun yet.

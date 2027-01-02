@@ -13,7 +13,7 @@ import zlib
 from datetime import date, timedelta
 
 from .dartsop import Client, _list
-from .tennisop import PIN, TENNIS, WINNER, _when, challenger, finished
+from .tennisop import PIN, TENNIS, WINNER, _when, challenger, finished, total_ids
 
 START, SPAN, GAP = date(2026, 1, 1), 9, 5.2
 
@@ -55,34 +55,83 @@ def lists(db, c, today: date) -> None:
         a = b + timedelta(days=1)
 
 
-def run(key: str, base, book: str = PIN, c=None, today: date | None = None, sleep=time.sleep) -> str:
+def shrink_all(hist, book: str, until) -> dict:
+    """{market id: {outcome id: [[time, price, active], ...]}} - every Pinnacle market, pre-match prices only, oldest first."""
+    books = (hist.get("bookmakers") if isinstance(hist, dict) else None) or {}
+    one = books.get(book) or (next(iter(books.values())) if len(books) == 1 else None) or {}
+    out = {}
+    for mid, m in (one.get("markets") or {}).items():
+        got = {}
+        for k, od in (m.get("outcomes") or {}).items():
+            s = [[x["createdAt"], x["price"], bool(x.get("active", True))] for pl in (od.get("players") or {}).values()
+                 for x in (pl if isinstance(pl, list) else [pl]) if isinstance(x, dict) and x.get("price") and (t := _when(x.get("createdAt"))) and t <= until]
+            if s:
+                got[str(k)] = sorted(s)
+        if got:
+            out[str(mid)] = got
+    return out
+
+
+def _each(db, c, todo: list, book: str, table: str, pack, sleep) -> str | None:
+    """One price history at a time into a table. Returns why it stopped early, or None."""
+    print(f"  {len(todo)} matches to fetch, about {len(todo) * GAP / 3600:.1f} hours", flush=True)
+    row = 0
+    for i, fid in enumerate(todo, 1):
+        try:
+            n, px = pack(fid, c.get("/historical-odds", gap=GAP, fixtureId=fid, bookmakers=book))
+            db.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?,?,?)", (fid, book, n, zlib.compress(json.dumps(px).encode())))
+            db.commit()
+            row = 0
+        except Exception as e:  # noqa: BLE001   the message never holds the key (see Client) - other errors: name only
+            why = str(e) if isinstance(e, RuntimeError) else type(e).__name__
+            row += 1
+            if "403" in why or "401" in why or row >= 20:
+                return f"STOPPED after {i - 1} matches: {why}. Nothing lost - run it again later."
+            sleep(min(30 * row, 300))
+        if i % 200 == 0:
+            print(f"  {i}/{len(todo)}", flush=True)
+    return None
+
+
+def run(key: str, base, book: str = PIN, c=None, today: date | None = None, sleep=time.sleep, every: bool = False) -> str:
+    """every=False: match winner into px. every=True (Harry 2 Jan 2027, for over/unders): all Pinnacle's markets, pre-match, into pxall."""
     lock = open(base / "tennisop.sqlite-lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return "Already running - leave it be."
     db, c = connect(str(base / "tennisop.sqlite")), c or Client(key)
+    table = "pxall" if every else "px"
     try:
         lists(db, c, today or date.today())
-    except RuntimeError as e:
-        return f"STOPPED on the match lists: {e}. Nothing lost - run it again later."
-    todo = [f for f, in db.execute("SELECT fid FROM fx WHERE fid NOT IN (SELECT fid FROM px WHERE book=?) ORDER BY start", (book,))]
-    print(f"  {len(todo)} matches to fetch, about {len(todo) * GAP / 3600:.1f} hours", flush=True)
-    bad = row = 0
-    for i, fid in enumerate(todo, 1):
-        try:
-            h = c.get("/historical-odds", gap=GAP, fixtureId=fid, bookmakers=book)
-            px = shrink(h, book)
-            db.execute("INSERT OR REPLACE INTO px VALUES (?,?,?,?)", (fid, book, sum(map(len, px.values())), zlib.compress(json.dumps(px).encode())))
+        if every:       # what each market id is (which line, which side is over): kept whole, needed to read pxall
+            db.execute("CREATE TABLE IF NOT EXISTS pxall (fid TEXT, book TEXT, n INTEGER, px BLOB, PRIMARY KEY (fid, book))")      # n = total games lines
+            db.execute("CREATE TABLE IF NOT EXISTS mkts (id TEXT PRIMARY KEY, raw TEXT)")
+            mk = [x for x in _list(c.get("/markets", sportId=TENNIS)) if isinstance(x, dict)]
+            db.executemany("INSERT OR REPLACE INTO mkts VALUES (?,?)", [(str(x.get("marketId") or x.get("id")), json.dumps(x)) for x in mk])
             db.commit()
-            row = 0
-        except Exception as e:  # noqa: BLE001   the message never holds the key (see Client) - other errors: name only
-            why = str(e) if isinstance(e, RuntimeError) else type(e).__name__
-            bad, row = bad + 1, row + 1
-            if "403" in why or "401" in why or row >= 20:
-                return f"STOPPED after {i - 1} matches: {why}. Nothing lost - run it again later."
-            sleep(min(30 * row, 300))
-        if i % 200 == 0:
-            print(f"  {i}/{len(todo)}", flush=True)
-    n, got = db.execute("SELECT COUNT(*), SUM(n > 0) FROM px WHERE book=?", (book,)).fetchone()
-    return f"FINISHED: {n} matches, {got or 0} with Pinnacle prices" + (f" · {bad} failed, run it again to pick them up" if bad else "")
+            ids = total_ids(mk)
+            if not ids:
+                return "STOPPED: no total games markets in their list."
+    except RuntimeError as e:
+        return f"STOPPED on the lists: {e}. Nothing lost - run it again later."
+    todo = [f for f, in db.execute(f"SELECT fid FROM fx WHERE fid NOT IN (SELECT fid FROM {table} WHERE book=?) ORDER BY start", (book,))]
+    if every:
+        def until(fid):
+            start, raw = db.execute("SELECT start, raw FROM fx WHERE fid=?", (fid,)).fetchone()
+            return max(t for t in (_when(start), _when(json.loads(raw).get("trueStartTime"))) if t)
+
+        def pack(fid, h):
+            px = shrink_all(h, book, until(fid))
+            return sum(k in ids and len(v) == 2 for k, v in px.items()), px
+    else:
+        def pack(fid, h):
+            px = shrink(h, book)
+            return sum(map(len, px.values())), px
+    why = _each(db, c, todo, book, table, pack, sleep)
+    if why:
+        return why
+    n, got = db.execute(f"SELECT COUNT(*), SUM(n > 0) FROM {table} WHERE book=?", (book,)).fetchone()
+    bad = db.execute(f"SELECT COUNT(*) FROM fx WHERE fid NOT IN (SELECT fid FROM {table} WHERE book=?)", (book,)).fetchone()[0]
+    return (f"FINISHED: {n} matches, {got or 0} with {'over/under games lines' if every else 'Pinnacle prices'}"
+            + (f" · {bad} failed, run it again to pick them up" if bad else ""))

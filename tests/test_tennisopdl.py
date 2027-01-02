@@ -46,3 +46,31 @@ def test_resumes_keeps_failures_for_next_time_and_shows_no_prices(tmp_path, caps
 def test_stops_when_refused(tmp_path):
     f = Fake(fail={"403"})
     assert d.run("k", tmp_path, c=f, today=date(2026, 1, 20)).startswith("STOPPED after 0 matches") and len(f.hist) == 1
+
+
+def test_every_market_is_kept_before_the_start_only_and_apart_from_the_old_table(tmp_path, capsys):
+    class All(Fake):
+        def get(self, path, gap=1.2, **q):
+            if path == "/markets":
+                return [{"marketId": 141, "marketName": "Total Games Over Under", "period": "result", "handicap": 22.5, "outcomes": [{"outcomeId": 141, "outcomeName": "Over"}]},
+                        {"marketId": 121, "marketName": "Winner", "period": "result", "handicap": 0}]
+            if path == "/fixtures":
+                return super().get(path, gap, **q)
+            self.hist.append(q["fixtureId"])
+            if q["fixtureId"].endswith("-2"):
+                return []
+            day = q["fixtureId"][:10]
+            s = [{"createdAt": f"{day}T13:00:00Z", "price": 7.7}, {"createdAt": f"{day}T09:00:00Z", "price": 1.9}]
+            side = {"players": {"0": s}}
+            return {"bookmakers": {"pinnacle": {"markets": {"141": {"outcomes": {"141": side, "142": side}}, "121": {"outcomes": {"121": side}}, "999": {"outcomes": {}}}}}}
+    today = date(2026, 1, 12)
+    f = All()
+    t = d.run("SECRET", tmp_path, c=f, today=today, every=True)
+    assert t == "FINISHED: 4 matches, 2 with over/under games lines" and "1.9" not in capsys.readouterr().out
+    db = d.connect(str(tmp_path / "tennisop.sqlite"))
+    px = json.loads(zlib.decompress(db.execute("SELECT px FROM pxall WHERE fid='2026-01-01-1'").fetchone()[0]))
+    one = [["2026-01-01T09:00:00Z", 1.9, True]]
+    assert px == {"141": {"141": one, "142": one}, "121": {"121": one}}        # the 1pm price came after the start
+    assert db.execute("SELECT COUNT(*) FROM px").fetchone()[0] == 0 and "Over" in db.execute("SELECT raw FROM mkts WHERE id='141'").fetchone()[0]
+    g = All()
+    assert d.run("k", tmp_path, c=g, today=today, every=True).startswith("FINISHED: 4") and g.hist == []     # stop and start: nothing twice
