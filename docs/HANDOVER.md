@@ -323,3 +323,5 @@ mark 2 not: 1,860 bets won 1.01 times the price, z +0.3, ROI +0.4%. SHORT FORM C
 class (+1.15), average elsewhere (+0.36) and the record against him (+0.20). Mixed with the price it helps by 0.0008, next to nothing. Missing: scores and averages. Bigger problem: 2-5 trades before the off on Betfair.
 CORRECTION 2 Jan 15:05: the '2 to 5 trades before the off' on MODUS are PRICE CHANGES (`ticks`), not bets. Betfair's free BASIC files only record the last traded price when it changes, once a minute, with no amounts, so
 they can't say how much was bet or how fresh the closing price is. Only watching it live (or the paid ADVANCED files) can. Betfair darts prices aren't topped up by any cron: `dartsbfdl --from=YYYY-MM-DD` by hand.
+`dartsmodus --now` / `--money` (`dartsmoney.py`, 2 Jan 2027, Harry: 'worth checking Betfair prices? can we do that now?'): how much money is really on darts. --now = live, every match in the next 12 hours, pounds to
+back and lay. `dartslive` writes the same down every 2 minutes from 45 minutes before until in play (`dm_money`); --money adds it up by competition. MODUS is named in the live catalogue, unlike the historic files.

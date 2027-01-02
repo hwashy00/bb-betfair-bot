@@ -3521,9 +3521,10 @@ def cmd_dartslive(cfg: Config) -> None:
     print(f"model ready in {time.time() - t:.0f}s · weights a={model.weights[0]:.2f} g={model.weights[1]:.2f} "
           f"h={model.weights[2]:.3f}", flush=True)
     from .dartshcaplive import HcapWatch
+    from .dartsmoney import Watch
     from .dartsside import SideWatch
     bf = _bf(cfg)
-    dartslive.Live(bf, db, note, model, hcap=HcapWatch(bf, db, note), side=SideWatch(bf, db, note)).run()
+    dartslive.Live(bf, db, note, model, hcap=HcapWatch(bf, db, note), side=SideWatch(bf, db, note), money=Watch(bf, db)).run()
 
 
 def cmd_dartsover(cfg: Config) -> None:
@@ -3698,6 +3699,10 @@ def cmd_dartsmodus(cfg: Config) -> None:
     """MODUS Super Series: what we hold on it, a first look (Harry 2 Jan). Read-only on darts.sqlite."""
     from . import darts, dartsmodus
 
+    if "--now" in sys.argv or "--money" in sys.argv:  # Harry 2 Jan: 'so it's worth checking Betfair prices? can we do that now?'
+        from . import dartsmoney
+        print((dartsmoney.now_(_bf(cfg)) if "--now" in sys.argv else dartsmoney.report(darts.connect(darts.db_file(cfg)))) + "\nFINISHED")
+        return
     if "--model" in sys.argv:  # Harry 2 Jan: who wins without looking at a price, look backs of 5, 15 and 40 matches
         from . import modusform
         print(modusform.run(darts.connect(darts.db_file(cfg)), os.environ.get("BB_FINAL") == "1") + "\nFINISHED")
@@ -3915,7 +3920,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--twobad", action="store_true", help="rules: two bad runs at bigger prices + hidden excuses")
     ap.add_argument("--provenbad", action="store_true", help="rules: two bad runs but proven in the last year")
     ap.add_argument("--badquick", action="store_true", help="rules: bad last 3 but good on the clock")
-    ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses")
+    ap.add_argument("--now", action="store_true", help="rules: fetch the proper 10am prices for just this rule's horses · dartsmodus: every darts match on Betfair now, with the pounds there")
     ap.add_argument("--on", default="galloping", help="rules --everything: galloping / sharp / stiff")
     ap.add_argument("--nightbefore", action="store_true", help="rules: how early Betfair prices go back, and what they were worth")
     ap.add_argument("--deepdive", action="store_true", help="rules: one track's 2025 handicap hurdles in full, sent to Telegram (--course= a track, or four)")
@@ -4118,6 +4123,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--bf", action="store_true", help="dartsprobe: Betfair only")
     ap.add_argument("--to", default=None, help="dartsbfdl: end date YYYY-MM-DD")
     ap.add_argument("--look", action="store_true", help="dartsall: a few calls to see what the live API has in a match that we haven't kept (saves nothing)")
+    ap.add_argument("--money", action="store_true", help="dartsmodus: how much money was there before the off, from what the paper bot has written down")
     ap.add_argument("--fetch", action="store_true", help="dartsall: download everything Statorium has that we haven't (resumes)")
     ap.add_argument("--first", default=None, help="dartsstat --download: first season year")
     ap.add_argument("--last", default=None, help="dartsstat --download: last season year")

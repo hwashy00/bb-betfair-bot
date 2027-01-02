@@ -144,10 +144,11 @@ def fetch_books(bf, market_ids: list[str]) -> dict[str, dict]:
 # ---------------------------------------------------------------- the loop
 
 class Live:
-    def __init__(self, bf, db, note, model: Model, markets_fn=None, books_fn=None, hcap=None, side=None):
+    def __init__(self, bf, db, note, model: Model, markets_fn=None, books_fn=None, hcap=None, side=None, money=None):
         self.bf, self.db, self.note, self.model = bf, db, note, model
         self.hcap = hcap  # dartshcaplive.HcapWatch: leg-handicap paper test riding the same loop
         self.side = side  # dartsside.SideWatch: correct score / total sets / 180s paper picks, same loop
+        self.money = money  # dartsmoney.Watch: how much money is there before each match (2 Jan), same loop
         self.markets_fn = markets_fn or (lambda now: fetch_markets(bf, now))
         self.books_fn = books_fn or (lambda ids: fetch_books(bf, ids))
         self.watch: dict[str, dict] = {}
@@ -266,6 +267,11 @@ class Live:
         while datetime.now(timezone.utc).hour < stop_hour_utc:
             try:
                 self.bf.keep_alive()
+                if self.money:
+                    try:
+                        self.money.step(datetime.now(timezone.utc))
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("darts money pass failed: %s", e)
                 n = self.step(datetime.now(timezone.utc))
                 if n:
                     log.info("darts: %d new paper alerts", n)
