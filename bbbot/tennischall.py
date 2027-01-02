@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import re
+from array import array
 from collections import Counter, defaultdict, deque
 from datetime import date, timedelta
 from itertools import groupby
@@ -58,10 +59,10 @@ def fetch(db, get=None) -> str:
     return f"fetched {len(every)} qualifying and Challenger matches from {len(get)} files"
 
 
-def _markets(db, men: set, met: set) -> dict:
+def _markets(db, men: set, met: set, before: str = "9999") -> dict:
     """Betfair markets by both names, only for pairs who met in the men's files (it holds every singles match there is; small server)."""
     idx = defaultdict(list)
-    for r in db.execute("SELECT market_id, day, p1, p2, winner, e1, e2, pre1, pre2, ticks FROM tbf WHERE winner IN (0, 1)"):
+    for r in db.execute("SELECT market_id, day, p1, p2, winner, e1, e2, pre1, pre2, ticks FROM tbf WHERE winner IN (0, 1) AND day < ?", (before,)):
         w, lo = (sk_keys(x) & men for x in ((r[2], r[3]) if r[4] == 0 else (r[3], r[2])))
         if not w or not lo:
             continue
@@ -74,14 +75,15 @@ def _markets(db, men: set, met: set) -> dict:
     return idx
 
 
-def matches(db) -> list[dict]:
-    """Every men's match, oldest first, with its Betfair market if there is one."""
+def matches(db, before: str = "9999", more: tuple = ()) -> list[dict]:
+    """Every men's match, oldest first, with its Betfair market if there is one. before: nothing from that day on is even read (a locked year).
+    more: extra number columns of the results files to bring along (m["more"], NaN where missing)."""
     used, out = set(), []
-    q = "SELECT tdate, tourney, surface, level, round, winner, loser, w_svpt, w_1won, w_2won, l_svpt, l_1won, l_2won, w_rank, l_rank, '{0}' FROM {0} WHERE tour='ATP' AND tdate >= ?"
+    q = "SELECT tdate, tourney, surface, level, round, winner, loser, w_svpt, w_1won, w_2won, l_svpt, l_1won, l_2won, w_rank, l_rank, '{0}'" + "".join(f", {c}" for c in more) + " FROM {0} WHERE tour='ATP' AND tdate >= ? AND tdate < ?"
     seen = set()
-    rows = sorted(db.execute(f"{q.format('ts')} UNION ALL {q.format('tch')}", (f"{FIRST}-01-01",) * 2), key=lambda r: (r[0], str(r[1]), str(r[4]), r[5], r[6]))
+    rows = sorted(db.execute(f"{q.format('ts')} UNION ALL {q.format('tch')}", (f"{FIRST}-01-01", before) * 2), key=lambda r: (r[0], str(r[1]), str(r[4]), r[5], r[6]))
     idx = _markets(db, {k for nm in {x for r in rows for x in (r[5], r[6])} for k in sk_keys(nm)},
-                   {hash((a, b)) for r in rows for a in sk_keys(r[5]) for b in sk_keys(r[6])})
+                   {hash((a, b)) for r in rows for a in sk_keys(r[5]) for b in sk_keys(r[6])}, before)
     rows.reverse()
     while rows:                 # used up as it goes, to keep the memory down
         r = rows.pop()
@@ -102,6 +104,8 @@ def matches(db) -> list[dict]:
         out.append(dict(day=mk[0] if mk else hi, tourney=r[1], surface=(r[2] or "").strip(), chall=str(r[3]).strip().upper() == "C", level=str(r[3]),
                         qual=str(r[4]).upper().startswith("Q") and str(r[4]).upper() != "QF", w=_who(r[5]), l=_who(r[6]),
                         share=share, wr=r[13], lr=r[14], mk=mk))
+        if more:
+            out[-1]["more"] = array("d", [math.nan if v is None else v for v in r[16:]])
     out.sort(key=lambda m: m["day"])
     return out
 

@@ -272,3 +272,7 @@ Class 1-3 / Ireland lines in `ownlive --score --today`. Judge once at 100 GB Cla
 29 Dec 2026, TENNIS ITF (Harry: 'let's test itf'): step one is `tennisitf` (`tennisitf.py`), A LOOK ONLY - ITF results (Sackmann futures + women's qual_itf, 2016 on,
 table `tit`, files remembered in `tit_files`) matched to Betfair's `tbf`, counted by grade and year: on Betfair / priced on both players at 2 hours and at the start / busy
 (50+ price changes), Challengers as the yardstick. Judges nothing; 2026 gives counts only. Next: Harry picks the grade and the angle, pass bar written down first.
+2 Jan 2027, TENNIS, ITF DROPPED (`tennisitf`: almost nothing trades on Betfair). Harry wants CHALLENGER STYLE CLASHES, 2026 locked. `tennisclash` (`tennisclash.py`): a style for every
+Challenger player from his last 365 days (five types, table `cstyle`; `--player=NAME` looks one up), then who counters who, v ability (Elo) and v Betfair's price at the start. Map learnt
+2016-21, scored on 2022-25, no picking. 2026 is cut off in the query, never read. No bets counted. Next: talk the map through with Harry, then ONE betting rule at the 2-hour price,
+2026 opened once (its results stop in June).
