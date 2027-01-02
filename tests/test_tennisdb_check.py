@@ -27,7 +27,7 @@ def odds(pin=True, games=True):
     return {"data": {"odds": {"bookmakers": b, "markets": {"total_games": t}}}}
 
 
-def server(monkeypatch, tmp_path, answer, calls=None):
+def server(monkeypatch, tmp_path, answer, calls=None, old=None):
     env = tmp_path / ".env"
     env.write_text("A=1\n")
     td.save_key(str(env), "sekret")
@@ -40,6 +40,8 @@ def server(monkeypatch, tmp_path, answer, calls=None):
             calls.append((url, params))
         if url.endswith("/results/yesterday"):
             return R({"data": [{"id": i} for i in range(50)]})
+        if url.endswith("/matches"):
+            return old or R({"data": [{"id": i} for i in range(40)]})
         if url.endswith("/meta/coverage"):
             return R({"data": {"seasons": {"2009": {"men": {"matches": 10, "with_odds": 8, "with_markets": 3},
                                                     "women": {"matches": 5, "with_odds": 4, "with_markets": 2}},
@@ -59,7 +61,8 @@ def test_command(monkeypatch, tmp_path, capsys, o, want):
     s = capsys.readouterr().out
     assert want in s and "FINISHED" in s and "sekret" not in s
     assert "2009        15       12        5" in s and "1950" not in s
-    assert len(calls) == 30 <= 50
+    assert len(calls) == 30 + 6 * 2 * 4
+    assert "Old years: Pinnacle" in s and "of 36 matches" in s
 
 
 def test_refused_odds_is_not_a_no(monkeypatch, tmp_path, capsys):
@@ -91,3 +94,25 @@ def test_no_key(monkeypatch, tmp_path):
     monkeypatch.delenv("TENNISDB_KEY", raising=False)
     with pytest.raises(SystemExit, match="No key yet"):
         td.main([])
+
+
+def test_old_years_shut_on_free_key(monkeypatch, tmp_path, capsys):
+    calls = []
+    server(monkeypatch, tmp_path, R(odds()), calls, old=R({"error": {"code": "upgrade_required"}}, 403))
+    td.main([])
+    s = capsys.readouterr().out
+    assert "not open on this key (upgrade_required)" in s and "over/unders on 24" in s
+    assert "Old years: COULDN'T TELL" in s and "FINISHED" in s and len(calls) == 31
+
+
+def test_running_out_in_old_years_keeps_the_rest(monkeypatch, tmp_path, capsys):
+    server(monkeypatch, tmp_path, R(odds()), old=R({"error": {"code": "quota_exceeded"}}, 429))
+    td.main([])
+    s = capsys.readouterr().out
+    assert "stopped here" in s and "over/unders on 24" in s and "2009        15" in s and "FINISHED" in s
+
+
+def test_days_are_midweek():
+    for y in td.OLD_YEARS:
+        d = td.july_wednesday(y)
+        assert d.weekday() == 2 and d.month == 7 and 17 <= d.day <= 23

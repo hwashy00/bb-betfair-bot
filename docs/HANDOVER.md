@@ -332,3 +332,4 @@ OLDER PINNACLE TENNIS PRICES, 2 Jan 2027 (Harry: 'I need to go further back then
 `sports-odds-lab/tennis-odds-results`, ~$5 per 1,000), Matchstat (2010+, can't tell which price is the closing one), Cito (2021+, $299/mo), Tennis Data API (tennisdatabaseapi.com; games markets from 2009, but PINNACLE NOT NAMED
 anywhere in its docs, CSV exports only on Complete $119, and its terms bar bulk downloading to rebuild the database). `deploy/tennisdb_check.py` (`--key` first) asks the last one, on its free key: is Pinnacle there yesterday, and
 how many matches have prices by year. Nothing bought, no importer built.
+Harry has a 7-day key for Tennis Data API (2 Jan 16:24), so the check also tries one July day in 2010, 2013, 2016, 2019, 2022 and 2025.
