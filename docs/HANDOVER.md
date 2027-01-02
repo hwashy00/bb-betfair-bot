@@ -311,3 +311,5 @@ averages only 71%, not looked into. `dartsall --look` asks the live API for a fe
 AVERAGES: floor (Players Championships) 3,813 of 3,813 match points over darts; TV events theirs is about 2.2 to 3.3 LOWER, most likely because the winning visit is counted as 3 darts. `sd_match.avg_h/avg_a` is the true one
 where every leg is there (`avg_from` = legs / theirs), and the report checks theirs against Mastercaller by year. OLD RESULTS THAT MIX THEIR FLOOR AND TV AVERAGES ARE SUSPECT UNTIL RUN AGAIN: Worlds 'shrinkers'
 (dartsworlds), stage v floor form (dartsodd, dartssheet, dartsmine), padded averages (dartspress), dartsleg, and the live stats card.
+`dartsmodus` (2 Jan 2027, Harry: 'let's start with modus super series'): a LOOK, no rules. Our Statorium plan has no MODUS and Betfair's files don't name the tournament, so matches are picked out (both players 3+ matches
+that day, not in Statorium / a PDC event on Mastercaller). Shows how many, who, which markets, how good the prices are, and whether they're right to the end of 2025. 2026 counted only, kept back. Next: Harry's angle.
